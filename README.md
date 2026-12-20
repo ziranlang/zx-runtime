@@ -28,6 +28,12 @@ The archive retains language compatibility behavior including Lua operations,
 prototype handling and conversions. Language neutrality remains incomplete.
 The SDK selects its runtime revision through a Git submodule pin.
 
+Numeric call selectors accept tagged numbers with explicit arities. They use
+the pinned value-free math core; the caller's compatibility module supplies
+coercion, defaults, namespace metadata and source-language exceptional cases.
+After building the archive, run `python3 tests/numeric_api.py` to check that
+boundary, including invalid inputs, raw numeric power and signed-zero reductions.
+
 ## Origin
 
 `commit-map` records the source and extracted revisions, including 474 through

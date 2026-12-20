@@ -2,7 +2,6 @@
 #include "guard_ids.h"
 
 static void create_array_element(ZxRuntime *, ZxValue, size_t, ZxValue);
-static ZxValue math_sum_precise(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
 /* A compiled body with an explicit receiver or an arguments binding has
  * private parameters. Keep those out of the callable's public signature. */
@@ -92,45 +91,6 @@ typedef struct {
   const char *name;
   int id;
 } StaticMethod;
-
-static const StaticMethod math_statics[] = {
-    {"floor", 5},
-    {"ceil", 6},
-    {"sin", ZX_BUILTIN_SIN},
-    {"cos", ZX_BUILTIN_COS},
-    {"tan", ZX_BUILTIN_TAN},
-    {"asin", ZX_BUILTIN_ASIN},
-    {"acos", ZX_BUILTIN_ACOS},
-    {"atan", ZX_BUILTIN_ATAN},
-    {"atan2", ZX_BUILTIN_ATAN2},
-    {"pow", ZX_BUILTIN_POW},
-    {"exp", ZX_BUILTIN_EXP},
-    {"log", ZX_BUILTIN_LOG},
-    {"log2", ZX_BUILTIN_LOG2},
-    {"log10", ZX_BUILTIN_LOG10},
-    {"round", ZX_BUILTIN_ROUND},
-    {"sign", ZX_BUILTIN_SIGN},
-    {"cbrt", ZX_BUILTIN_CBRT},
-    {"hypot", ZX_BUILTIN_HYPOT},
-    {"acosh", ZX_BUILTIN_ACOSH},
-    {"asinh", ZX_BUILTIN_ASINH},
-    {"atanh", ZX_BUILTIN_ATANH},
-    {"clz32", ZX_BUILTIN_CLZ32},
-    {"cosh", ZX_BUILTIN_COSH},
-    {"expm1", ZX_BUILTIN_EXPM1},
-    {"fround", ZX_BUILTIN_FROUND},
-    {"f16round", ZX_BUILTIN_F16ROUND},
-    {"log1p", ZX_BUILTIN_LOG1P},
-    {"sinh", ZX_BUILTIN_SINH},
-    {"tanh", ZX_BUILTIN_TANH},
-    {"imul", ZX_BUILTIN_IMUL},
-    {"random", ZX_BUILTIN_RANDOM},
-    {"trunc", 7},
-    {"abs", 8},
-    {"sqrt", 9},
-    {"min", 10},
-    {"max", 11},
-};
 
 static const StaticMethod array_statics[] = {{"from", ZX_BUILTIN_ARRAY_FROM},
                                              {"fromAsync", ZX_BUILTIN_ARRAY_FROM_ASYNC},
@@ -602,7 +562,8 @@ static ZxValue disposal_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
 static ZxValue disposal_method(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
 static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
-                                   const ZxValue *args, size_t n, ZxValue new_target) {
+                                   const ZxValue *args, size_t n, ZxValue new_target,
+                                   int positional_receiver) {
   if (native_function_is(r, fn, numeric_member)) {
     return numeric_dispatch(r, fn, receiver, args, n);
   }
@@ -756,15 +717,30 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   if (native_function_is(r, fn, date_method)) {
     return date_dispatch(r, receiver, fn.heap->items[0], args, n);
   }
-  if (!native_function_is(r, fn, call_wrapped_function)) {
-    return zx_call(r, fn, args, n);
+  if (native_function_is(r, fn, call_wrapped_function)) {
+    return invoke_wrapped(r, fn, receiver, args, n, new_target);
   }
-  return invoke_wrapped(r, fn, receiver, args, n, new_target);
+  if (positional_receiver && fn.type == ZX_FUNCTION &&
+      fn.heap->builtin == ZX_HEAP_NATIVE &&
+      !native_function_is(r, fn, call_bound_function)) {
+    /* Provider callbacks receive self in the first positional slot. Resolve
+     * wrappers and separate-receiver methods above before selecting this ABI. */
+    ZxScratch scratch;
+    ZxValue *merged = zx_scratch_begin(r, &scratch, n + 1);
+    merged[0] = receiver;
+    if (n) {
+      memcpy(merged + 1, args, n * sizeof *merged);
+    }
+    ZxValue result = zx_native_method_call(r, fn, merged, n + 1);
+    zx_scratch_end(r, &scratch);
+    return result;
+  }
+  return zx_call(r, fn, args, n);
 }
 
 static ZxValue invoke_with_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
                                     const ZxValue *args, size_t n) {
-  return invoke_with_context(r, fn, receiver, args, n, zx_void());
+  return invoke_with_context(r, fn, receiver, args, n, zx_void(), 0);
 }
 
 static ZxValue function_method(ZxRuntime *r, ZxValue method, const ZxValue *args,
@@ -831,8 +807,6 @@ static unsigned static_method_length(int id) {
   switch (id) {
   case ZX_BUILTIN_OBJECT_DEFINE:
     return 3;
-  case 10: /* Math.min */
-  case 11: /* Math.max */
   case ZX_BUILTIN_OBJECT_ASSIGN:
   case ZX_BUILTIN_OBJECT_CREATE:
   case ZX_BUILTIN_OBJECT_DEFINE_MANY:
@@ -896,26 +870,22 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
     if (native_function_is(r, fn, species_getter)) {
       return named(key, "name") ? zx_utf8(r, "get [Symbol.species]") : zx_number(0);
     }
-    if (native_function_is(r, fn, math_sum_precise)) {
-      return named(key, "name") ? zx_utf8(r, "sumPrecise") : zx_number(1);
-    }
     if (fn.heap->builtin == ZX_BUILTIN_REVOCABLE) {
       return named(key, "name") ? zx_utf8(r, "revocable") : zx_number(2);
     }
     if (fn.heap->builtin == ZX_BUILTIN_IS_ERROR) {
       return named(key, "name") ? zx_utf8(r, "isError") : zx_number(1);
     }
-    const StaticMethod *tables[] = {object_statics,   string_statics, array_statics,
-                                    promise_statics,  date_statics,   number_statics,
-                                    global_functions, math_statics};
+    const StaticMethod *tables[] = {object_statics,  string_statics, array_statics,
+                                    promise_statics, date_statics,   number_statics,
+                                    global_functions};
     size_t counts[] = {sizeof object_statics / sizeof *object_statics,
                        sizeof string_statics / sizeof *string_statics,
                        sizeof array_statics / sizeof *array_statics,
                        sizeof promise_statics / sizeof *promise_statics,
                        sizeof date_statics / sizeof *date_statics,
                        sizeof number_statics / sizeof *number_statics,
-                       sizeof global_functions / sizeof *global_functions,
-                       sizeof math_statics / sizeof *math_statics};
+                       sizeof global_functions / sizeof *global_functions};
     for (size_t t = 0; t < sizeof tables / sizeof *tables; t++) {
       for (size_t i = 0; i < counts[t]; i++) {
         if (fn.heap->builtin == tables[t][i].id) {

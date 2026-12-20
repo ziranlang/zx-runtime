@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Delegate numeric selectors and radix rounding to the pinned math core. Require
+  numeric operands and exact scalar arities; compatibility modules own Math
+  namespaces, coercion and defaults. Preserve explicit receiver calls through
+  bound and proxy wrappers. Add public numeric API rejection and behavior checks.
+
 - Enumerate linked namespace bindings in image order. Rebuild JavaScript images with the matching compiler to encode UTF-16 export order.
 
 - Extracted the portable ZX01 loader, interpreter and host interfaces with their Git history. Added a standalone headless archive build and fixture comparison against pinned zx-spec sources.

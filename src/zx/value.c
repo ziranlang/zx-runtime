@@ -11,6 +11,7 @@ _Thread_local ZxHeapProfile *zx_heap_profile;
 #endif
 #include "heap.h"
 #include "i32.h"
+#include "../../modules/math/scalar.h"
 #include "memory.h"
 #include "small_heap.h"
 #include "json.h"
@@ -523,129 +524,138 @@ ZxValue zx_closure(ZxRuntime *r, uint32_t fn, const ZxValue *captures, size_t n)
   return v;
 }
 
-static double round_half_up(double x) {
-  if (!isfinite(x)) {
-    return x;
-  }
-  double r = floor(x);
-  if (x - r >= 0.5) {
-    r += 1;
-  }
-  return r == 0 && signbit(x) ? -0.0 : r;
-}
-
-static double sign_of(double x) {
-  return isnan(x) || x == 0 ? x : x > 0 ? 1 : -1;
-}
-
 static uint32_t uint32(double);
 static double signed32(uint32_t);
 
 /* Math and typed arrays share the same binary16 conversion. */
 #include "float16.h"
 
+/* These selectors are typed numeric primitives. Compatibility modules own
+ * conversions, missing arguments and source-language exceptional cases. */
 static ZxValue zx_math(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
-  if (id == 10 || id == 11) {
-    int minimum = id == 10;
-    double result = minimum ? INFINITY : -INFINITY;
-    /* Even after a NaN, later arguments can have observable conversions. */
+  (void)r;
+  int reduction = id == 10 || id == 11 || id == ZX_BUILTIN_HYPOT;
+  for (size_t i = 0; i < n; i++) {
+    if (args[i].type != ZX_NUMBER) {
+      zx_error("numeric primitive requires numbers");
+    }
+  }
+  if (reduction) {
+    unsigned operation = id == 10   ? ZIRAN_MINIMUM
+                         : id == 11 ? ZIRAN_MAXIMUM
+                                    : ZIRAN_HYPOT;
+    double result = id == 10 ? INFINITY : id == 11 ? -INFINITY : 0;
     for (size_t i = 0; i < n; i++) {
-      double x = property_number(r, args[i]);
-      if (isnan(x) || (minimum ? x < result : x > result) ||
-          (x == 0 && result == 0 && (minimum ? signbit(x) : !signbit(x)))) {
-        result = x;
-      }
+      result = ziran_scalar(operation, result, args[i].number);
     }
     return zx_number(result);
   }
-  if (id == ZX_BUILTIN_HYPOT) {
-    double sum = 0;
-    int infinite = 0, missing = 0;
-    for (size_t i = 0; i < n; i++) {
-      double x = property_number(r, args[i]);
-      infinite |= isinf(x);
-      missing |= isnan(x);
-      sum = hypot(sum, x);
-    }
-    return zx_number(infinite ? INFINITY : missing ? NAN : sum);
-  }
-  double x = n ? property_number(r, args[0]) : NAN;
-  double y = ZX_BUILTIN_MATH_BINARY(id) && n > 1 ? property_number(r, args[1]) : NAN;
+  unsigned operation;
   switch (id) {
   case 5:
-    return zx_number(floor(x));
+    operation = ZIRAN_FLOOR;
+    break;
   case 6:
-    return zx_number(ceil(x));
+    operation = ZIRAN_CEIL;
+    break;
   case 7:
-    return zx_number(trunc(x));
+    operation = ZIRAN_TRUNC;
+    break;
   case 8:
-    return zx_number(fabs(x));
+    operation = ZIRAN_ABS;
+    break;
   case 9:
-    return zx_number(sqrt(x));
+    operation = ZIRAN_SQRT;
+    break;
   case ZX_BUILTIN_SIN:
-    return zx_number(sin(x));
+    operation = ZIRAN_SIN;
+    break;
   case ZX_BUILTIN_COS:
-    return zx_number(cos(x));
+    operation = ZIRAN_COS;
+    break;
   case ZX_BUILTIN_ACOSH:
-    return zx_number(acosh(x));
+    operation = ZIRAN_ACOSH;
+    break;
   case ZX_BUILTIN_ASINH:
-    return zx_number(asinh(x));
+    operation = ZIRAN_ASINH;
+    break;
   case ZX_BUILTIN_ATANH:
-    return zx_number(atanh(x));
-  case ZX_BUILTIN_CLZ32: {
-    uint32_t bits = uint32(x);
-    unsigned count = 32;
-    while (bits) {
-      count--;
-      bits >>= 1;
-    }
-    return zx_number(count);
-  }
+    operation = ZIRAN_ATANH;
+    break;
+  case ZX_BUILTIN_CLZ32:
+    operation = ZIRAN_CLZ32;
+    break;
   case ZX_BUILTIN_COSH:
-    return zx_number(cosh(x));
+    operation = ZIRAN_COSH;
+    break;
   case ZX_BUILTIN_EXPM1:
-    return zx_number(expm1(x));
+    operation = ZIRAN_EXPM1;
+    break;
   case ZX_BUILTIN_FROUND:
-    return zx_number((float)x);
+    operation = ZIRAN_FROUND;
+    break;
   case ZX_BUILTIN_F16ROUND:
-    return zx_number(decode_half(encode_half(x)));
+    operation = ZIRAN_F16ROUND;
+    break;
   case ZX_BUILTIN_LOG1P:
-    return zx_number(log1p(x));
+    operation = ZIRAN_LOG1P;
+    break;
   case ZX_BUILTIN_SINH:
-    return zx_number(sinh(x));
+    operation = ZIRAN_SINH;
+    break;
   case ZX_BUILTIN_TANH:
-    return zx_number(tanh(x));
+    operation = ZIRAN_TANH;
+    break;
   case ZX_BUILTIN_IMUL:
-    return zx_number(signed32(uint32(x) * uint32(y)));
+    operation = ZIRAN_IMUL;
+    break;
   case ZX_BUILTIN_TAN:
-    return zx_number(tan(x));
+    operation = ZIRAN_TAN;
+    break;
   case ZX_BUILTIN_ASIN:
-    return zx_number(asin(x));
+    operation = ZIRAN_ASIN;
+    break;
   case ZX_BUILTIN_ACOS:
-    return zx_number(acos(x));
+    operation = ZIRAN_ACOS;
+    break;
   case ZX_BUILTIN_ATAN:
-    return zx_number(atan(x));
+    operation = ZIRAN_ATAN;
+    break;
   case ZX_BUILTIN_ATAN2:
-    return zx_number(atan2(x, y));
+    operation = ZIRAN_ATAN2;
+    break;
   case ZX_BUILTIN_POW:
-    return zx_number(isnan(y) || ((x == 1 || x == -1) && isinf(y)) ? NAN : pow(x, y));
+    operation = ZIRAN_POW;
+    break;
   case ZX_BUILTIN_EXP:
-    return zx_number(exp(x));
+    operation = ZIRAN_EXP;
+    break;
   case ZX_BUILTIN_LOG:
-    return zx_number(log(x));
+    operation = ZIRAN_LOG;
+    break;
   case ZX_BUILTIN_LOG2:
-    return zx_number(log2(x));
+    operation = ZIRAN_LOG2;
+    break;
   case ZX_BUILTIN_LOG10:
-    return zx_number(log10(x));
-  case ZX_BUILTIN_ROUND:
-    return zx_number(round_half_up(x));
+    operation = ZIRAN_LOG10;
+    break;
   case ZX_BUILTIN_SIGN:
-    return zx_number(sign_of(x));
-  default: {
-    double root = cbrt(x), whole = round(root);
-    return zx_number(isfinite(x) && whole * whole * whole == x ? whole : root);
+    operation = ZIRAN_SIGN;
+    break;
+  case ZX_BUILTIN_CBRT:
+    operation = ZIRAN_CBRT;
+    break;
+  case ZX_BUILTIN_ROUND:
+    operation = ZIRAN_ROUND_HALF_UP;
+    break;
+  default:
+    zx_error("unknown numeric primitive");
   }
+  if (n != ziran_scalar_arity(operation)) {
+    zx_error("numeric primitive has invalid arity");
   }
+  return zx_number(
+      ziran_scalar(operation, args[0].number, n == 2 ? args[1].number : 0));
 }
 
 void zx_local_time(double seconds, struct tm *local) {
@@ -767,6 +777,24 @@ static int equal(ZxValue a, ZxValue b) {
   }
   if (big_data(a)) {
     return big_data(b) && !big_compare(big_data(a), big_data(b));
+  }
+  return a.heap == b.heap;
+}
+
+/* Tagged storage equality. Compatibility modules choose any additional
+ * equivalences, such as merging null with absent, or numeric object values. */
+static int storage_equal(ZxValue a, ZxValue b) {
+  if (a.type != b.type) {
+    return 0;
+  }
+  if (a.type == ZX_VOID || a.type == ZX_NULL) {
+    return 1;
+  }
+  if (a.type == ZX_NUMBER || a.type == ZX_BOOLEAN) {
+    return a.number == b.number;
+  }
+  if (a.type == ZX_STRING) {
+    return same_string(a.heap, b.heap);
   }
   return a.heap == b.heap;
 }
@@ -1017,7 +1045,6 @@ static ZxValue iterator_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
 static ZxValue iterator_constructor(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue iterator_call(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue iterator_intrinsic(ZxRuntime *, ZxValue, ZxValue);
-static void math_namespace(ZxRuntime *, ZxValue);
 
 #include "properties.h"
 static bool typed_number_element(ZxValue, ZxValue, ZxValue *, bool);
@@ -1529,14 +1556,12 @@ static ZxValue intrinsic_prototype(ZxRuntime *r, ZxValue key) {
       }
     }
     put_field(r, r->prototypes, key, prototype);
-    if (named(key, "Math") || named(key, "JSON") || named(key, "Reflect")) {
+    if (named(key, "JSON") || named(key, "Reflect")) {
       ZxValue tag = well_known_key(r, "toStringTag");
       put_field(r, prototype, tag, key);
       save_state(r, prototype, tag, (PropertyState){.flags = PROP_CONFIG});
     }
-    if (named(key, "Math")) {
-      math_namespace(r, prototype);
-    } else if (named(key, "Reflect")) {
+    if (named(key, "Reflect")) {
       reflect_namespace(r, prototype);
     } else if (named(key, "JSON")) {
       builtin_field(r, prototype, "rawJSON", zx_native_closure(r, json_raw, NULL, 0),
@@ -1704,7 +1729,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       zx_lua_set_metatable(r, args[0], args[1]);
       return zx_void();
     case ZX_BUILTIN_SAME_VALUE:
-      return zx_number(n == 2 && zx_lua_raw_equal(args[0], args[1]));
+      return zx_number(n == 2 && storage_equal(args[0], args[1]));
     case ZX_BUILTIN_IS_PACK:
       return zx_number(n && zx_lua_is_pack(args[0]));
     case ZX_BUILTIN_MAKE_PACK: {
@@ -1768,28 +1793,6 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     case ZX_BUILTIN_CALL_WITH_RECEIVER:
       if (n != 3 || args[2].type != ZX_ARRAY) {
         zx_error("a receiver call requires a function, a receiver and arguments");
-      }
-      if (args[0].type == ZX_FUNCTION && args[0].heap->builtin == ZX_HEAP_NATIVE &&
-#ifndef ZX_NO_ASYNC
-          !native_function_is(r, args[0], promise_method)
-#else
-          1
-#endif
-      ) {
-        /* Lua natives take the receiver as their first argument, and their
-           argument checks report it as self. Prototype methods below keep
-           the receiver separate. */
-        ZxHeap *rest = args[2].heap;
-        size_t count = rest->length + 1;
-        ZxScratch scratch;
-        ZxValue *merged = zx_scratch_begin(r, &scratch, count);
-        merged[0] = args[1];
-        if (rest->length) {
-          memcpy(merged + 1, rest->items, rest->length * sizeof *merged);
-        }
-        ZxValue result = zx_native_method_call(r, args[0], merged, count);
-        zx_scratch_end(r, &scratch);
-        return result;
       }
       return zx_call_receiver(r, args[0], args[1], args[2].heap->items,
                               args[2].heap->length);
@@ -3014,7 +3017,7 @@ static ZxValue string_raw(ZxRuntime *r, const ZxValue *args, size_t n) {
 
 ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
                          const ZxValue *args, size_t n) {
-  return invoke_with_receiver(r, fn, receiver, args, n);
+  return invoke_with_context(r, fn, receiver, args, n, zx_void(), 1);
 }
 
 #include "array_methods.h"
@@ -3024,7 +3027,6 @@ ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
 #ifndef ZX_NO_ASYNC
 #include "promise_methods.h"
 #endif
-#include "math_namespace.h"
 #include "object_ops.h"
 #include "json_methods.h"
 #include "reflection.h"

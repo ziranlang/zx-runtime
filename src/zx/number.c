@@ -1,6 +1,6 @@
 #include "runtime.h"
 #include "../numeric_text.h"
-#include "../../modules/math/digits.h"
+#include "../../modules/math/decimal.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -97,42 +97,8 @@ static int digit(char c) {
   return -1;
 }
 
-/* Keep 53 significant bits, then round once using the guard and sticky bits. */
 static double radix_number(const char *s, size_t n, int width) {
-  if (!n) {
-    return NAN;
-  }
-  uint64_t mantissa = 0;
-  int bits = 0, guard = 0, sticky = 0;
-  for (size_t i = 0; i < n; i++) {
-    int d = digit(s[i]);
-    if (d < 0 || d >= (1 << width)) {
-      return NAN;
-    }
-    for (int k = width - 1; k >= 0; k--) {
-      int bit = (d >> k) & 1;
-      if (!bits && !bit) {
-        continue;
-      }
-      if (bits < 1025) {
-        bits++;
-      }
-      if (bits <= 53) {
-        mantissa = (mantissa << 1) | bit;
-      } else if (bits == 54) {
-        guard = bit;
-      } else {
-        sticky |= bit;
-      }
-    }
-  }
-  if (bits > 1024) {
-    return INFINITY;
-  }
-  if (guard && (sticky || (mantissa & 1))) {
-    mantissa++;
-  }
-  return ldexp((double)mantissa, bits > 53 ? bits - 53 : 0);
+  return ziran_radix_integer(s, n, (unsigned)width);
 }
 
 static int decimal_digit(char c) {

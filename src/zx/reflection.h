@@ -1159,8 +1159,9 @@ static ZxValue reflect_operation(ZxRuntime *r, int id, const ZxValue *args, size
       r->roots = roots.parent;
       return receiver;
     }
-    ZxValue result = invoke_with_context(r, target, receiver, arg.heap->items,
-                                         promise ? 1 : arg.heap->length, constructor);
+    ZxValue result =
+        invoke_with_context(r, target, receiver, arg.heap->items,
+                            promise ? 1 : arg.heap->length, constructor, 0);
     if (native_function_is(r, target, construct_numeric) && proxy_object(prototype)) {
       result.heap->items[1] = prototype;
     }
