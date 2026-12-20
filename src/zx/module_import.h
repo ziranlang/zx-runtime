@@ -107,24 +107,9 @@ static ZxValue module_namespace(ZxRuntime *r, uint32_t index) {
   ZxValue value = *slot = zx_object(r, NULL, NULL, 0);
   value.heap->builtin = ZX_NULL_PROTOTYPE;
   ZxValue *strings = r->program.strings;
-  ZxValue order = heap(r, ZX_ARRAY, module->export_count);
-  ZxRoots roots = {r->roots, &order, 1};
-  r->roots = &roots;
+  /* The image supplies the enumeration order and the live slot for each name. */
   for (uint32_t i = 0; i < module->export_count; i++) {
-    uint32_t j = i;
-    ZxValue name = strings[module->exports[i].name];
-    while (j) {
-      uint32_t prev = (uint32_t)order.heap->items[j - 1].number;
-      if (!zx_truth(zx_binary(r, 8, name, strings[module->exports[prev].name]))) {
-        break;
-      }
-      order.heap->items[j] = order.heap->items[j - 1];
-      j--;
-    }
-    order.heap->items[j] = zx_number(i);
-  }
-  for (uint32_t i = 0; i < module->export_count; i++) {
-    ZxExport item = module->exports[(uint32_t)order.heap->items[i].number];
+    ZxExport item = module->exports[i];
     if (named(strings[item.name], "[[evaluate]]")) {
       continue;
     }
@@ -138,7 +123,6 @@ static ZxValue module_namespace(ZxRuntime *r, uint32_t index) {
   apply_descriptor(r, value, well_known_key(r, "toStringTag"),
                    zx_object(r, &key, &tag, 1));
   prevent_extensions(r, value);
-  r->roots = roots.parent;
   return value;
 }
 
