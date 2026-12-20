@@ -1,0 +1,48 @@
+/* Exercise propagation without executing recursive cycles or a deep call stack. */
+#include "zx/image.h"
+#include "zx/runtime.h"
+#include <assert.h>
+#include <stdlib.h>
+
+int main(int argc, char **argv) {
+  assert(argc == 2);
+  FILE *file = fopen(argv[1], "rb");
+  assert(file && !fseek(file, 0, SEEK_END));
+  long size = ftell(file);
+  assert(size > 0 && !fseek(file, 0, SEEK_SET));
+  unsigned char *bytes = malloc((size_t)size);
+  assert(bytes && fread(bytes, 1, (size_t)size, file) == (size_t)size && !fclose(file));
+  for (int mode = 0; mode < 8; mode++) {
+    ZxRuntime r = {0};
+    if (mode & 1) {
+      zx_load_resident(&r, bytes, (size_t)size, NULL);
+    } else {
+      zx_load(&r, bytes, (size_t)size);
+    }
+    assert(r.program.function_count == 2056);
+    for (uint32_t i = 1; i < r.program.function_count; i++) {
+      if (mode & 1) {
+        assert(!r.program.functions[i].decoded);
+        zx_lazy_function(&r, i);
+      }
+      const ZxFunction *f = &r.program.functions[i];
+      /* Forward chain to a dynamic body, a scalar cycle, a cycle with a
+       * dynamic escape, and alternating block counts with shared SSA. */
+      if (i <= 2048 || i == 2051 || i == 2052) {
+        assert(!f->types);
+      } else if (i == 2049 || i == 2050) {
+        assert((f->types != NULL) == !(mode & 1));
+      } else {
+        assert(f->types);
+      }
+    }
+    zx_initialize(&r);
+    for (uint32_t i = 2053; i < r.program.function_count; i++) {
+      ZxValue result = zx_call(&r, zx_closure(&r, i, NULL, 0), NULL, 0);
+      assert(result.type == ZX_NUMBER && result.number == 43);
+    }
+    zx_dispose(&r);
+  }
+  free(bytes);
+  puts("PASS scalar chains/cycles, CFG scratch reset, eager/cold and repeated loads");
+}

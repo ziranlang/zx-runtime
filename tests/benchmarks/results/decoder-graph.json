@@ -1,0 +1,154 @@
+{
+  "baseline": "b020183",
+  "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+  "method": "6 alternating rounds, 21 loads, first omitted; counts and RSS separate single loads; host under shared development load, not release timing",
+  "results": [
+    {
+      "app": "explorer",
+      "sha256": "b6a408be77cbd99c66ed67e822e90caa2cb9bbd82241e5f8450e75a29d855e74",
+      "samples_per_version": 120,
+      "counts": {
+        "baseline": {
+          "reallocations_per_load": "3487",
+          "callocations_per_load": "10120",
+          "calloc_bytes_per_load": "1370871",
+          "max_rss_kib": "21612"
+        },
+        "candidate": {
+          "reallocations_per_load": "3487",
+          "callocations_per_load": "7811",
+          "calloc_bytes_per_load": "849015",
+          "max_rss_kib": "21612"
+        }
+      },
+      "load_wall_ms": {
+        "baseline": 3.6336015,
+        "candidate": 3.557646,
+        "reduction_percent": 2.0903640644137744
+      },
+      "load_cpu_ms": {
+        "baseline": 3.6318485000000003,
+        "candidate": 3.556568,
+        "reduction_percent": 2.0727874524501866
+      },
+      "dispose_wall_ms": {
+        "baseline": 0.051581,
+        "candidate": 0.05073,
+        "reduction_percent": 1.649832302592047
+      }
+    },
+    {
+      "app": "kanban",
+      "sha256": "53ed6d34e4e4b21ce1fefe7081ea49dec16fa1e5f43ca07b7e81026c1b0de6a3",
+      "samples_per_version": 120,
+      "counts": {
+        "baseline": {
+          "reallocations_per_load": "6005",
+          "callocations_per_load": "46346",
+          "calloc_bytes_per_load": "6299551",
+          "max_rss_kib": "22124"
+        },
+        "candidate": {
+          "reallocations_per_load": "6005",
+          "callocations_per_load": "42576",
+          "calloc_bytes_per_load": "4922611",
+          "max_rss_kib": "22124"
+        }
+      },
+      "load_wall_ms": {
+        "baseline": 16.759445999999997,
+        "candidate": 16.181074000000002,
+        "reduction_percent": 3.451020994369347
+      },
+      "load_cpu_ms": {
+        "baseline": 16.753735,
+        "candidate": 16.1806025,
+        "reduction_percent": 3.4209237522259905
+      },
+      "dispose_wall_ms": {
+        "baseline": 0.346511,
+        "candidate": 0.2878655,
+        "reduction_percent": 16.92457093714197
+      }
+    },
+    {
+      "app": "terminal",
+      "sha256": "d54f44489c1bc193d72b69354b0914903350a016fc4c501f3d83c15f9f2d3eb5",
+      "samples_per_version": 120,
+      "counts": {
+        "baseline": {
+          "reallocations_per_load": "3718",
+          "callocations_per_load": "28655",
+          "calloc_bytes_per_load": "3300277",
+          "max_rss_kib": "23916"
+        },
+        "candidate": {
+          "reallocations_per_load": "3718",
+          "callocations_per_load": "26406",
+          "calloc_bytes_per_load": "2134641",
+          "max_rss_kib": "23916"
+        }
+      },
+      "load_wall_ms": {
+        "baseline": 8.9132875,
+        "candidate": 8.503517,
+        "reduction_percent": 4.597299256867893
+      },
+      "load_cpu_ms": {
+        "baseline": 8.913946,
+        "candidate": 8.504497,
+        "reduction_percent": 4.593352932584505
+      },
+      "dispose_wall_ms": {
+        "baseline": 0.11252000000000001,
+        "candidate": 0.08247499999999999,
+        "reduction_percent": 26.70191965872735
+      }
+    },
+    {
+      "app": "workbook",
+      "sha256": "bf1f77126a840cec4c714daf7197f88d767ed16f8f6b6147a9749909be63b68d",
+      "samples_per_version": 120,
+      "counts": {
+        "baseline": {
+          "reallocations_per_load": "4255",
+          "callocations_per_load": "12664",
+          "calloc_bytes_per_load": "1544392",
+          "max_rss_kib": "23916"
+        },
+        "candidate": {
+          "reallocations_per_load": "4255",
+          "callocations_per_load": "9955",
+          "calloc_bytes_per_load": "943032",
+          "max_rss_kib": "23916"
+        }
+      },
+      "load_wall_ms": {
+        "baseline": 4.4453375,
+        "candidate": 4.314563,
+        "reduction_percent": 2.941835125004577
+      },
+      "load_cpu_ms": {
+        "baseline": 4.445855,
+        "candidate": 4.315011,
+        "reduction_percent": 2.9430559476186224
+      },
+      "dispose_wall_ms": {
+        "baseline": 0.0601705,
+        "candidate": 0.057845,
+        "reduction_percent": 3.864850715882373
+      }
+    }
+  ],
+  "baseline_profile_explorer": {
+    "body01_calls": 1165,
+    "blocks01_calls": 1439,
+    "instruction01_calls": 96574,
+    "alloc_calls": 9569,
+    "shared_reemissions": 274,
+    "declaration_scans": 0,
+    "method": "one eager load; load.c compiled -O2 -pg -fno-inline before edits; counts only, profiling timing excluded"
+  },
+  "retained_work": "Shared re-emission assigns persistent registers and checks dominance; declarations already scan once per function; cold binding walk validates framing at load. All retained.",
+  "rss_limit": "Count-process high-water RSS was unchanged; inherited launcher memory can dominate. No peak-memory improvement claim."
+}

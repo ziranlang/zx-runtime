@@ -53,7 +53,8 @@ def main():
         run('ar', 'r', archive, work / 'load.c.o')
     executable = work / 'checked-load'
     run('cc', *flags, *(['-pg'] if args.profile else []), 'tests/benchmarks/checked-load.c',
-        *(['-DZX_LOAD_COUNT_REALLOCATIONS', '-Wl,--wrap=realloc'] if args.count_reallocations else []),
+        *(['-DZX_LOAD_COUNT_REALLOCATIONS', '-Wl,--wrap=realloc', '-Wl,--wrap=calloc']
+          if args.count_reallocations else []),
         'src/zx/context.c', archive, '-lm', '-o', executable)
     result = subprocess.run([str(executable), str(source), str(args.iterations)],
                             cwd=work, text=True, capture_output=True, check=True)

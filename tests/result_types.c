@@ -12,14 +12,19 @@ int main(int argc, char **argv) {
   assert(size > 0 && !fseek(file, 0, SEEK_SET));
   unsigned char *bytes = malloc((size_t)size);
   assert(bytes && fread(bytes, 1, (size_t)size, file) == (size_t)size && !fclose(file));
-  for (int mode = 0; mode < 2; ++mode) {
+  for (int mode = 0; mode < 8; ++mode) {
     ZxRuntime r = {0};
-    if (mode) {
+    if (mode & 1) {
       zx_load_resident(&r, bytes, (size_t)size, NULL);
     } else {
       zx_load(&r, bytes, (size_t)size);
     }
     assert(r.program.function_count == 65);
+    if (mode & 1) {
+      for (uint32_t i = 1; i < r.program.function_count; ++i) {
+        assert(!r.program.functions[i].decoded && !r.program.functions[i].types);
+      }
+    }
     zx_initialize(&r);
     for (uint32_t i = 1; i < r.program.function_count; ++i) {
       ZxValue result = zx_call(&r, zx_closure(&r, i, NULL, 0), NULL, 0);

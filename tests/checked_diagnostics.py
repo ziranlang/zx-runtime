@@ -14,18 +14,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('baseline_archive', type=Path)
+    parser.add_argument('baseline_archive', nargs='?', type=Path)
+    parser.add_argument('--baseline-reader', type=Path)
+    parser.add_argument('--all-modes', action='store_true',
+                        help='Also compare cold load, binding discovery and cold decode')
     parser.add_argument('--image', type=Path, help='Also compare deterministic mutations of this saved image')
     args = parser.parse_args()
+    if bool(args.baseline_archive) == bool(args.baseline_reader):
+        parser.error('Choose baseline_archive or --baseline-reader')
     with tempfile.TemporaryDirectory(prefix='zx-diagnostics-') as scratch:
         work = Path(scratch)
         fixtures = work / 'fixtures'
-        baseline = work / 'baseline'
-        subprocess.run(['cc', '-std=c11', '-D_DEFAULT_SOURCE', '-DZX_PORTABLE', '-Isrc',
+        baseline = args.baseline_reader.resolve() if args.baseline_reader else work / 'baseline'
+        if args.baseline_archive:
+            subprocess.run(['cc', '-std=c11', '-D_DEFAULT_SOURCE', '-DZX_PORTABLE', '-Isrc',
                         '-I.deps/spec/src', 'tests/reader.c', 'src/zx/context.c',
                         str(args.baseline_archive.resolve()), '-lm', '-o', str(baseline)],
                        cwd=ROOT, check=True)
-        subprocess.run([sys.executable, 'conformance.py', '--reader', 'build/zx01-check',
+        subprocess.run([sys.executable, 'tests/conformance.py', '--reader', 'build/zx01-check',
                         '--oracle', 'build/zx01-ssa-oracle', '--fixtures', str(fixtures)],
                        cwd=ROOT / '.deps/spec', check=True, stdout=subprocess.DEVNULL)
         cases = [fixtures / case['path'] for case in json.loads((fixtures / 'manifest.json').read_text())['files']]
@@ -46,11 +52,14 @@ def main():
                 path = work / f'truncated-{stop}.zx'
                 path.write_bytes(bad)
                 cases.append(path)
+        modes = [None, '--resident', '--resident-bindings', '--resident-decode'] if args.all_modes else [None]
         for image in cases:
-            old = subprocess.run([str(baseline), str(image)], capture_output=True, timeout=30)
-            new = subprocess.run([str(ROOT / 'build/reader'), str(image)], capture_output=True, timeout=30)
-            assert (old.returncode, old.stdout, old.stderr) == (new.returncode, new.stdout, new.stderr), image
-        print(f'PASS {len(cases)} baseline/current acceptance and byte-identical diagnostics')
+            for mode in modes:
+                extra = [mode] if mode else []
+                old = subprocess.run([str(baseline), str(image), *extra], capture_output=True, timeout=30)
+                new = subprocess.run([str(ROOT / 'build/reader'), str(image), *extra], capture_output=True, timeout=30)
+                assert (old.returncode, old.stdout, old.stderr) == (new.returncode, new.stdout, new.stderr), (image, mode)
+        print(f'PASS {len(cases) * len(modes)} baseline/current acceptance and byte-identical diagnostics')
 
 
 if __name__ == '__main__':

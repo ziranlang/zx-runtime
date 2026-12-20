@@ -96,6 +96,13 @@ typedef struct {
 } Words01;
 
 typedef struct {
+  Block01 *blocks;
+  uint32_t *work;
+  uint32_t capacity;
+} Graph01;
+
+typedef struct {
+  Graph01 *graph;
   Words01 *operands;
   size_t used;
   Reader *in;
@@ -1257,10 +1264,21 @@ static void body01(Decode01 *d) {
   ZxFunction *fn = d->fn;
   d->blocks = vector01(in, 12);
   require01(in, d->blocks > 0, "empty function");
-  d->cfg = alloc(d->blocks, sizeof *d->cfg);
+  Graph01 *graph = d->graph;
+  if (d->blocks > graph->capacity) {
+    free(graph->blocks);
+    free(graph->work);
+    graph->blocks = alloc(d->blocks, sizeof *graph->blocks);
+    graph->work = alloc(d->blocks, sizeof *graph->work);
+    graph->capacity = d->blocks;
+  } else {
+    memset(graph->blocks, 0, d->blocks * sizeof *graph->blocks);
+  }
+  d->cfg = graph->blocks;
   d->body_start = in->at;
   blocks01(d);
-  uint32_t *work = alloc(d->blocks, sizeof *work), end = 1;
+  uint32_t *work = graph->work, end = 1;
+  work[0] = 0;
   d->cfg[0].seen = 1;
   for (uint32_t i = 0; i < end; i++) {
     Block01 *b = &d->cfg[work[i]];
@@ -1328,11 +1346,9 @@ static void body01(Decode01 *d) {
   }
   clear_ranges01(d, work);
   promote01(fn);
-  free(work);
   for (uint32_t i = 1; i < d->blocks; i++) {
     free(d->cfg[i].types);
   }
-  free(d->cfg);
 }
 
 /* Compare names by their code units even when two different string ids
@@ -1402,9 +1418,11 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
   ZxFunction *f = &p->functions[index];
   Reader in = resident_body01(reader->image, reader->size, f->body);
   Words01 operands = {0};
+  Graph01 graph = {0};
   int initializer = p->modules[f->module].init == index;
   Signature01 s = reader->sig[f->wire_signature];
-  Decode01 d = {.in = &in,
+  Decode01 d = {.graph = &graph,
+                .in = &in,
                 .operands = &operands,
                 .initializer = initializer,
                 .runtime = r,
@@ -1418,6 +1436,8 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
   body01(&d);
   function_end01(&in);
   free(operands.words);
+  free(graph.blocks);
+  free(graph.work);
   if (!d.nonscalar && !d.environment && !f->captures && !s.pack && !s.async &&
       !initializer && (!s.result || zx01_scalar(s.result))) {
     f->types = alloc((size_t)f->arity + 1 + f->length, 1);
@@ -1460,6 +1480,69 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
       f->types = NULL;
     }
   }
+}
+
+/* Propagate the absence of scalar metadata through reverse call edges. Each
+ * candidate is removed once, including cycles that reach a dynamic callee;
+ * scalar-only recursive components retain their metadata. Build scratch only
+ * if a candidate actually calls a non-scalar function. */
+static void scalar_calls01(ZxProgram *p) {
+  size_t calls = 0;
+  int any = 0;
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    const ZxFunction *f = &p->functions[i];
+    for (uint32_t j = 0; f->types && j < f->length; j++) {
+      const ZxInstruction *op = &f->code[j];
+      if (op->op == ZX_OP_DIRECT) {
+        if (calls == SIZE_MAX) {
+          zx_error("ZX01 call graph limit");
+        }
+        calls++;
+        any |= !p->functions[op->args[1]].types;
+      }
+    }
+  }
+  if (!any) {
+    return;
+  }
+
+  typedef struct {
+    size_t next;
+    uint32_t caller;
+  } Call01;
+
+  size_t *heads = alloc(p->function_count, sizeof *heads);
+  uint32_t *work = alloc(p->function_count, sizeof *work);
+  Call01 *edges = alloc(calls, sizeof *edges);
+  size_t used = 0;
+  uint32_t end = 0;
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    const ZxFunction *f = &p->functions[i];
+    if (!f->types) {
+      work[end++] = i;
+    }
+    for (uint32_t j = 0; f->types && j < f->length; j++) {
+      const ZxInstruction *op = &f->code[j];
+      if (op->op == ZX_OP_DIRECT) {
+        uint32_t target = op->args[1];
+        edges[used] = (Call01){heads[target], i};
+        heads[target] = ++used;
+      }
+    }
+  }
+  for (uint32_t i = 0; i < end; i++) {
+    for (size_t e = heads[work[i]]; e; e = edges[e - 1].next) {
+      ZxFunction *f = &p->functions[edges[e - 1].caller];
+      if (f->types) {
+        free(f->types);
+        f->types = NULL;
+        work[end++] = edges[e - 1].caller;
+      }
+    }
+  }
+  free(edges);
+  free(work);
+  free(heads);
 }
 
 static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
@@ -1634,6 +1717,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   p->function_count = vector01(in, 36);
   p->functions = alloc(p->function_count, sizeof *p->functions);
   Words01 operands = {0};
+  Graph01 graph = {0};
   /* Only the scratch storage crosses function boundaries. Every SSA record
      is assigned in full before use, including forward declarations. */
   Value01 *values = NULL;
@@ -1698,7 +1782,8 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
       in->length = image_length;
       continue;
     }
-    Decode01 d = {.in = in,
+    Decode01 d = {.graph = &graph,
+                  .in = in,
                   .operands = &operands,
                   .result_types = result_types,
                   .result_capacity = result_capacity,
@@ -1741,6 +1826,8 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   free(values);
   free(result_types);
   free(operands.words);
+  free(graph.blocks);
+  free(graph.work);
   for (uint32_t i = 0; i < p->module_count; i++) {
     uint32_t id = p->modules[i].init;
     require01(in, id < p->function_count, "invalid initializer");
@@ -1766,21 +1853,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
       }
     }
   }
-  /* A scalar function stays scalar only while each direct callee is too. */
-  for (int changed = 1; changed;) {
-    changed = 0;
-    for (uint32_t i = 0; i < p->function_count; i++) {
-      ZxFunction *f = &p->functions[i];
-      for (uint32_t j = 0; f->types && j < f->length; j++) {
-        const ZxInstruction *op = &f->code[j];
-        if (op->op == ZX_OP_DIRECT && !p->functions[op->args[1]].types) {
-          free(f->types);
-          f->types = NULL;
-          changed = 1;
-        }
-      }
-    }
-  }
+  scalar_calls01(p);
   if (lazy) {
     /* Keep the decode tables for first-call decoding. */
     ZxImageReader *reader = alloc(1, sizeof *reader);

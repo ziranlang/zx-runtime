@@ -6,8 +6,17 @@
 #include <time.h>
 
 #ifdef ZX_LOAD_COUNT_REALLOCATIONS
+#include <sys/resource.h>
 static size_t reallocations;
+static size_t allocations, allocated_bytes;
 void *__real_realloc(void *, size_t);
+void *__real_calloc(size_t, size_t);
+
+void *__wrap_calloc(size_t count, size_t width) {
+  ++allocations;
+  allocated_bytes += count * width;
+  return __real_calloc(count, width);
+}
 
 void *__wrap_realloc(void *pointer, size_t bytes) {
   ++reallocations;
@@ -59,6 +68,13 @@ int main(int argc, char **argv) {
   free(bytes);
 #ifdef ZX_LOAD_COUNT_REALLOCATIONS
   fprintf(stderr, "reallocations_per_load=%.0f\n", (double)reallocations / iterations);
+  fprintf(stderr, "callocations_per_load=%.0f\ncalloc_bytes_per_load=%.0f\n",
+          (double)allocations / iterations, (double)allocated_bytes / iterations);
+  struct rusage usage;
+  if (getrusage(RUSAGE_SELF, &usage)) {
+    return 2;
+  }
+  fprintf(stderr, "max_rss_kib=%ld\n", usage.ru_maxrss);
 #endif
   return 0;
 }

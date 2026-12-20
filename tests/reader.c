@@ -1,6 +1,15 @@
+#include "zx/image.h"
 #include "zx/runtime.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+
+static void binding(void *host, const ZxRuntime *runtime, uint32_t op, uint32_t name) {
+  (void)host;
+  (void)runtime;
+  (void)op;
+  (void)name;
+}
 
 int main(int argc, char **argv) {
   if (argc != 2 && argc != 3) {
@@ -19,8 +28,19 @@ int main(int argc, char **argv) {
     return 2;
   }
   ZxRuntime runtime = {0};
-  zx_load(&runtime, bytes, size);
-  if (argc == 3) {
+  if (argc == 3 && !strncmp(argv[2], "--resident", 10)) {
+    ZxImageBindings bindings = {NULL, binding};
+    zx_load_resident(&runtime, bytes, size,
+                     !strcmp(argv[2], "--resident-bindings") ? &bindings : NULL);
+    if (!strcmp(argv[2], "--resident-decode")) {
+      for (uint32_t i = 0; i < runtime.program.function_count; i++) {
+        zx_lazy_function(&runtime, i);
+      }
+    }
+  } else {
+    zx_load(&runtime, bytes, size);
+  }
+  if (argc == 3 && !strcmp(argv[2], "--run")) {
     zx_start(&runtime);
   }
   zx_dispose(&runtime);

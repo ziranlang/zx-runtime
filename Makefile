@@ -34,6 +34,7 @@ check: build/reader build/frontend build/conversions
 	$(MAKE) -C $(SPEC) build/zx01-check build/zx01-ssa-oracle
 	python3 tests/check.py
 	python3 tests/result_types.py
+	python3 tests/decoder_graph.py
 	python3 tests/numeric_api.py
 
 clean:

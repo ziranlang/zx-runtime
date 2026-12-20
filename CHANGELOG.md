@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Reuse checked-loader CFG and reachability scratch across functions and
+  propagate scalar call metadata through a reverse-edge queue. Preserve eager
+  and resident validation, shared SSA re-emission and cold binding discovery.
+
 - Decode compact ZX01 instructions directly from bounded function records.
   Use the same reader for eager loads, resident calls, declarations and
   binding discovery. Reject obsolete feature words and malformed framing.
