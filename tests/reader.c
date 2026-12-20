@@ -34,7 +34,9 @@ int main(int argc, char **argv) {
                      !strcmp(argv[2], "--resident-bindings") ? &bindings : NULL);
     if (!strcmp(argv[2], "--resident-decode")) {
       for (uint32_t i = 0; i < runtime.program.function_count; i++) {
-        zx_lazy_function(&runtime, i);
+        if (!runtime.program.functions[i].decoded) {
+          zx_lazy_function(&runtime, i);
+        }
       }
     }
   } else {

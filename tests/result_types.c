@@ -1,8 +1,15 @@
 /* Reused decode scratch must not contaminate later scalar/type decisions. */
 #include "zx/image.h"
+#include "zx/opcodes.h"
 #include "zx/runtime.h"
 #include <assert.h>
 #include <stdlib.h>
+
+static void binding(void *host, const ZxRuntime *runtime, uint32_t op, uint32_t id) {
+  (void)runtime;
+  assert(op == ZX_OP_BUILTIN && id == 8);
+  (*(uint32_t *)host)++;
+}
 
 int main(int argc, char **argv) {
   assert(argc == 2);
@@ -14,12 +21,27 @@ int main(int argc, char **argv) {
   assert(bytes && fread(bytes, 1, (size_t)size, file) == (size_t)size && !fclose(file));
   for (int mode = 0; mode < 8; ++mode) {
     ZxRuntime r = {0};
+    uint32_t bindings_seen = 0;
+    ZxImageBindings bindings = {&bindings_seen, binding};
     if (mode & 1) {
-      zx_load_resident(&r, bytes, (size_t)size, NULL);
+      zx_load_resident(&r, bytes, (size_t)size, &bindings);
     } else {
-      zx_load(&r, bytes, (size_t)size);
+      zx_load_image(&r, bytes, (size_t)size, NULL, &bindings);
     }
+    assert(bindings_seen == 32);
     assert(r.program.function_count == 65);
+    static const uint16_t units[][4] = {
+        {109},    {0},      {0, 65, 127},           {128, 255, 256, 65535},
+        {0xd800}, {0xdc00}, {0xd83d, 0xde00, 65, 0}};
+    static const uint32_t lengths[] = {1, 0, 3, 4, 1, 1, 4};
+    assert(r.program.string_count == 7);
+    for (uint32_t i = 0; i < 7; i++) {
+      const ZxHeap *text = r.program.strings[i].heap;
+      assert(text->length == lengths[i]);
+      for (uint32_t j = 0; j < lengths[i]; j++) {
+        assert(text->text[j] == units[i][j]);
+      }
+    }
     if (mode & 1) {
       for (uint32_t i = 1; i < r.program.function_count; ++i) {
         assert(!r.program.functions[i].decoded && !r.program.functions[i].types);

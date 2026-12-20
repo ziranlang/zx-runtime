@@ -10,7 +10,7 @@ all: build/libzx.a
 restore:
 	python3 restore.py $(CACHE_REPO)
 
-build/libzx.a: $(ZX_PORTABLE) $(wildcard src/*.h src/zx/*.h src/zx/*.def) Makefile portable.mk dependencies.json restore.py
+build/libzx.a: $(ZX_PORTABLE) $(wildcard src/*.h src/zx/*.h src/zx/*.def $(SPEC)/src/*.h) Makefile portable.mk dependencies.json restore.py
 	@test -f $(SPEC)/src/wire.h || { echo 'Run make restore first'; exit 1; }
 	mkdir -p build
 	@set -e; dir=$$(mktemp -d build/.objects.XXXXXXXX); trap 'rm -rf "$$dir"' EXIT; \
@@ -32,10 +32,10 @@ check: build/reader build/frontend build/conversions
 	./build/conversions
 	./build/frontend
 	$(MAKE) -C $(SPEC) build/zx01-check build/zx01-ssa-oracle
-	python3 tests/check.py
-	python3 tests/result_types.py
-	python3 tests/decoder_graph.py
-	python3 tests/numeric_api.py
+	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/check.py
+	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/result_types.py
+	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/decoder_graph.py
+	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/numeric_api.py
 
 clean:
 	rm -f build/libzx.a build/reader build/frontend build/conversions

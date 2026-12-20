@@ -92,27 +92,28 @@
     }
   },
   "zx-spec": {
-    "commit": "fbbf533c4e617cc913ba8caeaed467aae05683ed",
+    "commit": "afa6ae1409f9222c066555f6ab374eff6560dd6b",
     "files": {
       "LICENSE": "65f6a112e0ae20e040ec94b1a578c0cffb9aadb4c4b7aad2ceb9c14f3143cab7",
-      "Makefile": "97a26d9976150b1c52d75c2f4ee595cd09b10520196e546b8ea7036008311191",
-      "docs/image.md": "f2456c5dd78b76c48c4d3360d43d32e096373ac346ccaaf3217efb9b91e83d99",
+      "Makefile": "a318b8bee885e184217de0731cf0d7e5398fd115749097dc0aac68ad5ab6b81f",
+      "docs/image.md": "b83ec44fca69db7dd8d13be6b002641865c9ef2e7ddf63d0c250089b6582174c",
       "src/builtin_ids.h": "91a4a5914a84ec2ac6e1ee158af83e9bf1d45468b87cd247cc834dff5b6b3202",
-      "src/capabilities.h": "79ddf57544a8836e97e2cbbc8ebad896a7c9805075b579814c6f06082f92f7c3",
+      "src/capabilities.h": "6881e56032e2a4ebd8eebdbfa4788efe40b0130d094b7a2e8c8a50f2e0e3cd73",
       "src/descriptors.h": "95dc4e7a94c9514df26a1e7adff8246931d2b6a8d34661b1db52ac71888170c7",
       "src/intrinsics01.h": "d6b8b628aa30d7f80b842356464428888492e61d203f5329769e2b9d3afa6712",
       "src/signatures.h": "d4271cd996dc82813325c2a70d9c8b53fa6941e27d4f098056a54ceefcdce0b6",
       "src/ssa.h": "ba12c89d2b0c9f3dc316a4fd0190d0c9d2c69c5b314a3b9aed1caf0be937e399",
-      "src/wire.h": "b3fc2577f1f83e62091cc899433ca9e036c7a6d48c6f213623a7b1851feb50af",
-      "tests/capability_fixtures.py": "ee879be601dfd3321449ec2a9ac6fc5c2ca7f2c832d389072d607fea4ece762f",
-      "tests/conformance.py": "4d2ae49d878f3fdf4128a04d7077dbac0ce59d42b536048449c6e35466fc1a46",
-      "tests/descriptor_fixtures.py": "6adcc89cea2778c899e961a70233fc1addd29cddbd861de6bdd8a5ecaa88653f",
+      "src/wire.h": "d639037be258ce65adaa1cda280c4a2df7df05c457347c665bdde9c69347f73d",
+      "tests/capability_fixtures.py": "0aa4e8cb15c9d8355ad68d881c106a06687219b3e81cbf21f0a7118d9f0613b1",
+      "tests/conformance.py": "e4455027a341f14bcbecb79ae37d3714d6202b32053332d44423adeb7e52ffdf",
+      "tests/descriptor_fixtures.py": "095e3a5dae316f1b658e2d65bc60ecb3fe298bfcc14c2daba34d60ae5dd4f62d",
       "tests/intrinsic_fixtures.py": "41bc1605c4853c0fda3c48fa08d3ac64fcdc798d986228180d3fa8b35efdab88",
       "tests/memory_operand_fixtures.py": "9d2943a8748d5a5553c0369b23e5b1c9d61ace5e64ade43323097552e5f65a75",
-      "tests/signature_fixtures.py": "8369df91e2d84f8a4cf1148de030e6d9a2105a1e6f611472dc3f1e460027d4da",
+      "tests/metadata_fixtures.py": "f4d6dc9a19a1c6aa9b780e34fb302d6118dca3c9d39ee59b93a77d39254e413e",
+      "tests/signature_fixtures.py": "cf3878e1459b6dd56a3fbb4263dbe219a0b5d44094fcf2fa9a9558061b5395fc",
       "tests/ssa.c": "42bed640db37a68c919ab39a2d468693db77676642f95cd47b0199804489e6c7",
-      "tests/ssa_fixtures.py": "2c04a929a769fc8a47509b07d3aa403c1d9a170d35c6ce01a1bbbd3985b784dc",
-      "tests/wire-framing.c": "778f0b8bcdb0a20058291f53ca1a5179df6295c22a44883768539e585f9384df"
+      "tests/ssa_fixtures.py": "5674601d860838e9a4f515de57cec46a64bc8b701f1dd7f2132d8feea22db212",
+      "tests/wire-framing.c": "d01c331346092e129dc7dc20b39eacf51a0ce73b6b45d67c31bc95d2f667027b"
     }
   }
 }

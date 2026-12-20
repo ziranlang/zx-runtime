@@ -6,59 +6,68 @@
 #include <stdlib.h>
 #include <string.h>
 
+static void put(unsigned char *bytes, size_t *at, uint32_t value) {
+  for (unsigned i = 0; i < 4; i++) {
+    bytes[(*at)++] = (unsigned char)(value >> (8 * i));
+  }
+}
+
 static void check(uint32_t op, uint32_t mode, uint32_t from, uint32_t to, int valid) {
   /* A void initializer and a separate function converting a zero constant.
      Keep the operation out of the initializer to exercise first-call decode. */
-  static const uint32_t prefix[] = {
-      0, 1,           0,   ZX01_FEATURES, /* header */
-      1, 1,           'm', 0,             /* text and blobs */
-      1, 0,           0,   0,
-      0, /* () -> void, no imports */
-      1, 0,           0,   0,
-      0, 0, /* module */
-      2, 32,          0,   0,
-      0, 0,           1,   0,
-      1, ZX01_RETURN, /* padded void return */
-      0, 0,           0,   0,
-      0, 1,           0,   3,
-  };
-  size_t n = sizeof prefix / sizeof *prefix;
-  uint32_t words[sizeof prefix / sizeof *prefix + 12] = {0};
-  memcpy(words, prefix, sizeof prefix);
-  unsigned char body[24] = {0};
-  uint32_t zero[2] = {0}, args[2] = {mode, 0};
-  uint32_t width = from == ZX01_I64 || from == ZX01_F64 ? 2 : 1;
-  size_t at =
-      zx01_encode_instruction(body, sizeof body, ZX01_CONST, from, zero, width, 0);
-  at += zx01_encode_instruction(body + at, sizeof body - at, op, to, args,
-                                op == ZX01_BITS ? 1 : 2, 1);
-  at += zx01_encode_instruction(body + at, sizeof body - at, ZX01_RETURN, ZX01_VOID,
-                                NULL, 0, 2);
-  words[n - 8] = 28 + (uint32_t)((at + 3) & ~(size_t)3);
-  for (size_t i = 0; i < at; i += 4) {
-    words[n++] = zx_image_word(body + i);
+  unsigned char bytes[256] = {0};
+  uint32_t prefix[] = {0, 1, 0, ZX01_FEATURES, 1};
+  size_t at = 0;
+  for (size_t i = 0; i < sizeof prefix / sizeof *prefix; i++) {
+    put(bytes, &at, prefix[i]);
   }
-  words[n++] = 0; /* resources */
-  words[n++] = 0; /* root */
-  words[n++] = UINT32_MAX;
-  words[n++] = UINT32_MAX;
-  words[n++] = 0; /* locations */
-  words[2] = 4 * n;
-  unsigned char bytes[sizeof words];
+  uint16_t name = 'm';
+  at += zx01_encode_text(bytes + at, sizeof bytes - at, &name, 1);
+  uint32_t tables[] = {0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 2};
+  for (size_t i = 0; i < sizeof tables / sizeof *tables; i++) {
+    put(bytes, &at, tables[i]);
+  }
+  for (int body = 0; body < 2; body++) {
+    size_t start = at;
+    put(bytes, &at, 0);
+    for (int field = 0; field < 4; field++) {
+      put(bytes, &at, 0);
+    }
+    put(bytes, &at, 1);
+    at += zx01_encode_block(bytes + at, sizeof bytes - at, NULL, 0, body ? 3 : 1);
+    if (body) {
+      uint32_t zero[2] = {0}, args[2] = {mode, 0};
+      uint32_t width = from == ZX01_I64 || from == ZX01_F64 ? 2 : 1;
+      at += zx01_encode_instruction(bytes + at, sizeof bytes - at, ZX01_CONST, from,
+                                    zero, width, 0);
+      at += zx01_encode_instruction(bytes + at, sizeof bytes - at, op, to, args,
+                                    op == ZX01_BITS ? 1 : 2, 1);
+    }
+    at += zx01_encode_instruction(bytes + at, sizeof bytes - at, ZX01_RETURN, ZX01_VOID,
+                                  NULL, 0, body ? 2 : 0);
+    while (at & 3) {
+      bytes[at++] = 0;
+    }
+    size_t header = start;
+    put(bytes, &header, (uint32_t)(at - start - 4));
+  }
+  uint32_t tail[] = {0, 0, UINT32_MAX, UINT32_MAX, 0};
+  for (size_t i = 0; i < sizeof tail / sizeof *tail; i++) {
+    put(bytes, &at, tail[i]);
+  }
+  size_t size_word = 8;
+  put(bytes, &size_word, (uint32_t)at);
   memcpy(bytes, ZX_IMAGE_MAGIC, 4);
-  for (size_t i = 4; i < 4 * n; i++) {
-    bytes[i] = (unsigned char)(words[i / 4] >> (8 * (i % 4)));
-  }
 
   ZxRuntime eager = {0}, resident = {0};
   char message[256];
-  int loaded = zx_protected_load(&eager, bytes, 4 * n, message, sizeof message);
+  int loaded = zx_protected_load(&eager, bytes, at, message, sizeof message);
   if (!loaded) {
     assert(strstr(message, "invalid conversion"));
   }
   zx_dispose(&eager);
 
-  zx_load_resident(&resident, bytes, 4 * n, NULL);
+  zx_load_resident(&resident, bytes, at, NULL);
   zx_initialize(&resident);
   assert(resident.program.functions[1].body);
   ZxValue fn = zx_closure(&resident, 1, NULL, 0), result;

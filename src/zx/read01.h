@@ -158,6 +158,16 @@ static inline void instruction01(Reader *in, Zx01Instruction *item) {
   in->at += span;
 }
 
+static Zx01Block block01(Reader *in) {
+  Zx01Block block;
+  size_t span = zx01_decode_block(in->data + in->at, in->length - in->at, &block);
+  if (!span) {
+    zx_error("ZX01 invalid block encoding at byte %zu", in->at);
+  }
+  in->at += span;
+  return block;
+}
+
 static void pad01(Reader *in) {
   while (in->at & 3) {
     if (in->at >= in->length || in->data[in->at++] != 0) {
@@ -167,9 +177,9 @@ static void pad01(Reader *in) {
 }
 
 /* The length excludes its own word. A function needs five header words,
- * two block counts and at least a two-byte terminator padded to four. */
+ * two one-byte block counts and a two-byte terminator. */
 static size_t function_limit01(Reader *in, size_t start, uint32_t length) {
-  if (length < 32 || (length & 3) || start > in->length ||
+  if (length < 24 || (length & 3) || start > in->length ||
       length > in->length - start) {
     zx_error("ZX01 invalid function length at byte %zu", start - 4);
   }
@@ -284,9 +294,10 @@ static void declarations01(Decode01 *d) {
   in.at = d->body_start;
   uint32_t id = 0;
   for (uint32_t b = 0; b < d->blocks; ++b) {
-    uint32_t params = vector01(&in, 4);
+    Zx01Block block = block01(&in);
+    uint32_t params = block.parameters;
     for (uint32_t i = 0; i < params; ++i, ++id) {
-      uint32_t type = word(&in);
+      uint32_t type = block.types[i];
       if (id < d->count) {
         continue;
       }
@@ -295,7 +306,7 @@ static void declarations01(Decode01 *d) {
       }
       d->values[id] = (Value01){.type = type, .block = b};
     }
-    uint32_t ops = vector01(&in, 2);
+    uint32_t ops = block.count;
     for (uint32_t i = 0; i < ops; ++i) {
       Zx01Instruction item;
       instruction01(&in, &item);
@@ -1155,14 +1166,15 @@ static void blocks01(Decode01 *d) {
     d->cfg[d->block].start = fn->length;
     d->cfg[d->block].scratch = base;
     d->cfg[d->block].clear = 0;
-    uint32_t params = vector01(in, 4);
+    Zx01Block block = block01(in);
+    uint32_t params = block.parameters;
     if (d->block) {
       signature01(d, &d->cfg[d->block], params);
     } else {
       require01(in, params == d->signature.arity, "block parameter mismatch");
     }
     for (uint32_t i = 0; i < params; i++) {
-      uint32_t type = word(in);
+      uint32_t type = block.types[i];
       d->op_start = fn->length;
       if (d->block) {
         parameter_type01(d, &d->cfg[d->block], i, type);
@@ -1191,7 +1203,7 @@ static void blocks01(Decode01 *d) {
       arg[1] = i;
       define01(d, (Value01){.type = type, .slot = arg[0]});
     }
-    uint32_t ops = vector01(in, 2);
+    uint32_t ops = block.count;
     require01(in, ops > 0, "empty block");
     for (uint32_t i = 0; i < ops; i++) {
       decode_op01(d, i + 1 == ops);
@@ -1262,7 +1274,7 @@ static void clear_ranges01(Decode01 *d, uint32_t *work) {
 static void body01(Decode01 *d) {
   Reader *in = d->in;
   ZxFunction *fn = d->fn;
-  d->blocks = vector01(in, 12);
+  d->blocks = vector01(in, 4);
   require01(in, d->blocks > 0, "empty function");
   Graph01 *graph = d->graph;
   if (d->blocks > graph->capacity) {
@@ -1583,18 +1595,22 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     free(p->strings);
     p->strings = items;
     for (uint32_t i = 0; i < n; i++) {
-      uint32_t len = vector01(in, pool ? 1 : 2);
       ZxValue v = {0};
       if (pool) {
+        uint32_t len = vector01(in, 1);
         blobs[i] = (Blob01){len, in->at};
         in->at += len;
       } else {
-        wire_texts[i] = (ZxWireText){in->data + in->at, len};
-        v = zx_heap_value(r, ZX_STRING, len);
-        for (uint32_t j = 0; j < len; j++) {
-          uint16_t unit = in->data[in->at++];
-          unit |= (uint16_t)in->data[in->at++] << 8;
-          v.heap->text[j] = unit;
+        Zx01Text wire;
+        size_t span = zx01_decode_text(in->data + in->at, in->length - in->at, &wire);
+        if (!span) {
+          zx_error("ZX01 invalid text encoding at byte %zu", in->at);
+        }
+        wire_texts[i] = wire;
+        in->at += span;
+        v = zx_heap_value(r, ZX_STRING, wire.length);
+        for (uint32_t j = 0; j < wire.length; j++) {
+          v.heap->text[j] = zx01_text_unit(wire, j);
         }
       }
       while (in->at % 4) {
@@ -1714,7 +1730,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   if (layout) {
     layout->functions = in->at;
   }
-  p->function_count = vector01(in, 36);
+  p->function_count = vector01(in, 28);
   p->functions = alloc(p->function_count, sizeof *p->functions);
   Words01 operands = {0};
   Graph01 graph = {0};
@@ -1952,11 +1968,10 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
         /* Undecoded bodies: the header walk yields the full operand count,
            so scanning the wire finds every intrinsic without decoding. */
         Reader scan = resident_body01(in->data, in->length, f->body);
-        uint32_t blocks = vector01(&scan, 12);
+        uint32_t blocks = vector01(&scan, 4);
         for (uint32_t b = 0; b < blocks; b++) {
-          uint32_t params = vector01(&scan, 4);
-          scan.at += (size_t)params * 4;
-          uint32_t ops = vector01(&scan, 2);
+          Zx01Block block = block01(&scan);
+          uint32_t ops = block.count;
           for (uint32_t k = 0; k < ops; k++) {
             Zx01Instruction item;
             instruction01(&scan, &item);

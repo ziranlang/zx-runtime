@@ -7,7 +7,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / '.deps/spec/tests'))
+SPEC = Path(os.environ.get('ZX_SPEC_DIR', ROOT / '.deps/spec')).resolve()
+sys.path.insert(0, str(SPEC / 'tests'))
 from ssa_fixtures import block, envelope, function_record, op
 
 
@@ -19,7 +20,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sanitize', action='store_true')
     args = parser.parse_args()
-    body = words(1, 1) + b'm\0\0\0' + words(0, 2, 0, 0, 0, 0, 4, 0)
+    body = words(1, 2) + b'm\0\0\0' + words(0, 2, 0, 0, 0, 0, 4, 0)
     body += words(0, 1, 0, 0, 0, 0, 0, 2056)
     body += function_record(0, 0, [block([], op(82))])
     for i in range(1, 2048):
@@ -44,7 +45,7 @@ def main():
     image.write_bytes(envelope(1, body))
     try:
         flags = [os.environ.get('CC', 'cc'), '-std=c11', '-DZX_PORTABLE',
-                 '-D_DEFAULT_SOURCE', '-Isrc', '-I.deps/spec/src', '-O1']
+                 '-D_DEFAULT_SOURCE', '-Isrc', '-I' + str(SPEC / 'src'), '-O1']
         objects = []
         if args.sanitize:
             flags += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-g']
