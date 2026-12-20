@@ -138,15 +138,12 @@ static const StaticMethod object_statics[] = {
     {"defineProperty", ZX_BUILTIN_OBJECT_DEFINE},
     {"entries", ZX_BUILTIN_OBJECT_ENTRIES},
     {"freeze", ZX_BUILTIN_OBJECT_FREEZE},
-    {"fromEntries", ZX_BUILTIN_OBJECT_FROM_ENTRIES},
     {"getOwnPropertyDescriptor", ZX_BUILTIN_OBJECT_DESCRIPTOR},
     {"getOwnPropertyDescriptors", ZX_BUILTIN_OBJECT_DESCRIPTORS},
     {"getOwnPropertyNames", ZX_BUILTIN_OBJECT_NAMES},
     {"getOwnPropertySymbols", ZX_BUILTIN_OBJECT_SYMBOLS},
     {"getPrototypeOf", ZX_BUILTIN_GET_PROTOTYPE_OF},
     {"groupBy", ZX_BUILTIN_OBJECT_GROUP_BY},
-    {"hasOwn", ZX_BUILTIN_OBJECT_HAS_OWN},
-    {"is", ZX_BUILTIN_OBJECT_IS},
     {"isExtensible", ZX_BUILTIN_OBJECT_EXTENSIBLE},
     {"isFrozen", ZX_BUILTIN_OBJECT_FROZEN},
     {"isSealed", ZX_BUILTIN_OBJECT_SEALED},
@@ -812,8 +809,6 @@ static unsigned static_method_length(int id) {
   case ZX_BUILTIN_OBJECT_DEFINE_MANY:
   case ZX_BUILTIN_OBJECT_DESCRIPTOR:
   case ZX_BUILTIN_OBJECT_GROUP_BY:
-  case ZX_BUILTIN_OBJECT_HAS_OWN:
-  case ZX_BUILTIN_OBJECT_IS:
   case ZX_BUILTIN_OBJECT_SET_PROTOTYPE:
     return 2;
   case ZX_BUILTIN_DATE_UTC:

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Retire builtin slots 139–141 without renumbering. Remove the three
+  Object methods from constructor metadata, dispatch and execution.
 - Consume the flattened zx-spec headers, image contract and conformance tests
   from revision `96c1927`. Host includes remain under `zx/`.
 

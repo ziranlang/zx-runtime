@@ -710,7 +710,7 @@ static long local_offset(double seconds, const struct tm *local) {
 }
 
 ZxValue zx_builtin(ZxRuntime *r, unsigned id) {
-  if (id >= ZX_BUILTIN_COUNT || id == 23 || id == 24) {
+  if (id >= ZX_BUILTIN_COUNT || id == 23 || id == 24 || (id >= 139 && id <= 141)) {
     zx_error("invalid builtin");
   }
   if (r->builtins[id].type == ZX_FUNCTION) {
@@ -1911,7 +1911,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return reflection_builtin(r, id, args, n);
   }
   if (id == ZX_BUILTIN_FOR_IN_KEYS ||
-      (id >= ZX_BUILTIN_OBJECT_VALUES && id <= ZX_BUILTIN_OBJECT_ASSIGN)) {
+      (id >= ZX_BUILTIN_OBJECT_VALUES && id <= ZX_BUILTIN_OBJECT_ENTRIES) ||
+      id == ZX_BUILTIN_OBJECT_GROUP_BY || id == ZX_BUILTIN_OBJECT_ASSIGN) {
     return object_builtin(r, id, args, n);
   }
   if (id == ZX_BUILTIN_ITERATOR_FROM) {

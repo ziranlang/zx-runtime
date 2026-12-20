@@ -473,7 +473,9 @@ static void primitive01(Decode01 *d, uint32_t *a, uint32_t n, Value01 *v) {
     require01(in, a[1] <= 3, "invalid unary selector");
     break;
   case ZX_OP_BUILTIN:
-    require01(in, a[1] < ZX_BUILTIN_COUNT && a[1] != 23 && a[1] != 24,
+    require01(in,
+              a[1] < ZX_BUILTIN_COUNT && a[1] != 23 && a[1] != 24 &&
+                  (a[1] < 139 || a[1] > 141),
               "invalid builtin");
     break;
   case ZX_OP_OBJECT:
