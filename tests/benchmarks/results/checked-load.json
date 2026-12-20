@@ -1,0 +1,65 @@
+[
+  {
+    "image": "/tmp/ziran-checked-load-bb240d91/baseline/input.zx",
+    "sha256": "0a31e42ac44f0bbd275ed54b2ca909c757cfa3efdeeb6d61936843fc98c440c3",
+    "rounds": 10,
+    "samples_per_version": 400,
+    "load_wall_ms": {
+      "baseline": 18.360581,
+      "candidate": 17.660474,
+      "reduction_percent": 3.813098289209904
+    },
+    "load_cpu_ms": {
+      "baseline": 18.3619055,
+      "candidate": 17.658597999999998,
+      "reduction_percent": 3.8302533470722877
+    },
+    "dispose_wall_ms": {
+      "baseline": 0.3650305,
+      "candidate": 0.380351,
+      "reduction_percent": -4.197046548165151
+    }
+  },
+  {
+    "image": "/mnt/storage/Projects/ziran/build/react-c-gallery-web.zx",
+    "sha256": "0dd1f1dc2d9ee444241ed1069c1d36476b781da016fe03374ca3ba4119f829ef",
+    "rounds": 10,
+    "samples_per_version": 400,
+    "load_wall_ms": {
+      "baseline": 0.9665520000000001,
+      "candidate": 0.973312,
+      "reduction_percent": -0.6993933073440317
+    },
+    "load_cpu_ms": {
+      "baseline": 0.966747,
+      "candidate": 0.973302,
+      "reduction_percent": -0.6780471002237443
+    },
+    "dispose_wall_ms": {
+      "baseline": 0.01745,
+      "candidate": 0.01441,
+      "reduction_percent": 17.421203438395416
+    }
+  },
+  {
+    "image": "/mnt/storage/Projects/ziran/build/mui-lua-gallery-web.zx",
+    "sha256": "5801bda1c13a915d84636624fc2dec4a8887fc38870cd0d0be03c3c3381d7510",
+    "rounds": 10,
+    "samples_per_version": 400,
+    "load_wall_ms": {
+      "baseline": 4.829721,
+      "candidate": 4.822291,
+      "reduction_percent": 0.153839114102039
+    },
+    "load_cpu_ms": {
+      "baseline": 4.829529,
+      "candidate": 4.8218495,
+      "reduction_percent": 0.15901136529048454
+    },
+    "dispose_wall_ms": {
+      "baseline": 0.07987,
+      "candidate": 0.080135,
+      "reduction_percent": -0.3317891573807463
+    }
+  }
+]

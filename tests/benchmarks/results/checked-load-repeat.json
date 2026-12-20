@@ -1,0 +1,23 @@
+[
+  {
+    "image": "/tmp/ziran-checked-load-bb240d91/baseline/input.zx",
+    "sha256": "0a31e42ac44f0bbd275ed54b2ca909c757cfa3efdeeb6d61936843fc98c440c3",
+    "rounds": 10,
+    "samples_per_version": 600,
+    "load_wall_ms": {
+      "baseline": 17.7322695,
+      "candidate": 17.042979000000003,
+      "reduction_percent": 3.887209699807448
+    },
+    "load_cpu_ms": {
+      "baseline": 17.733217500000002,
+      "candidate": 17.039884999999998,
+      "reduction_percent": 3.90979527544848
+    },
+    "dispose_wall_ms": {
+      "baseline": 0.340326,
+      "candidate": 0.345621,
+      "reduction_percent": -1.5558611449022486
+    }
+  }
+]

@@ -25,6 +25,7 @@ build/reader: tests/reader.c src/zx/context.c build/libzx.a
 check: build/reader
 	$(MAKE) -C $(SPEC) build/zx01-check build/zx01-ssa-oracle
 	python3 tests/check.py
+	python3 tests/result_types.py
 
 clean:
 	rm -f build/libzx.a build/reader

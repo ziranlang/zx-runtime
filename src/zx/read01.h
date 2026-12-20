@@ -14,7 +14,7 @@ typedef struct {
 
 typedef struct {
   uint32_t type, slot, block, known, saved;
-  int capture, undefined;
+  unsigned char capture, undefined;
 } Value01;
 
 typedef struct {
@@ -116,7 +116,7 @@ typedef struct {
   /* Result type of each emitted instruction, and the first instruction
      emitted for the operation being decoded. */
   unsigned char *result_types;
-  uint32_t op_start;
+  uint32_t op_start, result_capacity;
   ZxSsaDominator *dom;
   Block01 *cfg;
 } Decode01;
@@ -193,9 +193,13 @@ static uint32_t *emit01(Decode01 *d, uint32_t op, uint32_t n) {
   ZxFunction *f = d->fn;
   if (f->length == d->code_capacity) {
     f->code = grow01(f->code, &d->code_capacity, sizeof *f->code);
-    d->result_types = realloc(d->result_types, d->code_capacity);
-    if (!d->result_types) {
-      zx_error("out of memory");
+    if (d->code_capacity > d->result_capacity) {
+      unsigned char *types = realloc(d->result_types, d->code_capacity);
+      if (!types) {
+        zx_error("out of memory");
+      }
+      d->result_types = types;
+      d->result_capacity = d->code_capacity;
     }
   }
   d->result_types[f->length] = 0;
@@ -1618,6 +1622,10 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
      is assigned in full before use, including forward declarations. */
   Value01 *values = NULL;
   uint32_t capacity = 0;
+  /* Result-type scratch, like SSA values and operands, can serve every
+   * function. Every emitted instruction writes its type before it is read. */
+  unsigned char *result_types = NULL;
+  uint32_t result_capacity = 0;
   const Signature01 **signatures =
       lazy ? NULL : alloc(p->function_count, sizeof *signatures);
   if (layout) {
@@ -1672,6 +1680,8 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     }
     Decode01 d = {.in = in,
                   .operands = &operands,
+                  .result_types = result_types,
+                  .result_capacity = result_capacity,
                   .values = values,
                   .capacity = capacity,
                   .initializer = initializer,
@@ -1695,7 +1705,8 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
       f->types[f->arity] = (unsigned char)s.result;
       memcpy(f->types + f->arity + 1, d.result_types, f->length);
     }
-    free(d.result_types);
+    result_types = d.result_types;
+    result_capacity = d.result_capacity;
     if (d.environment) {
       f->captures = 1;
       f->result = ZX_RESULT_PACK;
@@ -1706,6 +1717,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     }
   }
   free(values);
+  free(result_types);
   free(operands.words);
   for (uint32_t i = 0; i < p->module_count; i++) {
     uint32_t id = p->modules[i].init;

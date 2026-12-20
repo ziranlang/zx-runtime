@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Reuse checked-decoder result-type scratch across functions and compact private
+  SSA flags. Preserve eager validation and diagnostics while reducing allocation
+  traffic and measured loading time for the same packaged Android image.
+
 - Use the shared builtin validity check from zx-spec `7b3f7ca` for both
   image decoding and direct calls.
 
