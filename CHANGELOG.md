@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Scope frontend callbacks to each runtime. Replace process-wide registration
+  with `runtime->frontend` and include the field in native ABI checks.
+
 - Export the portable archive source list in `portable.mk` so SDK and
   standalone builds can share the same host boundary.
 

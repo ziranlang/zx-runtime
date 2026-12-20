@@ -6,7 +6,7 @@
    (today the Lua compatibility module) registers implementations for the
    operations below when it loads; the neutral fallbacks keep plain ziran
    images running without any frontend. */
-typedef struct {
+typedef struct ZxFrontend {
   /* Call a frontend callable and keep every result of its result pack. */
   ZxValue (*call)(ZxRuntime *, ZxValue fn, const ZxValue *args, size_t count);
   /* The frontend string for raw bytes: identity and encoding are policy. */
@@ -20,9 +20,6 @@ typedef struct {
   /* The stderr traceback after a report's message line. */
   void (*traceback)(ZxRuntime *);
 } ZxFrontend;
-
-/* The compatibility module calls this once while registering its library. */
-void zx_frontend_register(const ZxFrontend *frontend);
 
 /* The neutral entry points the core names; frontend.c dispatches them. */
 size_t zx_location(ZxRuntime *, unsigned level, char *out, size_t size);

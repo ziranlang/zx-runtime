@@ -411,6 +411,8 @@ struct ZxRuntime {
   /* Raw platform locale, owned by the host for this runtime's lifetime.
      A NULL value selects the process locale environment on native hosts. */
   const char *locale;
+  /* Borrowed callback table for the lifetime of this runtime. */
+  const struct ZxFrontend *frontend;
 };
 
 _Noreturn void zx_error(const char *, ...);

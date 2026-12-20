@@ -22,11 +22,15 @@ build/libzx.a: $(ZX_PORTABLE) $(wildcard src/*.h src/zx/*.h src/zx/*.def) Makefi
 build/reader: tests/reader.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
-check: build/reader
+build/frontend: tests/frontend.c src/zx/context.c build/libzx.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) $^ $(LDFLAGS) -lm -o $@
+
+check: build/reader build/frontend
+	./build/frontend
 	$(MAKE) -C $(SPEC) build/zx01-check build/zx01-ssa-oracle
 	python3 tests/check.py
 	python3 tests/result_types.py
 	python3 tests/numeric_api.py
 
 clean:
-	rm -f build/libzx.a build/reader
+	rm -f build/libzx.a build/reader build/frontend

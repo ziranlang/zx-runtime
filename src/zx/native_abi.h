@@ -211,6 +211,7 @@ static const uint32_t zx_native_layout[] = {
     FIELD(ZxRuntime, async),
     FIELD(ZxRuntime, trace_sites),
     FIELD(ZxRuntime, locale),
+    FIELD(ZxRuntime, frontend),
 #undef FIELD
 };
 

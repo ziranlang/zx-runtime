@@ -6,17 +6,7 @@
 #include <android/log.h>
 #endif
 
-/* Dispatch from the neutral core into the registered language frontend.
-   Fallbacks run when no frontend is loaded, which is the plain ziran
-   regime; the frontend-only entries are unreachable then, because every
-   caller reaches them through frontend-provided code. */
-
-static const ZxFrontend *frontend;
-
-void zx_frontend_register(const ZxFrontend *table) {
-  frontend = table;
-}
-
+/* Frontend policy belongs to the runtime that opened the module. */
 static ZxFunction *closure_function(ZxRuntime *r, ZxFrame *frame) {
   if (frame->closure.type == ZX_FUNCTION &&
       frame->closure.heap->builtin == ZX_HEAP_CLOSURE) {
@@ -79,11 +69,13 @@ static void neutral_traceback(ZxRuntime *r) {
 }
 
 size_t zx_location(ZxRuntime *r, unsigned level, char *out, size_t size) {
+  const ZxFrontend *frontend = r ? r->frontend : NULL;
   return frontend && frontend->locate ? frontend->locate(r, level, out, size)
                                       : neutral_locate(r, level, out, size);
 }
 
 void zx_report_traceback(ZxRuntime *r) {
+  const ZxFrontend *frontend = r ? r->frontend : NULL;
   if (frontend && frontend->traceback) {
     frontend->traceback(r);
     return;
@@ -95,6 +87,7 @@ void zx_report_traceback(ZxRuntime *r) {
    closures, natives and services all carry their own conventions.
    Frontend-source functions cannot occur without a frontend. */
 ZxValue zx_bridge_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count) {
+  const ZxFrontend *frontend = r ? r->frontend : NULL;
   if (frontend && frontend->call) {
     return frontend->call(r, fn, args, count);
   }
@@ -102,16 +95,15 @@ ZxValue zx_bridge_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t cou
 }
 
 ZxValue zx_bridge_string(ZxRuntime *r, const char *bytes, size_t length) {
+  const ZxFrontend *frontend = r ? r->frontend : NULL;
   if (frontend && frontend->error_string) {
     return frontend->error_string(r, bytes, length);
   }
-  /* Plain ziran catches hold neutral text: both call sites pass
-     NUL-terminated messages. */
-  (void)length;
-  return zx_utf8(r, bytes);
+  return zx_utf8_bytes(r, bytes, length);
 }
 
 ZxValue zx_protect_dispatch(ZxRuntime *r, ZxValue handler, ZxValue *error) {
+  const ZxFrontend *frontend = r ? r->frontend : NULL;
   return frontend && frontend->dispatch_handler
              ? frontend->dispatch_handler(r, handler, error)
              : *error;
@@ -120,6 +112,7 @@ ZxValue zx_protect_dispatch(ZxRuntime *r, ZxValue handler, ZxValue *error) {
 /* Without a frontend the THROW instruction throws the plain value: no
    source frame runs here, so no position prefix applies. */
 void zx_bridge_throw(ZxRuntime *r, ZxValue value) {
+  const ZxFrontend *frontend = r ? r->frontend : NULL;
   if (frontend && frontend->throw_value) {
     frontend->throw_value(r, value);
     return;
