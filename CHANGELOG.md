@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Export the portable archive source list in `portable.mk` so SDK and
+  standalone builds can share the same host boundary.
+
 - Map typed numeric selectors to the shared math core in one table. Validate
   each reduction operand as it is consumed and check the numeric API in `make check`.
 

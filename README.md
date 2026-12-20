@@ -6,6 +6,11 @@ context switching through `src/zx/context.h`. The headless test executable
 links the included context implementation separately. Compile hosts with
 `-Isrc -I.deps/spec/src` to include `zx/runtime.h` and the restored ZX01 headers.
 
+`portable.mk` defines `ZX_PORTABLE` relative to the source root. Integrators
+can include this fragment without importing build rules or overriding compiler
+flags. Track the fragment as an archive prerequisite so removing a source
+also rebuilds the archive.
+
 Use a C11 compiler (for thread-local storage and atomics), ar, make, Python 3
 and curl. Run these commands from the repository root.
 
