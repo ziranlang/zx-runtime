@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Pin the shared math core to `bc165e28` so standalone `parseInt` handles
+  base-4 and base-32 digits with exact rounding.
+
 - Reject undocumented ZX01 `convert` mode 9 during eager and resident decode.
   Equal-width bit reinterpretation continues to use `bits`.
 
