@@ -18,6 +18,9 @@ int main(int argc, char **argv) {
     ZxValue argument = zx_utf8(&runtime, "-2");
     if (!strcmp(argv[1], "text")) {
       zx_call(&runtime, zx_builtin(&runtime, 8), &argument, 1);
+    } else if (!strcmp(argv[1], "reduction")) {
+      ZxValue items[] = {zx_number(NAN), zx_number(2), argument};
+      zx_call(&runtime, zx_builtin(&runtime, 10), items, 3);
     } else if (!strcmp(argv[1], "missing")) {
       numeric(&runtime, 8, 0, 0, 0);
     } else if (!strcmp(argv[1], "extra")) {
@@ -40,6 +43,15 @@ int main(int argc, char **argv) {
   assert(numeric(&runtime, ZX_BUILTIN_HYPOT, INFINITY, NAN, 2) == INFINITY);
   assert(numeric(&runtime, ZX_BUILTIN_CLZ32, 0, 0, 1) == 32);
   assert(numeric(&runtime, ZX_BUILTIN_IMUL, 4294967295.0, 5, 2) == -5);
+  ZxValue items[] = {zx_number(3), zx_number(4), zx_number(-12)};
+  assert(zx_call(&runtime, zx_builtin(&runtime, 10), items, 3).number == -12);
+  assert(zx_call(&runtime, zx_builtin(&runtime, 11), items, 3).number == 4);
+  assert(zx_call(&runtime, zx_builtin(&runtime, ZX_BUILTIN_HYPOT), items, 3).number ==
+         13);
+  assert(numeric(&runtime, ZX_BUILTIN_SIN, 0, 0, 1) == 0);
+  assert(numeric(&runtime, ZX_BUILTIN_COS, 0, 0, 1) == 1);
+  assert(numeric(&runtime, ZX_BUILTIN_TAN, 0, 0, 1) == 0);
+  assert(numeric(&runtime, ZX_BUILTIN_ACOSH, 1, 0, 1) == 0);
   zx_dispose(&runtime);
   puts("PASS typed numeric API, raw pow and signed reduction identities");
   return 0;

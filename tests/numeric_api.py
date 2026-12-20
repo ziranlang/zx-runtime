@@ -17,6 +17,7 @@ with tempfile.TemporaryDirectory(prefix='zx-numeric-api-') as directory:
     ], check=True)
     subprocess.run([str(executable)], check=True)
     for case, expected in [('text', 'requires numbers'),
+                           ('reduction', 'requires numbers'),
                            ('missing', 'invalid arity'),
                            ('extra', 'invalid arity'),
                            ('binary', 'invalid arity')]:

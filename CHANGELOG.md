@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Map typed numeric selectors to the shared math core in one table. Validate
+  each reduction operand as it is consumed and check the numeric API in `make check`.
+
 - Reuse checked-decoder result-type scratch across functions and compact private
   SSA flags. Preserve eager validation and diagnostics while reducing allocation
   traffic and measured loading time for the same packaged Android image.

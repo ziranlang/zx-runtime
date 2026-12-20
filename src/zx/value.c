@@ -532,124 +532,63 @@ static double signed32(uint32_t);
 
 /* These selectors are typed numeric primitives. Compatibility modules own
  * conversions, missing arguments and source-language exceptional cases. */
-static ZxValue zx_math(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
-  (void)r;
-  int reduction = id == 10 || id == 11 || id == ZX_BUILTIN_HYPOT;
-  for (size_t i = 0; i < n; i++) {
-    if (args[i].type != ZX_NUMBER) {
-      zx_error("numeric primitive requires numbers");
-    }
-  }
-  if (reduction) {
-    unsigned operation = id == 10   ? ZIRAN_MINIMUM
-                         : id == 11 ? ZIRAN_MAXIMUM
-                                    : ZIRAN_HYPOT;
-    double result = id == 10 ? INFINITY : id == 11 ? -INFINITY : 0;
+/* Store operation + 1 so gaps in the wire IDs never select operation zero. */
+static const unsigned char numeric_operations[] = {
+    [5] = ZIRAN_FLOOR + 1,
+    [6] = ZIRAN_CEIL + 1,
+    [7] = ZIRAN_TRUNC + 1,
+    [8] = ZIRAN_ABS + 1,
+    [9] = ZIRAN_SQRT + 1,
+    [10] = ZIRAN_MINIMUM + 1,
+    [11] = ZIRAN_MAXIMUM + 1,
+    [ZX_BUILTIN_SIN] = ZIRAN_SIN + 1,
+    [ZX_BUILTIN_COS] = ZIRAN_COS + 1,
+    [ZX_BUILTIN_ACOSH] = ZIRAN_ACOSH + 1,
+    [ZX_BUILTIN_ASINH] = ZIRAN_ASINH + 1,
+    [ZX_BUILTIN_ATANH] = ZIRAN_ATANH + 1,
+    [ZX_BUILTIN_CLZ32] = ZIRAN_CLZ32 + 1,
+    [ZX_BUILTIN_COSH] = ZIRAN_COSH + 1,
+    [ZX_BUILTIN_EXPM1] = ZIRAN_EXPM1 + 1,
+    [ZX_BUILTIN_FROUND] = ZIRAN_FROUND + 1,
+    [ZX_BUILTIN_F16ROUND] = ZIRAN_F16ROUND + 1,
+    [ZX_BUILTIN_LOG1P] = ZIRAN_LOG1P + 1,
+    [ZX_BUILTIN_SINH] = ZIRAN_SINH + 1,
+    [ZX_BUILTIN_TANH] = ZIRAN_TANH + 1,
+    [ZX_BUILTIN_IMUL] = ZIRAN_IMUL + 1,
+    [ZX_BUILTIN_TAN] = ZIRAN_TAN + 1,
+    [ZX_BUILTIN_ASIN] = ZIRAN_ASIN + 1,
+    [ZX_BUILTIN_ACOS] = ZIRAN_ACOS + 1,
+    [ZX_BUILTIN_ATAN] = ZIRAN_ATAN + 1,
+    [ZX_BUILTIN_ATAN2] = ZIRAN_ATAN2 + 1,
+    [ZX_BUILTIN_POW] = ZIRAN_POW + 1,
+    [ZX_BUILTIN_EXP] = ZIRAN_EXP + 1,
+    [ZX_BUILTIN_LOG] = ZIRAN_LOG + 1,
+    [ZX_BUILTIN_LOG2] = ZIRAN_LOG2 + 1,
+    [ZX_BUILTIN_LOG10] = ZIRAN_LOG10 + 1,
+    [ZX_BUILTIN_SIGN] = ZIRAN_SIGN + 1,
+    [ZX_BUILTIN_CBRT] = ZIRAN_CBRT + 1,
+    [ZX_BUILTIN_ROUND] = ZIRAN_ROUND_HALF_UP + 1,
+    [ZX_BUILTIN_HYPOT] = ZIRAN_HYPOT + 1,
+};
+
+static ZxValue zx_math(unsigned operation, const ZxValue *args, size_t n) {
+  if (operation == ZIRAN_MINIMUM || operation == ZIRAN_MAXIMUM ||
+      operation == ZIRAN_HYPOT) {
+    double result = operation == ZIRAN_MINIMUM   ? INFINITY
+                    : operation == ZIRAN_MAXIMUM ? -INFINITY
+                                                 : 0;
     for (size_t i = 0; i < n; i++) {
+      if (args[i].type != ZX_NUMBER) {
+        zx_error("numeric primitive requires numbers");
+      }
       result = ziran_scalar(operation, result, args[i].number);
     }
     return zx_number(result);
   }
-  unsigned operation;
-  switch (id) {
-  case 5:
-    operation = ZIRAN_FLOOR;
-    break;
-  case 6:
-    operation = ZIRAN_CEIL;
-    break;
-  case 7:
-    operation = ZIRAN_TRUNC;
-    break;
-  case 8:
-    operation = ZIRAN_ABS;
-    break;
-  case 9:
-    operation = ZIRAN_SQRT;
-    break;
-  case ZX_BUILTIN_SIN:
-    operation = ZIRAN_SIN;
-    break;
-  case ZX_BUILTIN_COS:
-    operation = ZIRAN_COS;
-    break;
-  case ZX_BUILTIN_ACOSH:
-    operation = ZIRAN_ACOSH;
-    break;
-  case ZX_BUILTIN_ASINH:
-    operation = ZIRAN_ASINH;
-    break;
-  case ZX_BUILTIN_ATANH:
-    operation = ZIRAN_ATANH;
-    break;
-  case ZX_BUILTIN_CLZ32:
-    operation = ZIRAN_CLZ32;
-    break;
-  case ZX_BUILTIN_COSH:
-    operation = ZIRAN_COSH;
-    break;
-  case ZX_BUILTIN_EXPM1:
-    operation = ZIRAN_EXPM1;
-    break;
-  case ZX_BUILTIN_FROUND:
-    operation = ZIRAN_FROUND;
-    break;
-  case ZX_BUILTIN_F16ROUND:
-    operation = ZIRAN_F16ROUND;
-    break;
-  case ZX_BUILTIN_LOG1P:
-    operation = ZIRAN_LOG1P;
-    break;
-  case ZX_BUILTIN_SINH:
-    operation = ZIRAN_SINH;
-    break;
-  case ZX_BUILTIN_TANH:
-    operation = ZIRAN_TANH;
-    break;
-  case ZX_BUILTIN_IMUL:
-    operation = ZIRAN_IMUL;
-    break;
-  case ZX_BUILTIN_TAN:
-    operation = ZIRAN_TAN;
-    break;
-  case ZX_BUILTIN_ASIN:
-    operation = ZIRAN_ASIN;
-    break;
-  case ZX_BUILTIN_ACOS:
-    operation = ZIRAN_ACOS;
-    break;
-  case ZX_BUILTIN_ATAN:
-    operation = ZIRAN_ATAN;
-    break;
-  case ZX_BUILTIN_ATAN2:
-    operation = ZIRAN_ATAN2;
-    break;
-  case ZX_BUILTIN_POW:
-    operation = ZIRAN_POW;
-    break;
-  case ZX_BUILTIN_EXP:
-    operation = ZIRAN_EXP;
-    break;
-  case ZX_BUILTIN_LOG:
-    operation = ZIRAN_LOG;
-    break;
-  case ZX_BUILTIN_LOG2:
-    operation = ZIRAN_LOG2;
-    break;
-  case ZX_BUILTIN_LOG10:
-    operation = ZIRAN_LOG10;
-    break;
-  case ZX_BUILTIN_SIGN:
-    operation = ZIRAN_SIGN;
-    break;
-  case ZX_BUILTIN_CBRT:
-    operation = ZIRAN_CBRT;
-    break;
-  case ZX_BUILTIN_ROUND:
-    operation = ZIRAN_ROUND_HALF_UP;
-    break;
-  default:
-    zx_error("unknown numeric primitive");
+  for (size_t i = 0; i < n; i++) {
+    if (args[i].type != ZX_NUMBER) {
+      zx_error("numeric primitive requires numbers");
+    }
   }
   if (n != ziran_scalar_arity(operation)) {
     zx_error("numeric primitive has invalid arity");
@@ -2261,10 +2200,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     ZxValue keys[3] = {zx_utf8(r, "tag"), zx_utf8(r, "props"), zx_utf8(r, "children")};
     return zx_object(r, keys, args, 3);
   }
-  if ((id >= 5 && id <= 11) || id == ZX_BUILTIN_SIN || id == ZX_BUILTIN_COS ||
-      (id >= ZX_BUILTIN_TAN && id <= ZX_BUILTIN_HYPOT) ||
-      (id >= ZX_BUILTIN_ACOSH && id <= ZX_BUILTIN_IMUL)) {
-    return zx_math(r, id, args, n);
+  if ((unsigned)id < sizeof numeric_operations && numeric_operations[id]) {
+    return zx_math(numeric_operations[id] - 1, args, n);
   }
   if (id == 12 || id == 13) {
     if (n != 3 || args[0].type != ZX_STRING || args[1].type != ZX_STRING ||

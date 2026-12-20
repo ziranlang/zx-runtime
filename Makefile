@@ -26,6 +26,7 @@ check: build/reader
 	$(MAKE) -C $(SPEC) build/zx01-check build/zx01-ssa-oracle
 	python3 tests/check.py
 	python3 tests/result_types.py
+	python3 tests/numeric_api.py
 
 clean:
 	rm -f build/libzx.a build/reader
