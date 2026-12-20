@@ -228,6 +228,7 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
   size_t saved_used = saved_stack ? saved_stack->used : 0;
   ZxRoots *saved_roots = r->roots;
   int saved_receiver = zx_native_has_receiver();
+  ZxRuntime *saved_current = current;
   current = r;
   protection = &frame;
 #ifdef ZIRAN_POSIX_RUNNER
@@ -237,9 +238,11 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
     *result = body ? zx_closure_body_call(r, fn, args, count)
                    : zx_bridge_call(r, fn, args, count);
     protection = frame.parent;
+    current = saved_current;
     return 1;
   }
   protection = frame.parent;
+  current = saved_current;
 #ifdef ZIRAN_POSIX_RUNNER
   zx_module_unwind(zx_module_trace(r), saved_span);
 #endif

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Restore the caller’s error context after a protected call into another
+  runtime, on both normal return and error.
+
 - Scope frontend callbacks to each runtime. Replace process-wide registration
   with `runtime->frontend` and include the field in native ABI checks.
 

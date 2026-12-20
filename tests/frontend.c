@@ -1,6 +1,7 @@
 #include "zx/heap.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static ZxRuntime active, plain;
 static unsigned traces, throws;
@@ -35,6 +36,31 @@ static void traceback(ZxRuntime *r) {
   traces++;
 }
 
+/* A host callback may run an independent guest and then raise its own error. */
+static ZxValue nested(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t n) {
+  (void)self;
+  assert(r == &active && n == 1);
+  ZxValue result;
+  int valid = args[0].number != 0;
+  int ok = zx_protected_call(&plain, zx_builtin(&plain, 8), args, valid, &result);
+  assert(ok == valid);
+  zx_error("outer");
+}
+
+static void check_nested(void) {
+  static const ZxFrontend positions = {.locate = locate};
+  active.frontend = &positions;
+  ZxValue fn = zx_native_closure(&active, nested, NULL, 0);
+  for (int valid = 0; valid <= 1; valid++) {
+    ZxValue arg = zx_number(valid), error;
+    int ok = zx_protected_call(&active, fn, &arg, 1, &error);
+    assert(!ok && error.type == ZX_STRING);
+    char *message = zx_to_utf8(&active, error);
+    assert(!strcmp(message, "frame:0: outer"));
+    free(message);
+  }
+}
+
 int main(void) {
   static const ZxFrontend hooks = {.call = call,
                                    .error_string = text,
@@ -61,6 +87,7 @@ int main(void) {
   assert(zx_protect_dispatch(&plain, handler, &arg).number == -43);
   zx_bridge_throw(&active, arg);
   assert(throws == 1);
+  check_nested();
   zx_dispose(&active);
   assert(!active.frontend && !zx_location(&active, 2, out, sizeof out));
   zx_dispose(&plain);
