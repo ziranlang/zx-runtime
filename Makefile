@@ -25,7 +25,11 @@ build/reader: tests/reader.c src/zx/context.c build/libzx.a
 build/frontend: tests/frontend.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) $^ $(LDFLAGS) -lm -o $@
 
-check: build/reader build/frontend
+build/conversions: tests/conversions.c src/zx/context.c build/libzx.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
+
+check: build/reader build/frontend build/conversions
+	./build/conversions
 	./build/frontend
 	$(MAKE) -C $(SPEC) build/zx01-check build/zx01-ssa-oracle
 	python3 tests/check.py
@@ -33,4 +37,4 @@ check: build/reader build/frontend
 	python3 tests/numeric_api.py
 
 clean:
-	rm -f build/libzx.a build/reader build/frontend
+	rm -f build/libzx.a build/reader build/frontend build/conversions

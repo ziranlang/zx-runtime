@@ -412,10 +412,11 @@ static int typed01(Decode01 *d, uint32_t op, uint32_t type, const uint32_t *a,
       ok = from == ZX01_F64 && type == ZX01_F32;
       break;
     case 9:
-      ok = (from == ZX01_I32 && type == ZX01_F32) ||
-           (from == ZX01_F32 && type == ZX01_I32) ||
-           (from == ZX01_I64 && type == ZX01_F64) ||
-           (from == ZX01_F64 && type == ZX01_I64);
+      /* Selector 9 is internal to bits, never a wire convert mode. */
+      ok = op == ZX01_BITS && ((from == ZX01_I32 && type == ZX01_F32) ||
+                               (from == ZX01_F32 && type == ZX01_I32) ||
+                               (from == ZX01_I64 && type == ZX01_F64) ||
+                               (from == ZX01_F64 && type == ZX01_I64));
       break;
     default:
       ok = 0;

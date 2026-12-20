@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Reject undocumented ZX01 `convert` mode 9 during eager and resident decode.
+  Equal-width bit reinterpretation continues to use `bits`.
+
 - Restore the caller’s error context after a protected call into another
   runtime, on both normal return and error.
 
