@@ -710,7 +710,7 @@ static long local_offset(double seconds, const struct tm *local) {
 }
 
 ZxValue zx_builtin(ZxRuntime *r, unsigned id) {
-  if (id >= ZX_BUILTIN_COUNT || id == 23 || id == 24 || (id >= 139 && id <= 141)) {
+  if (!zx_wire_builtin_valid(id)) {
     zx_error("invalid builtin");
   }
   if (r->builtins[id].type == ZX_FUNCTION) {

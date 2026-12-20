@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Use the shared builtin validity check from zx-spec `7b3f7ca` for both
+  image decoding and direct calls.
+
 - Retire builtin slots 139–141 without renumbering. Remove the three
   Object methods from constructor metadata, dispatch and execution.
 - Consume the flattened zx-spec headers, image contract and conformance tests
