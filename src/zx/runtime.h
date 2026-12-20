@@ -17,14 +17,8 @@ typedef struct ZxProgram ZxProgram;
 #define ZX_ERROR_CONSTRUCTOR(id)                                                       \
   ((id) >= ZX_BUILTIN_ERROR && (id) <= ZX_BUILTIN_SUPPRESSED_ERROR)
 
-/* Math functions taking numbers: one argument, two arguments or any count. */
-#define ZX_BUILTIN_MATH_UNARY(id)                                                      \
-  (((id) >= 5 && (id) <= 9) || (id) == ZX_BUILTIN_SIN || (id) == ZX_BUILTIN_COS ||     \
-   ((id) >= ZX_BUILTIN_TAN && (id) <= ZX_BUILTIN_ATAN) ||                              \
-   ((id) >= ZX_BUILTIN_EXP && (id) <= ZX_BUILTIN_CBRT) ||                              \
-   ((id) >= ZX_BUILTIN_ACOSH && (id) <= ZX_BUILTIN_TANH))
-#define ZX_BUILTIN_MATH_BINARY(id)                                                     \
-  ((id) == ZX_BUILTIN_ATAN2 || (id) == ZX_BUILTIN_POW || (id) == ZX_BUILTIN_IMUL)
+/* Fixed numeric inputs, or zero for reductions and non-scalar selectors. */
+unsigned zx_fixed_numeric_arity(unsigned id);
 
 /* Builtins have a fixed host ABI; portable callbacks can inspect extra arguments. */
 static inline unsigned zx_builtin_arity(unsigned id) {
@@ -58,7 +52,7 @@ static inline unsigned zx_builtin_arity(unsigned id) {
     return 3;
   }
   return id == 23 || id == ZX_BUILTIN_C_TERMINATE || id == ZX_BUILTIN_C_STREAM ||
-                 id == ZX_BUILTIN_PARSE_INT || ZX_BUILTIN_MATH_BINARY(id) ||
+                 id == ZX_BUILTIN_PARSE_INT || zx_fixed_numeric_arity(id) == 2 ||
                  id == ZX_BUILTIN_HYPOT || id == ZX_BUILTIN_MAPPING ||
                  id == ZX_BUILTIN_BIGINT_AS_INT_N || id == ZX_BUILTIN_BIGINT_AS_UINT_N
              ? 2

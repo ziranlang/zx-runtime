@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Derive fixed numeric input counts from the shared scalar operations.
+  Keep variadic reductions outside the fixed-input query.
+
+- Reject extra operands on the zero-argument random primitive before requesting
+  bytes from the host.
+
 - Pin the shared math core to `bc165e28` so standalone `parseInt` handles
   base-4 and base-32 digits with exact rounding.
 

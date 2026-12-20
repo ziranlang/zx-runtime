@@ -4,6 +4,12 @@
 #include <stdio.h>
 #include <string.h>
 
+static int entropy(void *host, unsigned char *bytes, size_t size) {
+  assert(size == sizeof(uint64_t));
+  memcpy(bytes, host, size);
+  return 1;
+}
+
 static double numeric(ZxRuntime *runtime, unsigned id, double x, double y,
                       size_t count) {
   ZxValue arguments[] = {zx_number(x), zx_number(y)};
@@ -21,6 +27,10 @@ int main(int argc, char **argv) {
     } else if (!strcmp(argv[1], "reduction")) {
       ZxValue items[] = {zx_number(NAN), zx_number(2), argument};
       zx_call(&runtime, zx_builtin(&runtime, 10), items, 3);
+    } else if (!strcmp(argv[1], "random-extra")) {
+      numeric(&runtime, ZX_BUILTIN_RANDOM, 1, 0, 1);
+    } else if (!strcmp(argv[1], "random-unavailable")) {
+      numeric(&runtime, ZX_BUILTIN_RANDOM, 0, 0, 0);
     } else if (!strcmp(argv[1], "missing")) {
       numeric(&runtime, 8, 0, 0, 0);
     } else if (!strcmp(argv[1], "extra")) {
@@ -32,6 +42,30 @@ int main(int argc, char **argv) {
     }
     return 3;
   }
+  unsigned unary = 0, binary = 0;
+  for (unsigned id = 0; id < ZX_BUILTIN_COUNT; id++) {
+    unsigned inputs = zx_fixed_numeric_arity(id);
+    if (inputs) {
+      assert(inputs == zx_builtin_arity(id));
+      assert(inputs == 1 || inputs == 2);
+      unary += inputs == 1;
+      binary += inputs == 2;
+      numeric(&runtime, id, 1, 1, inputs);
+    }
+  }
+  assert(unary == 29 && binary == 3);
+  assert(!zx_fixed_numeric_arity(10) && !zx_fixed_numeric_arity(11));
+  assert(!zx_fixed_numeric_arity(ZX_BUILTIN_HYPOT));
+  assert(!zx_fixed_numeric_arity(ZX_BUILTIN_RANDOM));
+  assert(!zx_fixed_numeric_arity(UINT32_MAX));
+  uint64_t bits = 0;
+  runtime.host = &bits;
+  runtime.random_bytes = entropy;
+  assert(numeric(&runtime, ZX_BUILTIN_RANDOM, 0, 0, 0) == 0);
+  bits = UINT64_C(1) << 63;
+  assert(numeric(&runtime, ZX_BUILTIN_RANDOM, 0, 0, 0) == 0.5);
+  bits = UINT64_MAX;
+  assert(numeric(&runtime, ZX_BUILTIN_RANDOM, 0, 0, 0) == 1 - 0x1p-53);
   assert(numeric(&runtime, 8, -43, 0, 1) == 43);
   assert(numeric(&runtime, ZX_BUILTIN_POW, 2, 8, 2) == 256);
   /* libm's numeric operation stays separate from ECMAScript pow policy. */

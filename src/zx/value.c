@@ -571,9 +571,21 @@ static const unsigned char numeric_operations[] = {
     [ZX_BUILTIN_HYPOT] = ZIRAN_HYPOT + 1,
 };
 
+static int numeric_reduction(unsigned operation) {
+  return operation == ZIRAN_MINIMUM || operation == ZIRAN_MAXIMUM ||
+         operation == ZIRAN_HYPOT;
+}
+
+unsigned zx_fixed_numeric_arity(unsigned id) {
+  if (id >= sizeof numeric_operations || !numeric_operations[id]) {
+    return 0;
+  }
+  unsigned operation = numeric_operations[id] - 1;
+  return numeric_reduction(operation) ? 0 : ziran_scalar_arity(operation);
+}
+
 static ZxValue zx_math(unsigned operation, const ZxValue *args, size_t n) {
-  if (operation == ZIRAN_MINIMUM || operation == ZIRAN_MAXIMUM ||
-      operation == ZIRAN_HYPOT) {
+  if (numeric_reduction(operation)) {
     double result = operation == ZIRAN_MINIMUM   ? INFINITY
                     : operation == ZIRAN_MAXIMUM ? -INFINITY
                                                  : 0;
@@ -2180,6 +2192,9 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_parse_number(text, id == ZX_BUILTIN_PARSE_INT, radix);
   }
   if (id == ZX_BUILTIN_RANDOM) {
+    if (n) {
+      zx_error("numeric primitive has invalid arity");
+    }
     uint64_t bits;
     if (!r->random_bytes ||
         !r->random_bytes(r->host, (unsigned char *)&bits, sizeof bits)) {
