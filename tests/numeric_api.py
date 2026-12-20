@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory(prefix='zx-numeric-api-') as directory:
     executable = Path(directory) / 'numeric-api'
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + [
         '-std=c11', '-DZX_PORTABLE', '-I', str(ROOT / 'src'),
-        '-I', str(ROOT / '.deps/spec/src/zx'),
+        '-I', str(ROOT / '.deps/spec/src'),
         str(ROOT / 'tests/numeric_api.c'), str(ROOT / 'src/zx/context.c'),
         str(ROOT / 'build/libzx.a'), '-lm', '-o', str(executable)
     ], check=True)

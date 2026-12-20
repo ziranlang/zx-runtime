@@ -2,7 +2,7 @@ CC = cc
 CFLAGS = -O2
 SPEC = .deps/spec
 SOURCES = src/pcre2.c $(addprefix src/zx/,launch.c execute.c value.c native.c table.c lua.c protect.c frontend.c number.c load.c json.c resources.c async.c fiber.c)
-FLAGS = -std=c11 -DZX_PORTABLE -Isrc -I$(SPEC)/src/zx
+FLAGS = -std=c11 -DZX_PORTABLE -Isrc -I$(SPEC)/src
 
 .PHONY: all check restore clean
 all: build/libzx.a
@@ -11,7 +11,7 @@ restore:
 	python3 restore.py $(CACHE_REPO)
 
 build/libzx.a: $(SOURCES) $(wildcard src/*.h src/zx/*.h src/zx/*.def) Makefile dependencies.json restore.py
-	@test -f $(SPEC)/src/zx/wire.h || { echo 'Run make restore first'; exit 1; }
+	@test -f $(SPEC)/src/wire.h || { echo 'Run make restore first'; exit 1; }
 	mkdir -p build
 	@set -e; dir=$$(mktemp -d build/.objects.XXXXXXXX); trap 'rm -rf "$$dir"' EXIT; \
 	for src in $(SOURCES); do \

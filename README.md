@@ -3,7 +3,8 @@
 This repository builds the portable ZX01 loader and execution engine as
 `build/libzx.a`. Hosts use `src/zx/runtime.h` and `src/zx/launch.h` and supply
 context switching through `src/zx/context.h`. The headless test executable
-links the included context implementation separately.
+links the included context implementation separately. Compile hosts with
+`-Isrc -I.deps/spec/src` to include `zx/runtime.h` and the restored ZX01 headers.
 
 Use a C11 compiler (for thread-local storage and atomics), ar, make, Python 3
 and curl. Run these commands from the repository root.
@@ -19,6 +20,9 @@ commit and file digest. Restore downloads archives and writes only the listed
 files under ignored dependency directories. For offline use with existing Git
 objects, use `make restore CACHE_REPO=/path/to/sdk` with `spec/zx-spec` and
 `modules/<name>` present. The build and tests need no SDK or language compiler.
+
+Restore preserves the public package layout under `.deps/spec`, including
+`src/*.h`, `docs/image.md` and `tests/conformance.py`.
 
 `make check` builds the pinned specification validator, compares every generated
 fixture with the portable loader and executes the reference vector. Any mismatch fails the check.

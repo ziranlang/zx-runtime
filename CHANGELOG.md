@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Consume the flattened zx-spec headers, image contract and conformance tests
+  from revision `96c1927`. Host includes remain under `zx/`.
+
 - Delegate numeric selectors and radix rounding to the pinned math core. Require
   numeric operands and exact scalar arities; compatibility modules own Math
   namespaces, coercion and defaults. Preserve explicit receiver calls through

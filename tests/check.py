@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 with tempfile.TemporaryDirectory() as directory:
-    subprocess.run([sys.executable, 'conformance.py',
+    subprocess.run([sys.executable, 'tests/conformance.py',
                     '--reader', 'build/zx01-check', '--oracle', 'build/zx01-ssa-oracle',
                     '--fixtures', directory], cwd='.deps/spec', check=True)
     root = Path(directory)
