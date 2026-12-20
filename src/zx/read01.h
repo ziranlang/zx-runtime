@@ -141,40 +141,51 @@ static void require01(Reader *in, int ok, const char *message) {
   }
 }
 
-/* Both the forward-declaration pass and the decoder must skip exactly the
-   same number of words, even for an instruction spanning a large scope. */
-static uint32_t instruction_header(Reader *in, uint32_t *op, uint32_t *type) {
-  uint32_t header = word(in), n = header >> 16;
-  *op = header & 255;
-  *type = (header >> 8) & 255;
-  if (n == UINT16_MAX) {
-    n = word(in);
-    require01(in, n >= UINT16_MAX, "noncanonical instruction length");
+/* All passes consume exactly the same bounded byte records. A declaration or
+ * binding scan borrows the operand span and reads only the fields it needs. */
+static inline void instruction01(Reader *in, Zx01Instruction *item) {
+  size_t span = zx01_decode_instruction(in->data + in->at, in->length - in->at, item);
+  if (!span) {
+    zx_error("ZX01 invalid instruction encoding at byte %zu", in->at);
   }
-  require01(in, n <= (in->length - in->at) / 4, "truncated instruction");
-  return n;
+  in->at += span;
+}
+
+static void pad01(Reader *in) {
+  while (in->at & 3) {
+    if (in->at >= in->length || in->data[in->at++] != 0) {
+      zx_error("ZX01 invalid block padding at byte %zu", in->at);
+    }
+  }
+}
+
+/* The length excludes its own word. A function needs five header words,
+ * two block counts and at least a two-byte terminator padded to four. */
+static size_t function_limit01(Reader *in, size_t start, uint32_t length) {
+  if (length < 32 || (length & 3) || start > in->length ||
+      length > in->length - start) {
+    zx_error("ZX01 invalid function length at byte %zu", start - 4);
+  }
+  return start + length;
+}
+
+static Reader resident_body01(const unsigned char *data, size_t size, size_t body) {
+  /* The header pass already verified this offset inside the resident image. */
+  Reader in = {data, size, body};
+  in.length = function_limit01(&in, body - 16, zx_image_word(data + body - 20));
+  return in;
+}
+
+static void function_end01(Reader *in) {
+  if (in->at != in->length) {
+    zx_error("ZX01 function length mismatch at byte %zu", in->at);
+  }
 }
 
 static uint32_t index01(Reader *in, uint32_t limit) {
   uint32_t i = word(in);
   require01(in, i < limit, "invalid table index");
   return i;
-}
-
-/* Walks one wire body without decoding it, leaving the reader at the next
-   function record. Its structure is validated when the body is decoded on
-   first call. */
-static void skip_body01(Reader *in) {
-  uint32_t blocks = vector01(in, 12);
-  for (uint32_t b = 0; b < blocks; b++) {
-    uint32_t params = vector01(in, 4);
-    in->at += (size_t)params * 4;
-    uint32_t ops = vector01(in, 4);
-    for (uint32_t i = 0; i < ops; i++) {
-      uint32_t op, type, n = instruction_header(in, &op, &type);
-      in->at += (size_t)n * 4;
-    }
-  }
 }
 
 static void *grow01(void *old, uint32_t *capacity, size_t width) {
@@ -277,9 +288,11 @@ static void declarations01(Decode01 *d) {
       }
       d->values[id] = (Value01){.type = type, .block = b};
     }
-    uint32_t ops = vector01(&in, 4);
+    uint32_t ops = vector01(&in, 2);
     for (uint32_t i = 0; i < ops; ++i) {
-      uint32_t op, type, n = instruction_header(&in, &op, &type);
+      Zx01Instruction item;
+      instruction01(&in, &item);
+      uint32_t op = item.op, type = item.type, n = item.count;
       if (type && id++ >= d->count) {
         if (id - 1 == d->capacity) {
           d->values = grow01(d->values, &d->capacity, sizeof *d->values);
@@ -288,15 +301,15 @@ static void declarations01(Decode01 *d) {
         *v = (Value01){.type = type, .block = b};
         if (op == ZX01_BOX && n == 1) {
           v->known = UINT32_MAX;
-          v->slot = zx_image_word(in.data + in.at);
+          v->slot = zx01_operand(&item, 0, 0);
         } else if (op == ZX01_INTRINSIC && n) {
-          uint32_t operation = zx_image_word(in.data + in.at);
-          uint32_t selector = n > 1 ? zx_image_word(in.data + in.at + 4) : 0;
+          uint32_t operation = zx01_operand(&item, 0, 0);
+          uint32_t selector = n > 1 ? zx01_operand(&item, 1, 0) : 0;
           v->known = zx01_intrinsic_type(operation, selector);
         }
       }
-      in.at += (size_t)n * 4;
     }
+    pad01(&in);
   }
   for (uint32_t i = d->count; i < id; ++i) {
     Value01 *v = d->values + i;
@@ -587,15 +600,13 @@ static void transfer01(Decode01 *d, uint32_t *edge) {
 
 static void decode_op01(Decode01 *d, int last) {
   Reader *in = d->in;
-  uint32_t op, type, n = instruction_header(in, &op, &type);
-  const unsigned char *bytes = in->data + in->at;
-  in->at += (size_t)n * 4;
+  Zx01Instruction item;
+  instruction01(in, &item);
+  uint32_t op = item.op, type = item.type, n = item.count;
   d->op_start = d->fn->length;
   require01(in, (op >= ZX01_JUMP) == last, "misplaced terminator");
   uint32_t small[8], *a = n <= 8 ? small : alloc(n, sizeof *a);
-  for (uint32_t i = 0; i < n; i++) {
-    a[i] = zx_image_word(bytes + (size_t)i * 4);
-  }
+  zx01_operands(&item, d->count, a);
   Value01 v = {.type = type};
   uint32_t *out;
 #define SHAPE(t, len)                                                                  \
@@ -1173,11 +1184,12 @@ static void blocks01(Decode01 *d) {
       arg[1] = i;
       define01(d, (Value01){.type = type, .slot = arg[0]});
     }
-    uint32_t ops = vector01(in, 4);
+    uint32_t ops = vector01(in, 2);
     require01(in, ops > 0, "empty block");
     for (uint32_t i = 0; i < ops; i++) {
       decode_op01(d, i + 1 == ops);
     }
+    pad01(in);
     if (d->reg > d->cfg[d->block].scratch) {
       d->cfg[d->block].scratch = d->reg;
     }
@@ -1388,7 +1400,7 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
   ZxProgram *p = &r->program;
   ZxImageReader *reader = p->reader;
   ZxFunction *f = &p->functions[index];
-  Reader in = {reader->image, reader->size, f->body};
+  Reader in = resident_body01(reader->image, reader->size, f->body);
   Words01 operands = {0};
   int initializer = p->modules[f->module].init == index;
   Signature01 s = reader->sig[f->wire_signature];
@@ -1404,6 +1416,7 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
                 .signature = s,
                 .text = reader->text};
   body01(&d);
+  function_end01(&in);
   free(operands.words);
   if (!d.nonscalar && !d.environment && !f->captures && !s.pack && !s.async &&
       !initializer && (!s.result || zx01_scalar(s.result))) {
@@ -1459,7 +1472,9 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     layout->version = rev;
   }
   require01(in, word(in) == in->length, "size mismatch");
-  require01(in, word(in) == 0, "unsupported features");
+  if (word(in) != ZX01_FEATURES) {
+    zx_error("ZX01 unsupported features at byte 12");
+  }
   ZxProgram *p = &r->program;
   if (lazy) {
     /* A resident image: lazy decode reads the wire bodies in place and
@@ -1616,7 +1631,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   if (layout) {
     layout->functions = in->at;
   }
-  p->function_count = vector01(in, 32);
+  p->function_count = vector01(in, 36);
   p->functions = alloc(p->function_count, sizeof *p->functions);
   Words01 operands = {0};
   /* Only the scratch storage crosses function boundaries. Every SSA record
@@ -1636,6 +1651,9 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     if (layout) {
       layout->function_offsets[i] = in->at;
     }
+    size_t image_length = in->length;
+    uint32_t length = word(in);
+    in->length = function_limit01(in, in->at, length);
     ZxFunction *f = &p->functions[i];
     f->module = index01(in, p->module_count);
     f->name = index01(in, text);
@@ -1673,10 +1691,11 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
                 "initializer must be () -> void");
     }
     if (lazy && !initializer) {
-      /* Decode on first call: record where the body starts and walk past it.
+      /* Decode on first call: jump straight to the next length-prefixed record.
          Initializers stay eager — library probes read their code directly. */
       f->body = in->at;
-      skip_body01(in);
+      in->at = in->length;
+      in->length = image_length;
       continue;
     }
     Decode01 d = {.in = in,
@@ -1695,6 +1714,8 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
                   .signature = s,
                   .text = text};
     body01(&d);
+    function_end01(in);
+    in->length = image_length;
     values = d.values;
     capacity = d.capacity;
     if (!d.nonscalar && !d.environment && !f->captures && !s.pack && !s.async &&
@@ -1857,22 +1878,24 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
       if (f->body) {
         /* Undecoded bodies: the header walk yields the full operand count,
            so scanning the wire finds every intrinsic without decoding. */
-        Reader scan = {in->data, in->length, f->body};
+        Reader scan = resident_body01(in->data, in->length, f->body);
         uint32_t blocks = vector01(&scan, 12);
         for (uint32_t b = 0; b < blocks; b++) {
           uint32_t params = vector01(&scan, 4);
           scan.at += (size_t)params * 4;
-          uint32_t ops = vector01(&scan, 4);
+          uint32_t ops = vector01(&scan, 2);
           for (uint32_t k = 0; k < ops; k++) {
-            uint32_t op, type, n = instruction_header(&scan, &op, &type);
-            if (op == ZX01_INTRINSIC && n >= 2 &&
-                zx_image_word(scan.data + scan.at) == ZX_OP_BUILTIN) {
+            Zx01Instruction item;
+            instruction01(&scan, &item);
+            if (item.op == ZX01_INTRINSIC && item.count >= 2 &&
+                zx01_operand(&item, 0, 0) == ZX_OP_BUILTIN) {
               bindings->visit(bindings->host, r, ZX_OP_BUILTIN,
-                              zx_image_word(scan.data + scan.at + 4));
+                              zx01_operand(&item, 1, 0));
             }
-            scan.at += (size_t)n * 4;
           }
+          pad01(&scan);
         }
+        function_end01(&scan);
         continue;
       }
       for (uint32_t j = 0; j < f->length; j++) {

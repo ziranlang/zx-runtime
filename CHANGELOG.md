@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Decode compact ZX01 instructions directly from bounded function records.
+  Use the same reader for eager loads, resident calls, declarations and
+  binding discovery. Reject obsolete feature words and malformed framing.
+
 - Derive fixed numeric input counts from the shared scalar operations.
   Keep variadic reductions outside the fixed-input query.
 
