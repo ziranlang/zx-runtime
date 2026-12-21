@@ -462,7 +462,7 @@ static ZxValue promise_capability(ZxRuntime *r, ZxValue ctor) {
   ZxRoots roots = {r->roots, live, 2};
   r->roots = &roots;
   ZxValue args[] = {ctor, zx_array(r, live, 1)};
-  live[1] = zx_call(r, zx_builtin(r, ZX_BUILTIN_REFLECT_CONSTRUCT), args, 2);
+  live[1] = construct_value(r, args[0], args[1], args[0]);
   ZxValue *pair = live[0].heap->items;
   if (pair[0].type != ZX_FUNCTION || pair[1].type != ZX_FUNCTION) {
     property_error(r, "promise constructor did not provide resolvers");
@@ -536,9 +536,8 @@ static ZxValue function_has_instance(ZxRuntime *r, ZxValue receiver,
   ZxRoots roots = {r->roots, live, 2};
   r->roots = &roots;
   do {
-    live[0] = is_proxy(live[0])
-                  ? proxy_reflect(r, ZX_BUILTIN_REFLECT_PROTOTYPE, live, 1)
-                  : object_prototype(r, live[0]);
+    live[0] = is_exotic(live[0]) ? exotic_operation(r, ZX_OPERATION_PARENT, live, 1)
+                                 : object_prototype(r, live[0]);
   } while (proxy_object(live[0]) && !equal(live[0], prototype));
   r->roots = roots.parent;
   return zx_boolean(equal(live[0], prototype));
@@ -558,9 +557,50 @@ static ZxValue disposal_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
                                  size_t);
 static ZxValue disposal_method(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
+/* RECEIVER_FUNCTION: a function that cannot be constructed and passes its
+ * call's receiver to callback(context, [receiver, ...arguments]). */
+static ZxValue receiver_invoke(ZxRuntime *r, ZxValue fn, ZxValue receiver,
+                               const ZxValue *args, size_t n) {
+  ZxValue live[] = {fn, receiver, zx_void()};
+  ZxRoots roots = {r->roots, live, 3};
+  r->roots = &roots;
+  live[2] = heap(r, ZX_ARRAY, n + 1);
+  live[2].heap->items[0] = live[1];
+  for (size_t i = 0; i < n; i++) {
+    live[2].heap->items[i + 1] = args[i];
+  }
+  ZxValue call[] = {live[0].heap->items[1], live[2]};
+  ZxValue result = zx_call(r, live[0].heap->items[0], call, 2);
+  r->roots = roots.parent;
+  return result;
+}
+
+static ZxValue receiver_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
+  return receiver_invoke(r, fn, zx_void(), args, n);
+}
+
+static ZxValue receiver_function(ZxRuntime *r, const ZxValue *args, size_t n) {
+  if (n != 4 || args[0].type != ZX_FUNCTION || args[2].type != ZX_STRING ||
+      args[3].type != ZX_NUMBER || !(args[3].number >= 0) ||
+      trunc(args[3].number) != args[3].number) {
+    zx_error("a receiver function requires a function, a context, a name and a length");
+  }
+  ZxValue live[] = {zx_native_closure(r, receiver_call, args, 2), args[2], args[3]};
+  ZxRoots roots = {r->roots, live, 3};
+  r->roots = &roots;
+  ZxValue fields = function_fields(r, live[0], 1);
+  builtin_field(r, fields, "length", live[2], PROP_CONFIG);
+  builtin_field(r, fields, "name", live[1], PROP_CONFIG);
+  r->roots = roots.parent;
+  return live[0];
+}
+
 static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
                                    const ZxValue *args, size_t n, ZxValue new_target,
                                    int positional_receiver) {
+  if (native_function_is(r, fn, receiver_call)) {
+    return receiver_invoke(r, fn, receiver, args, n);
+  }
   if (native_function_is(r, fn, numeric_member)) {
     return numeric_dispatch(r, fn, receiver, args, n);
   }
@@ -611,7 +651,7 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
      * resulting object, which may be an ordinary object from another realm. */
     ZxValue length = zx_number(n);
     ZxValue params[] = {receiver, zx_array(r, &length, 1)};
-    ZxValue result = zx_call(r, zx_builtin(r, ZX_BUILTIN_REFLECT_CONSTRUCT), params, 2);
+    ZxValue result = construct_value(r, params[0], params[1], params[0]);
     ZxRoots roots = {r->roots, &result, 1};
     r->roots = &roots;
     for (size_t i = 0; i < n; i++) {
@@ -649,9 +689,9 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
     return promise_static(r, fn.heap->builtin, receiver, args, n);
   }
 #endif
-  if (is_proxy(fn)) {
+  if (is_exotic(fn)) {
     ZxValue params[] = {fn, receiver, zx_array(r, args, n)};
-    return proxy_reflect(r, ZX_BUILTIN_REFLECT_APPLY, params, 3);
+    return exotic_operation(r, ZX_OPERATION_CALL, params, 3);
   }
   if (native_function_is(r, fn, typed_static)) {
     return typed_create(r, 0, (int)fn.heap->items[0].number, receiver, args, n);
@@ -864,9 +904,6 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
 #endif
     if (native_function_is(r, fn, species_getter)) {
       return named(key, "name") ? zx_utf8(r, "get [Symbol.species]") : zx_number(0);
-    }
-    if (fn.heap->builtin == ZX_BUILTIN_REVOCABLE) {
-      return named(key, "name") ? zx_utf8(r, "revocable") : zx_number(2);
     }
     if (fn.heap->builtin == ZX_BUILTIN_IS_ERROR) {
       return named(key, "name") ? zx_utf8(r, "isError") : zx_number(1);

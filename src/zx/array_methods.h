@@ -30,7 +30,7 @@ static ZxValue slice_buffer(ZxRuntime *r, ZxValue value, size_t first, size_t le
   } else {
     ZxValue size = zx_number(length);
     ZxValue params[] = {ctor, zx_array(r, &size, 1)};
-    result = reflection_builtin(r, ZX_BUILTIN_REFLECT_CONSTRUCT, params, 2);
+    result = construct_value(r, params[0], params[1], params[0]);
   }
   r->roots = roots.parent;
   NumericBuffer *dest = as_buffer(result);
@@ -589,7 +589,7 @@ static ZxValue array_from_fill(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   if (custom) {
     ZxValue size = zx_number(length);
     ZxValue params[] = {constructor, zx_array(r, &size, !iterable)};
-    state[2] = reflection_builtin(r, ZX_BUILTIN_REFLECT_CONSTRUCT, params, 2);
+    state[2] = construct_value(r, params[0], params[1], params[0]);
   } else {
     state[2] = zx_array(r, NULL, 0);
   }
@@ -1047,7 +1047,7 @@ static ZxValue typed_create(ZxRuntime *r, int kind, int op, ZxValue ctor,
   } else {
     ZxValue size = zx_number(length);
     ZxValue params[] = {ctor, zx_array(r, &size, 1)};
-    live[3] = reflection_builtin(r, ZX_BUILTIN_REFLECT_CONSTRUCT, params, 2);
+    live[3] = construct_value(r, params[0], params[1], params[0]);
   }
   NumericView *dest = as_view(live[3]);
   if (!dest || !refresh_view(dest) || dest->length < length) {

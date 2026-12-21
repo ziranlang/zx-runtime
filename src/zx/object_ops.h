@@ -115,8 +115,8 @@ static ZxValue own_string_keys(ZxRuntime *r, ZxValue source) {
   if (source.type == ZX_NULL || source.type == ZX_VOID) {
     property_error(r, "cannot enumerate null or undefined");
   }
-  if (is_proxy(source)) {
-    return proxy_own_keys(r, source, 0, 1);
+  if (is_exotic(source)) {
+    return exotic_own_keys(r, source, 0, 1);
   }
   ZxValue fields = property_storage(r, source, 0);
   if (fields.type == ZX_OBJECT && !as_view(source)) {

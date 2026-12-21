@@ -32,11 +32,30 @@ static ZxValue buffer_get_as(ZxRuntime *, ZxValue, ZxValue, ZxValue);
 static ZxValue function_fields(ZxRuntime *, ZxValue, int);
 static ZxValue intrinsic_prototype(ZxRuntime *, ZxValue);
 static ZxValue object_prototype(ZxRuntime *, ZxValue);
-static int is_proxy(ZxValue);
-static ZxValue proxy_reflect(ZxRuntime *, int, const ZxValue *, size_t);
+static int is_exotic(ZxValue);
+/* Object internal methods share one dispatch with the Object builtins; the
+ * codes sit above every builtin ID. Methods report failure as false. */
+enum {
+  METHOD_GET = 0x10000 + ZX_OPERATION_GET,
+  METHOD_SET = 0x10000 + ZX_OPERATION_SET,
+  METHOD_HAS = 0x10000 + ZX_OPERATION_HAS,
+  METHOD_DESCRIPTOR = 0x10000 + ZX_OPERATION_OWN_PROPERTY,
+  METHOD_KEYS = 0x10000 + ZX_OPERATION_OWN_KEYS,
+  METHOD_DEFINE = 0x10000 + ZX_OPERATION_DEFINE,
+  METHOD_DELETE = 0x10000 + ZX_OPERATION_DELETE,
+  METHOD_PROTOTYPE = 0x10000 + ZX_OPERATION_PARENT,
+  METHOD_SET_PROTOTYPE = 0x10000 + ZX_OPERATION_SET_PARENT,
+  METHOD_EXTENSIBLE = 0x10000 + ZX_OPERATION_EXTENSIBLE,
+  METHOD_PREVENT = 0x10000 + ZX_OPERATION_PREVENT_EXTENSIONS,
+  METHOD_APPLY = 0x10000 + ZX_OPERATION_CALL,
+  METHOD_CONSTRUCT = 0x10000 + ZX_OPERATION_CONSTRUCT
+};
+static ZxValue exotic_operation(ZxRuntime *, int, const ZxValue *, size_t);
+static ZxValue object_operation(ZxRuntime *, int, const ZxValue *, size_t);
+static ZxValue construct_value(ZxRuntime *, ZxValue, ZxValue, ZxValue);
 static ZxValue array_parent(ZxRuntime *, ZxValue);
 static ZxValue array_get_as(ZxRuntime *, ZxValue, ZxValue, ZxValue);
-static int write_proxy_receiver(ZxRuntime *, ZxValue, ZxValue, ZxValue);
+static int write_exotic_receiver(ZxRuntime *, ZxValue, ZxValue, ZxValue);
 static ZxValue object_member(ZxRuntime *, ZxValue, ZxValue);
 static ZxValue object_method_call(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue object_method_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
@@ -196,9 +215,9 @@ static int record_write(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue value
     intrinsic_prototype(r, zx_utf8(r, "Object"));
   }
   for (ZxValue v = target; proxy_object(v);) {
-    if (is_proxy(v)) {
+    if (is_exotic(v)) {
       ZxValue args[] = {v, key, value, receiver};
-      return zx_truth(proxy_reflect(r, ZX_BUILTIN_REFLECT_SET, args, 4));
+      return zx_truth(exotic_operation(r, ZX_OPERATION_SET, args, 4));
     }
     double numeric;
     if (typed_array_object(v) && typed_index(r, key, &numeric)) {
@@ -235,8 +254,8 @@ static int record_write(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue value
     }
     break;
   }
-  if (is_proxy(receiver)) {
-    return write_proxy_receiver(r, receiver, key, value);
+  if (is_exotic(receiver)) {
+    return write_exotic_receiver(r, receiver, key, value);
   }
   if (!proxy_object(receiver)) {
     return 0;
@@ -314,9 +333,9 @@ static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rece
       intrinsic_prototype(r, zx_utf8(r, "Object"));
     }
     ZxValue parent = record_parent(r, v);
-    if (is_proxy(parent)) {
+    if (is_exotic(parent)) {
       ZxValue args[] = {parent, key, receiver};
-      return proxy_reflect(r, ZX_BUILTIN_REFLECT_GET, args, 3);
+      return exotic_operation(r, ZX_OPERATION_GET, args, 3);
     }
     if (parent.type == ZX_NULL ||
         (parent.type == ZX_VOID && v.heap->builtin == ZX_NULL_PROTOTYPE)) {

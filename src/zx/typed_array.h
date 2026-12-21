@@ -293,7 +293,7 @@ static ZxValue buffer_get_as(ZxRuntime *r, ZxValue target, ZxValue key,
     return zx_void();
   }
   ZxValue params[] = {proto, key, receiver};
-  return zx_call(r, zx_builtin(r, ZX_BUILTIN_REFLECT_GET), params, 3);
+  return object_operation(r, METHOD_GET, params, 3);
 }
 
 /* Both GET followed by CALL and a direct METHOD must respect derived views.

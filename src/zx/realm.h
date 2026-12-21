@@ -16,8 +16,6 @@ static ZxValue initialize_realm(ZxRuntime *r, ZxValue *snapshot) {
   ZxValue object = intrinsic_prototype(r, zx_utf8(r, "Object"));
   object_info(r, global)->prototype = object;
   builtin_field(r, global, "globalThis", global, method);
-  builtin_field(r, global, "Proxy",
-                intrinsic_prototype(r, zx_utf8(r, "ProxyConstructor")), method);
   for (size_t i = 0; i < sizeof constructors / sizeof *constructors; i++) {
     const char *label = constructors[i].name;
     ZxValue name = zx_utf8(r, label);
@@ -54,8 +52,6 @@ static ZxValue initialize_realm(ZxRuntime *r, ZxValue *snapshot) {
   builtin_field(r, array, "from", zx_builtin(r, ZX_BUILTIN_ARRAY_FROM), method);
   builtin_field(r, global, "Iterator",
                 intrinsic_prototype(r, zx_utf8(r, "IteratorConstructor")), method);
-  builtin_field(r, global, "Reflect", intrinsic_prototype(r, zx_utf8(r, "Reflect")),
-                method);
   builtin_field(r, global, "Math", intrinsic_prototype(r, zx_utf8(r, "Math")), method);
   builtin_field(r, global, "ShadowRealm",
                 intrinsic_prototype(r, zx_utf8(r, "ShadowRealmConstructor")), method);

@@ -140,8 +140,17 @@ static int intl_available(const char *id) {
   return 0;
 }
 
+static int intl_contains(ZxValue list, ZxValue value) {
+  for (size_t i = 0; i < list.heap->length; i++) {
+    if (equal(list.heap->items[i], value)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void intl_add_unique(ZxRuntime *r, ZxValue list, ZxValue value) {
-  if (!has_key(list, value, list.heap->length)) {
+  if (!intl_contains(list, value)) {
     zx_set(r, list, zx_number(list.heap->length), value);
   }
 }

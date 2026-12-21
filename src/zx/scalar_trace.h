@@ -1105,7 +1105,7 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
       continue;
     case ZX_OP_BUILTIN:
       if (f->result == ZX_RESULT_PACK || (a[1] != 19 && a[1] != ZX_BUILTIN_NUMBER &&
-                                          a[1] != ZX_BUILTIN_REFLECT_APPLY)) {
+                                          a[1] != ZX_BUILTIN_CALL_THIS)) {
         return 0;
       }
       path[dst] = a[1] == 19                  ? TYPEOF_FN

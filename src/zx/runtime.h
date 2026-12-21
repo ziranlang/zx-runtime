@@ -35,8 +35,18 @@ static inline unsigned zx_builtin_arity(unsigned id) {
     if (id == ZX_BUILTIN_FRAME_AT || id == ZX_BUILTIN_CAPTURE) {
       return 2;
     }
-    if (id == ZX_BUILTIN_CALL_WITH_RECEIVER) {
+    if (id == ZX_BUILTIN_PROPERTY_SET || id == ZX_BUILTIN_EXOTIC_NEW ||
+        id == ZX_BUILTIN_RECEIVER_FUNCTION) {
+      return 4;
+    }
+    if (id == ZX_BUILTIN_CALL_WITH_RECEIVER || id == ZX_BUILTIN_PROPERTY_GET ||
+        id == ZX_BUILTIN_PROPERTY_DEFINE || id == ZX_BUILTIN_CALL_THIS ||
+        id == ZX_BUILTIN_CONSTRUCT) {
       return 3;
+    }
+    if (id == ZX_BUILTIN_PROPERTY_HAS || id == ZX_BUILTIN_PROPERTY_DELETE ||
+        id == ZX_BUILTIN_PARENT_SET) {
+      return 2;
     }
     if (id == ZX_BUILTIN_SAME_VALUE || id == ZX_BUILTIN_INVOKE_VALUES ||
         id == ZX_BUILTIN_PARAMETER_TYPE) {
@@ -346,6 +356,11 @@ struct ZxRuntime {
   ZxValue atomics, atomic_waiters, temporal;
   ZxNative function_constructor;
   int (*host_constructor)(ZxNative);
+  /* Object operations (ZX_OPERATION_*) of host objects with their own
+     property behavior. The arguments are the target and the operation's
+     operands; 0 leaves any other target to the engine. */
+  int (*host_method)(ZxRuntime *, int operation, const ZxValue *args, size_t n,
+                     ZxValue *result);
   void (*promise_rejection)(ZxRuntime *, ZxValue, int handled);
   /* A command-line runner exits with this status after the program and its
      pending work have finished. A host service sets it for the program. */

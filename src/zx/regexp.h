@@ -1654,7 +1654,7 @@ static ZxValue regexp_copy_method(ZxRuntime *r, ZxValue pattern, ZxValue input,
   } else {
     live[2] = zx_array(r, params, 2);
     ZxValue call[] = {live[0], live[2]};
-    live[2] = reflection_builtin(r, ZX_BUILTIN_REFLECT_CONSTRUCT, call, 2);
+    live[2] = construct_value(r, call[0], call[1], call[0]);
   }
   ZxValue result;
   if (split) {

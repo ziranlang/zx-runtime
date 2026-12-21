@@ -67,8 +67,8 @@ static int extensible(ZxRuntime *r, ZxValue obj) {
   if (!proxy_object(obj) || template_array(obj)) {
     return 0;
   }
-  if (is_proxy(obj)) {
-    return zx_truth(proxy_reflect(r, ZX_BUILTIN_REFLECT_EXTENSIBLE, &obj, 1));
+  if (is_exotic(obj)) {
+    return zx_truth(exotic_operation(r, ZX_OPERATION_EXTENSIBLE, &obj, 1));
   }
   ZxValue fields =
       obj.type == ZX_ARRAY ? array_fields(r, obj, 0) : property_storage(r, obj, 0);
@@ -80,8 +80,8 @@ static int prevent_extensions(ZxRuntime *r, ZxValue target) {
   if (!proxy_object(target) || template_array(target)) {
     return 1;
   }
-  if (is_proxy(target)) {
-    return zx_truth(proxy_reflect(r, ZX_BUILTIN_REFLECT_PREVENT, &target, 1));
+  if (is_exotic(target)) {
+    return zx_truth(exotic_operation(r, ZX_OPERATION_PREVENT_EXTENSIONS, &target, 1));
   }
   NumericView *view = as_view(target);
   NumericBuffer *buffer = view ? as_buffer(view->buffer) : NULL;
@@ -108,7 +108,7 @@ static int set_parent(ZxRuntime *r, ZxValue obj, ZxValue parent) {
       equal(obj, known_prototype(r, "Object"))) {
     return 0;
   }
-  for (ZxValue v = parent; proxy_object(v) && !is_proxy(v);
+  for (ZxValue v = parent; proxy_object(v) && !is_exotic(v);
        v = object_prototype(r, v)) {
     if (equal(obj, v)) {
       return 0;
@@ -236,9 +236,9 @@ static ZxValue get_descriptor(ZxRuntime *r, ZxValue target, ZxValue key) {
   if (target.type == ZX_VOID || target.type == ZX_NULL) {
     property_error(r, "expected a property target");
   }
-  if (is_proxy(target)) {
+  if (is_exotic(target)) {
     ZxValue args[] = {target, key};
-    return proxy_reflect(r, ZX_BUILTIN_REFLECT_DESCRIPTOR, args, 2);
+    return exotic_operation(r, ZX_OPERATION_OWN_PROPERTY, args, 2);
   }
   PropertyState state = {0};
   ZxValue value = zx_void();
@@ -298,9 +298,9 @@ static ZxValue convert_descriptor(ZxRuntime *r, ZxValue spec) {
 }
 
 static int apply_descriptor(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue spec) {
-  if (is_proxy(target)) {
+  if (is_exotic(target)) {
     ZxValue args[] = {target, key, spec};
-    return zx_truth(proxy_reflect(r, ZX_BUILTIN_REFLECT_DEFINE, args, 3));
+    return zx_truth(exotic_operation(r, ZX_OPERATION_DEFINE, args, 3));
   }
   int data = has_field(r, spec, "value") || has_field(r, spec, "writable");
   int accessor = has_field(r, spec, "get") || has_field(r, spec, "set");
@@ -420,8 +420,8 @@ static int define_field(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue spec)
 }
 
 static ZxValue all_keys(ZxRuntime *r, ZxValue target) {
-  if (is_proxy(target)) {
-    return proxy_reflect(r, ZX_BUILTIN_REFLECT_KEYS, &target, 1);
+  if (is_exotic(target)) {
+    return exotic_operation(r, ZX_OPERATION_OWN_KEYS, &target, 1);
   }
   ZxValue keys = object_list(r, target, ZX_BUILTIN_OBJECT_NAMES);
   ZxValue symbols = own_symbols(r, symbol_storage(r, target));
@@ -550,7 +550,7 @@ static ZxValue object_method_dispatch(ZxRuntime *r, ZxValue target, ZxValue name
       property_error(r, "invalid isPrototypeOf receiver");
     }
     while (proxy_object(arg)) {
-      arg = reflection_builtin(r, ZX_BUILTIN_REFLECT_PROTOTYPE, &arg, 1);
+      arg = object_operation(r, METHOD_PROTOTYPE, &arg, 1);
       if (equal(target, arg)) {
         return zx_boolean(1);
       }
@@ -596,9 +596,8 @@ static ZxValue object_method_dispatch(ZxRuntime *r, ZxValue target, ZxValue name
                            zx_utf8(r, named(name, "__lookupGetter__") ? "get" : "set"));
         break;
       }
-      target = proxy_object(target)
-                   ? reflection_builtin(r, ZX_BUILTIN_REFLECT_PROTOTYPE, &target, 1)
-                   : object_prototype(r, target);
+      target = proxy_object(target) ? object_operation(r, METHOD_PROTOTYPE, &target, 1)
+                                    : object_prototype(r, target);
     }
     r->roots = roots.parent;
     return result;
@@ -647,48 +646,18 @@ static ZxValue object_member(ZxRuntime *r, ZxValue obj, ZxValue key) {
   return raw_field(r, intrinsic_prototype(r, zx_utf8(r, "Object")), key);
 }
 
-static const char *const reflect_names[] = {"get",
-                                            "set",
-                                            "has",
-                                            "getOwnPropertyDescriptor",
-                                            "ownKeys",
-                                            "defineProperty",
-                                            "deleteProperty",
-                                            "getPrototypeOf",
-                                            "setPrototypeOf",
-                                            "isExtensible",
-                                            "preventExtensions",
-                                            "apply"};
-
-static void reflect_namespace(ZxRuntime *r, ZxValue object) {
-  const int attributes = PROP_WRITE | PROP_CONFIG;
-  for (int id = ZX_BUILTIN_REFLECT_GET; id <= ZX_BUILTIN_REFLECT_APPLY; id++) {
-    builtin_field(r, object, reflect_names[id - ZX_BUILTIN_REFLECT_GET],
-                  zx_builtin(r, id), attributes);
-  }
-  builtin_field(r, object, "construct", zx_builtin(r, ZX_BUILTIN_REFLECT_CONSTRUCT),
-                attributes);
-}
-
-static ZxValue reflect_operation(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue dynamic_function_constructor(ZxRuntime *, ZxValue, const ZxValue *,
                                             size_t);
 #if defined(ZX_ICU_ZONE) && U_ICU_VERSION_MAJOR_NUM >= 74
 static ZxValue intl_construct(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 #endif
-#include "proxy.h"
+#include "exotic.h"
 
-/* GetFunctionRealm follows bound and proxy targets only when the prototype
- * is not an object. Reading prototype may itself have revoked the proxy. */
+/* GetFunctionRealm follows bound targets only when the prototype is not an
+ * object. A delegating object belongs to the current realm. */
 static ZxValue constructor_realm_target(ZxRuntime *r, ZxValue constructor) {
   for (;;) {
-    ProxyData *proxy = proxy_data(constructor);
-    if (proxy) {
-      if (proxy->target.type == ZX_VOID) {
-        property_error(r, "operation on a revoked proxy");
-      }
-      constructor = proxy->target;
-    } else if (native_function_is(r, constructor, call_bound_function)) {
+    if (native_function_is(r, constructor, call_bound_function)) {
       constructor = constructor.heap->items[0];
     } else {
       return constructor;
@@ -717,11 +686,11 @@ static int is_constructor(ZxRuntime *r, ZxValue fn) {
         return 1;
       }
     }
-    return id == ZX_BUILTIN_PROXY || id == ZX_BUILTIN_DOM_PARSER;
+    return id == ZX_BUILTIN_DOM_PARSER;
   }
-  ProxyData *proxy = proxy_data(fn);
-  if (proxy) {
-    return proxy->constructible;
+  ExoticData *exotic = exotic_data(fn);
+  if (exotic) {
+    return (exotic->kind & EXOTIC_CONSTRUCTIBLE) != 0;
   }
   if (fn.heap->function >= r->native_count) {
     return 0;
@@ -732,12 +701,11 @@ static int is_constructor(ZxRuntime *r, ZxValue fn) {
     return 1;
   }
 #endif
-  return entry == proxy_constructor || entry == promise_constructor ||
-         entry == construct_numeric || entry == abstract_typed_array ||
-         entry == empty_function || entry == standalone_function ||
-         entry == dynamic_function_constructor || entry == r->function_constructor ||
-         entry == iterator_constructor || entry == shadow_constructor ||
-         entry == temporal_construct ||
+  return entry == promise_constructor || entry == construct_numeric ||
+         entry == abstract_typed_array || entry == empty_function ||
+         entry == standalone_function || entry == dynamic_function_constructor ||
+         entry == r->function_constructor || entry == iterator_constructor ||
+         entry == shadow_constructor || entry == temporal_construct ||
          (r->host_constructor && r->host_constructor(entry));
 }
 
@@ -766,33 +734,74 @@ static ZxValue argument_list(ZxRuntime *r, ZxValue source) {
   return values;
 }
 
-static ZxValue reflection_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
-  if (id != ZX_BUILTIN_REFLECT_CONSTRUCT && id != ZX_BUILTIN_REFLECT_APPLY) {
-    return reflect_operation(r, id, args, n);
+/* [[Construct]] with an explicit new target over a dense argument array. */
+static ZxValue construct_value(ZxRuntime *r, ZxValue target, ZxValue list,
+                               ZxValue new_target) {
+  if (!is_constructor(r, target) || !is_constructor(r, new_target)) {
+    property_error(r, "expected a constructor");
   }
-  int construct = id == ZX_BUILTIN_REFLECT_CONSTRUCT;
-  ZxValue target = n ? args[0] : zx_void();
-  ZxValue third = n > 2 ? args[2] : construct ? target : zx_void();
-  if (construct) {
-    if (!is_constructor(r, target) || !is_constructor(r, third)) {
-      property_error(r, "expected a constructor");
-    }
-  } else if (target.type != ZX_FUNCTION) {
-    property_error(r, "expected a callable target");
-  }
-  /* Validate both functions before touching the list, and materialize it
-   * before asking a proxy handler for its apply or construct trap. */
-  ZxValue call[] = {target, n > 1 ? args[1] : zx_void(), third};
+  ZxValue call[] = {target, list, new_target};
   ZxRoots roots = {r->roots, call, 3};
   r->roots = &roots;
-  size_t index = construct ? 1 : 2;
-  call[index] = argument_list(r, call[index]);
-  ZxValue result = reflect_operation(r, id, call, 3);
+  ZxValue result = object_operation(r, METHOD_CONSTRUCT, call, 3);
   r->roots = roots.parent;
   return result;
 }
 
-static ZxValue reflect_operation(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
+static int property_key_value(ZxValue key) {
+  return key.type == ZX_STRING || zx_is_symbol(key);
+}
+
+/* Strict object operations take objects, property keys and dense argument
+ * arrays only; any other operand is an engine error, with no conversion.
+ * Calls and construction fail as the engine's own call and new do. The
+ * predicates and changes give 1 or 0. */
+static ZxValue strict_operation(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
+  static const unsigned char arity[] = {3, 4, 2, 3, 2, 1, 2, 1, 3, 3, 1};
+  if (n != arity[id - ZX_BUILTIN_PROPERTY_GET]) {
+    zx_error("invalid object operation arguments");
+  }
+  if (id == ZX_BUILTIN_IS_CONSTRUCTOR) {
+    return zx_number(is_constructor(r, args[0]));
+  }
+  if (id == ZX_BUILTIN_CALL_THIS || id == ZX_BUILTIN_CONSTRUCT) {
+    ZxValue list = args[id == ZX_BUILTIN_CALL_THIS ? 2 : 1];
+    if (list.type != ZX_ARRAY || array_length(r, list) != list.heap->length) {
+      zx_error("calls require a dense argument array");
+    }
+    return id == ZX_BUILTIN_CALL_THIS
+               ? invoke_with_receiver(r, args[0], args[1], list.heap->items,
+                                      list.heap->length)
+               : construct_value(r, args[0], list, args[2]);
+  }
+  if (!proxy_object(args[0])) {
+    zx_error("object operations require an object");
+  }
+  if (id <= ZX_BUILTIN_PROPERTY_DELETE && !property_key_value(args[1])) {
+    zx_error("object operations require a string or symbol key");
+  }
+  if ((id == ZX_BUILTIN_PROPERTY_DEFINE && !proxy_object(args[2])) ||
+      (id == ZX_BUILTIN_PARENT_SET && args[1].type != ZX_NULL &&
+       !proxy_object(args[1]))) {
+    zx_error("object operations require an object operand");
+  }
+  static const int methods[] = {METHOD_GET,           METHOD_SET,    METHOD_HAS,
+                                METHOD_DEFINE,        METHOD_DELETE, METHOD_KEYS,
+                                METHOD_SET_PROTOTYPE, METHOD_PREVENT};
+  int method = methods[id - ZX_BUILTIN_PROPERTY_GET];
+  ZxValue result = object_operation(r, method, args, n);
+  return method == METHOD_GET || method == METHOD_KEYS ? result
+                                                       : zx_number(zx_truth(result));
+}
+
+static ZxValue reflection_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
+  if (id >= ZX_BUILTIN_PROPERTY_GET && id <= ZX_BUILTIN_IS_CONSTRUCTOR) {
+    return strict_operation(r, id, args, n);
+  }
+  return object_operation(r, id, args, n);
+}
+
+static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
   ZxValue target = n ? args[0] : zx_void(), arg = n > 1 ? args[1] : zx_void(),
           third = n > 2 ? args[2] : zx_void();
   if (id == ZX_BUILTIN_OBJECT) {
@@ -817,45 +826,42 @@ static ZxValue reflect_operation(ZxRuntime *r, int id, const ZxValue *args, size
     }
     return result;
   }
-  int reflect = id >= ZX_BUILTIN_REFLECT_GET && id <= ZX_BUILTIN_REFLECT_APPLY;
-  if (proxy_data(target)) {
-    if ((reflect && id != ZX_BUILTIN_REFLECT_DEFINE) ||
-        id == ZX_BUILTIN_REFLECT_CONSTRUCT) {
-      return proxy_reflect(r, id, args, n);
+  int reflect = id >= METHOD_GET;
+  if (is_exotic(target)) {
+    if (reflect && id != METHOD_DEFINE) {
+      return exotic_operation(r, id - METHOD_GET, args, n);
     }
     if (id == ZX_BUILTIN_OBJECT_DESCRIPTOR) {
-      return proxy_reflect(r, ZX_BUILTIN_REFLECT_DESCRIPTOR, args, n);
+      return exotic_operation(r, ZX_OPERATION_OWN_PROPERTY, args, n);
     }
     if (id == ZX_BUILTIN_OBJECT_EXTENSIBLE) {
-      return proxy_reflect(r, ZX_BUILTIN_REFLECT_EXTENSIBLE, args, n);
+      return zx_boolean(zx_truth(exotic_operation(r, ZX_OPERATION_EXTENSIBLE, args, n)));
     }
     if (id == ZX_BUILTIN_OBJECT_PREVENT || id == ZX_BUILTIN_OBJECT_SET_PROTOTYPE ||
         id == ZX_BUILTIN_DELETE) {
-      int trap = id == ZX_BUILTIN_OBJECT_PREVENT ? ZX_BUILTIN_REFLECT_PREVENT
-                 : id == ZX_BUILTIN_DELETE       ? ZX_BUILTIN_REFLECT_DELETE
-                                                 : ZX_BUILTIN_REFLECT_SET_PROTOTYPE;
-      if (!zx_truth(proxy_reflect(r, trap, args, n))) {
-        property_error(r, "proxy rejected operation");
+      int operation = id == ZX_BUILTIN_OBJECT_PREVENT ? ZX_OPERATION_PREVENT_EXTENSIONS
+                      : id == ZX_BUILTIN_DELETE       ? ZX_OPERATION_DELETE
+                                                      : ZX_OPERATION_SET_PARENT;
+      if (!zx_truth(exotic_operation(r, operation, args, n))) {
+        property_error(r, "the object refused the operation");
       }
       return id == ZX_BUILTIN_DELETE ? zx_boolean(1) : target;
     }
   }
   if (reflect && !proxy_object(target)) {
-    property_error(r, "Reflect requires an object");
+    property_error(r, "object operation requires an object");
   }
-  if (target.type == ZX_USERDATA &&
-      (!strcmp(target.heap->userdata_class->name, "Window") ||
-       !strcmp(target.heap->userdata_class->name, "Location")) &&
-      (reflect || id == ZX_BUILTIN_OBJECT_DESCRIPTOR)) {
-    const char *method = reflect ? reflect_names[id - ZX_BUILTIN_REFLECT_GET]
-                                 : "getOwnPropertyDescriptor";
-    ZxValue doc = zx_call(r, zx_builtin(r, ZX_BUILTIN_DOCUMENT), NULL, 0);
-    ZxValue api = read_field(r, read_field(r, doc, "defaultView"), "Reflect");
-    return zx_call(r, read_field(r, api, method), args, n);
+  /* Host objects with their own property behavior, such as a WindowProxy. */
+  ZxValue hosted;
+  if (target.type == ZX_USERDATA && r->host_method &&
+      (reflect || id == ZX_BUILTIN_OBJECT_DESCRIPTOR) &&
+      r->host_method(r, (reflect ? id : METHOD_DESCRIPTOR) - METHOD_GET, args, n,
+                     &hosted)) {
+    return hosted;
   }
   switch (id) {
   case ZX_BUILTIN_OBJECT_DESCRIPTOR:
-  case ZX_BUILTIN_REFLECT_DESCRIPTOR:
+  case METHOD_DESCRIPTOR:
     return get_descriptor(r, target, property_key(r, arg));
   case ZX_BUILTIN_OBJECT_DESCRIPTORS:
     return many_descriptors(r, zx_object(r, NULL, NULL, 0), target, 0);
@@ -867,7 +873,7 @@ static ZxValue reflect_operation(ZxRuntime *r, int id, const ZxValue *args, size
     return arg.type == ZX_VOID ? result : many_descriptors(r, result, arg, 1);
   }
   case ZX_BUILTIN_OBJECT_DEFINE:
-  case ZX_BUILTIN_REFLECT_DEFINE: {
+  case METHOD_DEFINE: {
     int ok = define_field(r, target, property_key(r, arg), third);
     if (reflect) {
       return zx_boolean(ok);
@@ -886,7 +892,7 @@ static ZxValue reflect_operation(ZxRuntime *r, int id, const ZxValue *args, size
     }
     return target;
   case ZX_BUILTIN_OBJECT_PREVENT:
-  case ZX_BUILTIN_REFLECT_PREVENT:
+  case METHOD_PREVENT:
     if (!prevent_extensions(r, target)) {
       if (reflect) {
         return zx_boolean(0);
@@ -895,15 +901,15 @@ static ZxValue reflect_operation(ZxRuntime *r, int id, const ZxValue *args, size
     }
     return reflect ? zx_boolean(1) : target;
   case ZX_BUILTIN_OBJECT_EXTENSIBLE:
-  case ZX_BUILTIN_REFLECT_EXTENSIBLE:
+  case METHOD_EXTENSIBLE:
     return zx_boolean(extensible(r, target));
   case ZX_BUILTIN_OBJECT_FROZEN:
   case ZX_BUILTIN_OBJECT_SEALED:
     return zx_boolean(integrity_level(r, target, id == ZX_BUILTIN_OBJECT_FROZEN, 0));
-  case ZX_BUILTIN_REFLECT_PROTOTYPE:
+  case METHOD_PROTOTYPE:
     return object_prototype(r, target);
   case ZX_BUILTIN_OBJECT_SET_PROTOTYPE:
-  case ZX_BUILTIN_REFLECT_SET_PROTOTYPE: {
+  case METHOD_SET_PROTOTYPE: {
     if (!reflect && !proxy_object(target)) {
       if (target.type == ZX_NULL || target.type == ZX_VOID ||
           (arg.type != ZX_NULL && !proxy_object(arg))) {
@@ -920,7 +926,7 @@ static ZxValue reflect_operation(ZxRuntime *r, int id, const ZxValue *args, size
     }
     return target;
   }
-  case ZX_BUILTIN_REFLECT_GET: {
+  case METHOD_GET: {
     ZxValue key = property_key(r, arg), receiver = n > 2 ? third : target;
     if (target.type == ZX_ARRAY) {
       return array_get_as(r, target, key, receiver);
@@ -960,7 +966,7 @@ static ZxValue reflect_operation(ZxRuntime *r, int id, const ZxValue *args, size
     }
     return zx_get(r, target, key);
   }
-  case ZX_BUILTIN_REFLECT_SET: {
+  case METHOD_SET: {
     ZxValue key = property_key(r, arg);
     if (regexp_fields(target).type == ZX_OBJECT) {
       return zx_boolean(record_write(r, target, key, third, n > 3 ? args[3] : target));
@@ -978,11 +984,11 @@ static ZxValue reflect_operation(ZxRuntime *r, int id, const ZxValue *args, size
     zx_set(r, target, key, third);
     return zx_boolean(1);
   }
-  case ZX_BUILTIN_REFLECT_HAS:
+  case METHOD_HAS:
     return zx_boolean(zx_has(r, target, arg));
-  case ZX_BUILTIN_REFLECT_KEYS:
+  case METHOD_KEYS:
     return all_keys(r, target);
-  case ZX_BUILTIN_REFLECT_DELETE:
+  case METHOD_DELETE:
   case ZX_BUILTIN_DELETE: {
     ZxValue key = property_key(r, arg);
     NumericView *view = as_view(target);
@@ -1040,12 +1046,8 @@ static ZxValue reflect_operation(ZxRuntime *r, int id, const ZxValue *args, size
     zx_object_delete(r, target, key);
     return zx_boolean(1);
   }
-  case ZX_BUILTIN_REFLECT_CONSTRUCT: {
+  case METHOD_CONSTRUCT: {
     ZxValue constructor = third;
-    /* ProxyCreate does not consult newTarget.prototype. */
-    if (native_function_is(r, target, proxy_constructor)) {
-      return proxy_new(r, ZX_BUILTIN_PROXY, arg.heap->items, arg.heap->length);
-    }
     if (target.heap->builtin == ZX_BUILTIN_BIGINT ||
         target.heap->builtin == ZX_BUILTIN_SYMBOL) {
       property_error(r, "cannot construct a BigInt or Symbol");
@@ -1079,7 +1081,7 @@ static ZxValue reflect_operation(ZxRuntime *r, int id, const ZxValue *args, size
                           equal(constructor, target) ? saved[0] : constructor};
       ZxRoots bound = {r->roots, params, 3};
       r->roots = &bound;
-      ZxValue result = reflect_operation(r, id, params, 3);
+      ZxValue result = object_operation(r, id, params, 3);
       r->roots = bound.parent;
       return result;
     }
@@ -1183,26 +1185,25 @@ static ZxValue reflect_operation(ZxRuntime *r, int id, const ZxValue *args, size
     r->roots = roots.parent;
     return proxy_object(result) ? result : receiver;
   }
-  case ZX_BUILTIN_REFLECT_APPLY:
+  case METHOD_APPLY:
     return invoke_with_receiver(r, target, arg, third.heap->items, third.heap->length);
   default:
     zx_error("invalid reflection operation");
   }
 }
 
+/* A delegating object presents the storage category its methods report. */
 static int is_array_object(ZxRuntime *r, ZxValue target) {
-  while (is_proxy(target)) {
-    target = proxy_data(target)->target;
-    if (target.type == ZX_VOID) {
-      property_error(r, "revoked array proxy");
-    }
+  if (is_exotic(target)) {
+    ZxValue type = exotic_operation(r, ZX_OPERATION_VALUE_TYPE, &target, 1);
+    return type.type == ZX_NUMBER && type.number == ZX_ARRAY;
   }
   return target.type == ZX_ARRAY;
 }
 
 static ZxValue array_species_create(ZxRuntime *r, ZxValue source, size_t length) {
   if (is_array_object(r, source) &&
-      (is_proxy(source) || source.heap->data || source.heap->array_prototype)) {
+      (is_exotic(source) || source.heap->data || source.heap->array_prototype)) {
     ZxValue ctor = read_field(r, source, "constructor");
     /* A foreign intrinsic Array constructor does not provide species for
      * an array created in the active realm. */
@@ -1224,7 +1225,7 @@ static ZxValue array_species_create(ZxRuntime *r, ZxValue source, size_t length)
       ZxValue args[] = {ctor, zx_array(r, &size, 1)};
       ZxRoots roots = {r->roots, args, 2};
       r->roots = &roots;
-      ZxValue result = reflection_builtin(r, ZX_BUILTIN_REFLECT_CONSTRUCT, args, 2);
+      ZxValue result = construct_value(r, args[0], args[1], args[0]);
       r->roots = roots.parent;
       return result;
     }
@@ -1317,8 +1318,8 @@ static ZxValue access_prototype(ZxRuntime *r, ZxValue fn, ZxValue target,
     property_error(r, "invalid prototype accessor receiver");
   }
   if (!zx_truth(fn.heap->items[0])) {
-    return is_proxy(target) ? proxy_reflect(r, ZX_BUILTIN_REFLECT_PROTOTYPE, &target, 1)
-                            : object_prototype(r, target);
+    return is_exotic(target) ? exotic_operation(r, ZX_OPERATION_PARENT, &target, 1)
+                             : object_prototype(r, target);
   }
   if (proxy_object(target) && n && (args[0].type == ZX_NULL || proxy_object(args[0]))) {
     ZxValue pair[] = {target, args[0]};

@@ -1009,15 +1009,16 @@ static ZxValue iterator_intrinsic(ZxRuntime *, ZxValue, ZxValue);
 #include "properties.h"
 static bool typed_number_element(ZxValue, ZxValue, ZxValue *, bool);
 static int is_array_object(ZxRuntime *, ZxValue);
-static ZxValue proxy_new(ZxRuntime *, int, const ZxValue *, size_t);
-static ZxValue proxy_intrinsic(ZxRuntime *);
+static ZxValue exotic_new(ZxRuntime *, const ZxValue *, size_t);
+static ZxValue exotic_state(ZxValue);
+static void exotic_revoke(ZxValue);
 static ZxValue intl_namespace(ZxRuntime *);
 static ZxValue regexp_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue regexp_call(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue regexp_fields(ZxValue);
 static ZxValue regexp_construct(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue uri_builtin(ZxRuntime *, int, ZxValue);
-static ZxValue proxy_own_keys(ZxRuntime *, ZxValue, int, int);
+static ZxValue exotic_own_keys(ZxRuntime *, ZxValue, int, int);
 
 static ZxValue function_member(ZxRuntime *, ZxValue, ZxValue);
 static ZxValue zx_method_intrinsic(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
@@ -1034,9 +1035,9 @@ static int string_intrinsic(ZxRuntime *r, ZxValue method, ZxValue name) {
  * supplies the descriptor, while a getter observes the original receiver. */
 static ZxValue function_get_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue receiver) {
   while (v.type == ZX_FUNCTION) {
-    if (is_proxy(v)) {
+    if (is_exotic(v)) {
       ZxValue args[] = {v, key, receiver};
-      return proxy_reflect(r, ZX_BUILTIN_REFLECT_GET, args, 3);
+      return exotic_operation(r, ZX_OPERATION_GET, args, 3);
     }
     ZxValue fields = function_fields(r, v, 0);
     if (own_field(r, fields, key)) {
@@ -1095,9 +1096,9 @@ static ZxValue array_get_as(ZxRuntime *r, ZxValue array, ZxValue key,
   if (array.type == ZX_NULL) {
     return zx_void();
   }
-  if (is_proxy(array)) {
+  if (is_exotic(array)) {
     ZxValue params[] = {array, key, receiver};
-    return proxy_reflect(r, ZX_BUILTIN_REFLECT_GET, params, 3);
+    return exotic_operation(r, ZX_OPERATION_GET, params, 3);
   }
   return zx_get(r, array, key);
 }
@@ -1206,7 +1207,7 @@ void zx_set(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
       typed_number_element(v, key, &value, true)) {
     return;
   }
-  if ((v.type == ZX_FUNCTION && !is_proxy(v)) || zx_is_promise(v) ||
+  if ((v.type == ZX_FUNCTION && !is_exotic(v)) || zx_is_promise(v) ||
       buffer_or_data_view(v) || zx_collection_kind(v)) {
     if (!record_write(r, v, property_key(r, key), value, v)) {
       property_error(r, "cannot assign property");
@@ -1224,9 +1225,9 @@ void zx_set(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
     }
     return;
   }
-  if (v.type == ZX_FUNCTION && is_proxy(v)) {
+  if (v.type == ZX_FUNCTION && is_exotic(v)) {
     ZxValue args[] = {v, key, value};
-    if (!zx_truth(proxy_reflect(r, ZX_BUILTIN_REFLECT_SET, args, 3))) {
+    if (!zx_truth(exotic_operation(r, ZX_OPERATION_SET, args, 3))) {
       property_error(r, "proxy rejected assignment");
     }
     return;
@@ -1246,9 +1247,9 @@ void zx_set(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
 }
 
 int zx_has(ZxRuntime *r, ZxValue v, ZxValue key) {
-  if (is_proxy(v)) {
+  if (is_exotic(v)) {
     ZxValue args[] = {v, key};
-    return zx_truth(proxy_reflect(r, ZX_BUILTIN_REFLECT_HAS, args, 2));
+    return zx_truth(exotic_operation(r, ZX_OPERATION_HAS, args, 2));
   }
   if (v.type == ZX_FUNCTION) {
     key = property_key(r, key);
@@ -1472,7 +1473,6 @@ ZxValue zx_number_string(ZxRuntime *, double, double, int, int);
 #include "typed_array.h"
 #include "atomics.h"
 static ZxValue reflection_builtin(ZxRuntime *, int, const ZxValue *, size_t);
-static void reflect_namespace(ZxRuntime *, ZxValue);
 static ZxValue object_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue builtin_call(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue mapping_builtin(ZxRuntime *, const ZxValue *, size_t);
@@ -1490,9 +1490,6 @@ static ZxValue intrinsic_prototype(ZxRuntime *r, ZxValue key) {
     if (named(key, "PromiseConstructor")) {
       intrinsic_prototype(r, zx_utf8(r, "Promise"));
       return raw_field(r, r->prototypes, key);
-    }
-    if (named(key, "ProxyConstructor")) {
-      return proxy_intrinsic(r);
     }
     if (named(key, "ShadowRealmConstructor")) {
       return shadow_intrinsic(r);
@@ -1513,14 +1510,7 @@ static ZxValue intrinsic_prototype(ZxRuntime *r, ZxValue key) {
       }
     }
     put_field(r, r->prototypes, key, prototype);
-    if (named(key, "Reflect")) {
-      ZxValue tag = well_known_key(r, "toStringTag");
-      put_field(r, prototype, tag, key);
-      save_state(r, prototype, tag, (PropertyState){.flags = PROP_CONFIG});
-    }
-    if (named(key, "Reflect")) {
-      reflect_namespace(r, prototype);
-    } else if (named(key, "Iterator") || named(key, "IteratorConstructor")) {
+    if (named(key, "Iterator") || named(key, "IteratorConstructor")) {
       prototype = iterator_intrinsic(r, key, prototype);
     } else if (named(key, "DisposableStack") || named(key, "AsyncDisposableStack")) {
       initialize_prototype(r, key, prototype);
@@ -1624,7 +1614,7 @@ static ZxValue read_jsx_binding(ZxRuntime *r, ZxValue fn, const ZxValue *args,
 static ZxValue string_raw(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue create_realm(ZxRuntime *);
 static int extensible(ZxRuntime *, ZxValue);
-static int is_proxy(ZxValue);
+static int is_exotic(ZxValue);
 
 /* A start and count, each truncated toward zero, clamped to LENGTH units or
    items exactly as UNITS clamps them. */
@@ -2127,8 +2117,35 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       }
       return zx_number(
           units_find(args[0], args[1], args[2].number, args[3].number == 1));
+    case ZX_BUILTIN_PROPERTY_GET:
+    case ZX_BUILTIN_PROPERTY_SET:
+    case ZX_BUILTIN_PROPERTY_HAS:
+    case ZX_BUILTIN_PROPERTY_DEFINE:
+    case ZX_BUILTIN_PROPERTY_DELETE:
+    case ZX_BUILTIN_PROPERTY_KEYS:
+    case ZX_BUILTIN_PARENT_SET:
+    case ZX_BUILTIN_EXTENSIONS_PREVENT:
+    case ZX_BUILTIN_CALL_THIS:
+    case ZX_BUILTIN_CONSTRUCT:
+    case ZX_BUILTIN_IS_CONSTRUCTOR:
+      return reflection_builtin(r, id, args, n);
+    case ZX_BUILTIN_EXOTIC_NEW:
+      return exotic_new(r, args, n);
+    case ZX_BUILTIN_RECEIVER_FUNCTION:
+      return receiver_function(r, args, n);
+    case ZX_BUILTIN_EXOTIC_STATE:
+      if (n != 1) {
+        zx_error("a delegating object's state takes one value");
+      }
+      return exotic_state(args[0]);
+    case ZX_BUILTIN_EXOTIC_REVOKE:
+      if (n != 1) {
+        zx_error("revoking a delegating object takes one value");
+      }
+      exotic_revoke(args[0]);
+      return zx_void();
     case ZX_BUILTIN_OWN_KEYS: {
-      if (n != 1 || args[0].type != ZX_OBJECT || is_proxy(args[0])) {
+      if (n != 1 || args[0].type != ZX_OBJECT || is_exotic(args[0])) {
         zx_error("own keys require a record");
       }
       /* Array-index keys first in ascending order, then the other keys in
@@ -2183,10 +2200,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   if (id == ZX_BUILTIN_INTL) {
     return intl_namespace(r);
   }
-  if (id == ZX_BUILTIN_PROXY || id == ZX_BUILTIN_REVOCABLE) {
-    return proxy_new(r, id, args, n);
-  }
-  if (id >= ZX_BUILTIN_OBJECT && id <= ZX_BUILTIN_REFLECT_CONSTRUCT) {
+  if (id >= ZX_BUILTIN_OBJECT && id <= ZX_BUILTIN_DELETE) {
     return reflection_builtin(r, id, args, n);
   }
   if (id == ZX_BUILTIN_FOR_IN_KEYS ||
@@ -2211,8 +2225,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return symbol_builtin(r, id, args, n);
   }
   if (id == ZX_BUILTIN_OBJECT_SYMBOLS) {
-    if (n && is_proxy(args[0])) {
-      return proxy_own_keys(r, args[0], 1, 1);
+    if (n && is_exotic(args[0])) {
+      return exotic_own_keys(r, args[0], 1, 1);
     }
     return own_symbols(r, n ? symbol_storage(r, args[0]) : zx_void());
   }
@@ -2248,8 +2262,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     if (target.type == ZX_VOID || target.type == ZX_NULL) {
       property_error(r, "cannot get the prototype of null or undefined");
     }
-    if (is_proxy(target)) {
-      return proxy_reflect(r, ZX_BUILTIN_REFLECT_PROTOTYPE, args, n);
+    if (is_exotic(target)) {
+      return exotic_operation(r, ZX_OPERATION_PARENT, args, n);
     }
     return object_prototype(r, target);
   }
@@ -2630,8 +2644,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     if (n != 1) {
       zx_error("Object.keys requires one argument");
     }
-    if (is_proxy(args[0])) {
-      return proxy_own_keys(r, args[0], 0, 0);
+    if (is_exotic(args[0])) {
+      return exotic_own_keys(r, args[0], 0, 0);
     }
     return args[0].type == ZX_OBJECT ? zx_object_keys(r, args[0])
                                      : object_builtin(r, id, args, n);
