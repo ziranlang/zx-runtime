@@ -1,5 +1,92 @@
 /* Object operations enumerate canonical array indices first, string keys in
  * insertion order next, and symbols last. Only assignment includes symbols. */
+static void *memory(size_t n) {
+  void *p = malloc(n ? n : 1);
+  if (!p) {
+    zx_error("out of memory");
+  }
+  return p;
+}
+
+static uint32_t numeric_key(ZxValue key) {
+  if (key.type != ZX_STRING || !key.heap->length || key.heap->length > 10 ||
+      (key.heap->length > 1 && key.heap->text[0] == '0')) {
+    return UINT32_MAX;
+  }
+  uint64_t number = 0;
+  for (size_t i = 0; i < key.heap->length; i++) {
+    unsigned c = key.heap->text[i];
+    if (c < '0' || c > '9') {
+      return UINT32_MAX;
+    }
+    number = number * 10 + c - '0';
+  }
+  return number < UINT32_MAX ? (uint32_t)number : UINT32_MAX;
+}
+
+typedef struct {
+  size_t index;
+  uint32_t number;
+} Property;
+
+static int order(const void *left, const void *right) {
+  const Property *a = left, *b = right;
+  if (a->number != b->number) {
+    return a->number < b->number ? -1 : 1;
+  }
+  return a->index < b->index ? -1 : a->index > b->index;
+}
+
+static Property *properties(ZxValue value) {
+  size_t n = value.heap->length;
+  size_t first = 0;
+  while (first < n && numeric_key(value.heap->keys[first]) == UINT32_MAX) {
+    first++;
+  }
+  if (first == n) {
+    return NULL;
+  }
+  Property *p = memory(n * sizeof *p);
+  for (size_t i = 0; i < n; i++) {
+    p[i] = (Property){i, i < first ? UINT32_MAX : numeric_key(value.heap->keys[i])};
+  }
+  qsort(p, n, sizeof *p, order);
+  return p;
+}
+
+ZxValue zx_object_keys(ZxRuntime *r, ZxValue value) {
+  return zx_object_names(r, value, 0);
+}
+
+ZxValue zx_object_names(ZxRuntime *r, ZxValue value, int include_hidden) {
+  if (value.type == ZX_ARRAY) {
+    ZxValue result = zx_array(r, NULL, 0);
+    for (size_t i = 0; i < value.heap->length; i++) {
+      ZxValue index = zx_number((double)i);
+      if (zx_has(r, value, index)) {
+        ZxValue key = zx_text(r, index);
+        zx_reserve_values(r, result.heap, result.heap->length + 1);
+        result.heap->items[result.heap->length++] = key;
+      }
+    }
+    return result;
+  }
+  if (value.type != ZX_OBJECT) {
+    zx_error("Object.keys requires a record object or array");
+  }
+  Property *p = properties(value);
+  ZxValue result = zx_array(r, NULL, 0);
+  for (size_t i = 0; i < value.heap->length; i++) {
+    ZxValue key = value.heap->keys[p ? p[i].index : i];
+    if (key.type == ZX_STRING && (include_hidden || zx_enumerable(r, value, key))) {
+      zx_reserve_values(r, result.heap, result.heap->length + 1);
+      result.heap->items[result.heap->length++] = key;
+    }
+  }
+  free(p);
+  return result;
+}
+
 static ZxValue property_key(ZxRuntime *r, ZxValue key) {
   if (key.type == ZX_STRING) {
     return key;
