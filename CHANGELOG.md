@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Restore the pinned decimal headers and the ZX specification that defines
+  the property and object operations used by the standalone runtime.
+
 - Compute every typed numeric builtin and the power operator with the
   portable libm in ziran/math, so native, AOT and WebAssembly engines return
   the same bits on every host. Export zx_numeric_shape, zx_numeric_start and
