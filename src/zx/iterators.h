@@ -703,8 +703,7 @@ static ZxValue *array_values_state(ZxRuntime *r, ZxValue next, ZxValue iterator)
   if (!info || info->iterator_kind != ITER_ARRAY || !info->iterator_state ||
       !native_function_is(r, next, iterator_call) || next.heap->length != 1 ||
       next.heap->items[0].type != ZX_NUMBER ||
-      next.heap->items[0].number != ITER_ARRAY || r->depth >= 508 ||
-      r->lua_debug_event) {
+      next.heap->items[0].number != ITER_ARRAY || r->depth >= 508) {
     return NULL;
   }
   ZxValue *state = info->iterator_state->items;

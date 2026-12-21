@@ -221,7 +221,7 @@ static ZxValue *mapping_probe(ZxValue table, ZxValue key) {
 /* No callbacks, allocations or property dispatch occur between this proof
  * and retirement. Missing/new/non-string keys remain on ordinary execution. */
 static int mapping_ready(ZxRuntime *r, ZxValue cap) {
-  if (r->depth >= 500 || r->lua_debug_event || r->heap_count > r->next_collection ||
+  if (r->depth >= 500 || r->heap_count > r->next_collection ||
       (r->next_collection_bytes && r->allocation_bytes >= r->next_collection_bytes) ||
       !mapping_string_clean(r) || !mapping_array(cap) ||
       cap.heap->length != M_CAPTURES) {

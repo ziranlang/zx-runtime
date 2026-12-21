@@ -11,7 +11,7 @@
 #endif
 
 /*
- * Stack switching for Lua coroutines without ucontext, which Android's libc
+ * Stack switching for fibers without ucontext, which Android's libc
  * lacks. zx_context_switch saves the callee-saved registers on the current
  * stack, stores the stack pointer in *save and resumes the stack LOAD by
  * restoring the registers it holds. A new context starts with zeroed
@@ -270,7 +270,7 @@ static void *context_make(void *stack, size_t size, void (*entry)(void)) {
 }
 
 #else
-#error "Lua coroutines need a context switch for this architecture"
+#error "Stackful fibers need a context switch for this architecture"
 #endif
 
 #ifndef __EMSCRIPTEN__

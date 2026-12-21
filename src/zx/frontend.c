@@ -6,7 +6,7 @@
 #include <android/log.h>
 #endif
 
-/* Frontend policy belongs to the runtime that opened the module. */
+/* Resolve source positions from the active closure frame. */
 static ZxFunction *closure_function(ZxRuntime *r, ZxFrame *frame) {
   if (frame->closure.type == ZX_FUNCTION &&
       frame->closure.heap->builtin == ZX_HEAP_CLOSURE) {

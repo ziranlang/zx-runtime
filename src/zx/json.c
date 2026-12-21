@@ -432,7 +432,7 @@ static ZxValue parse_json(ZxRuntime *r, ZxValue input, int safe, ZxValue reviver
   if (input.type != ZX_STRING) {
     zx_error("JSON parsing requires a string");
   }
-  /* Lua strings carry UTF-8 bytes in byte-string heaps. JSON text uses
+  /* Byte-string heaps carry UTF-8 bytes. JSON text uses
    * Unicode units; decode once before scanning, as at other text boundaries. */
   const char *bytes = zx_byte_view(r, input);
   if (bytes) {

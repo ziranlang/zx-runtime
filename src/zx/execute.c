@@ -2,8 +2,7 @@
 #include "guarded.h"
 #include "i32.h"
 #include "typed.h"
-#include "lua_fast.h"
-#include "loops.h"
+#include "trace_batch.h"
 #ifdef ZIRAN_GUEST_PROFILE
 #include "guest.h"
 #endif
@@ -15,8 +14,8 @@
 int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
                     const uint8_t *map, ZxValue *const *locals) {
   const ZxFunction *f = &r->program.functions[frame->closure.heap->function];
-  if (r->lua_debug_event || !f->code || tail >= f->length || top >= tail ||
-      f->registers > ZX_TRACE_REGS || frame->nregisters > f->registers) {
+  if (!f->code || tail >= f->length || top >= tail || f->registers > ZX_TRACE_REGS ||
+      frame->nregisters > f->registers) {
     return 0;
   }
   if (!map) {
@@ -109,7 +108,7 @@ ZxValue zx_interpret(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t 
           declined_loops = 0;
         }
       } else {
-        int batch = zx_loop_batch(r, &frame, a[0], pc);
+        int batch = zx_trace_batch(r, &frame, a[0], pc);
         if (batch == ZX_TRACE_COMMITTED) {
           hot_top = a[0];
           hot_tail = pc;

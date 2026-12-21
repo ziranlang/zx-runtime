@@ -439,6 +439,13 @@ static inline ZxValue zx_typed_memory(ZxRuntime *r, unsigned op, ZxValue x, ZxVa
     free(values);
     return array;
   }
+  case ZX_MEMORY_BYTES: {
+    uint32_t address = zx_typed_address(x), count = zx_typed_address(y);
+    if (count > m->size || address > m->size - count) {
+      zx_error("invalid memory operation");
+    }
+    return zx_byte_string(r, (const char *)m->base + address, count);
+  }
   case ZX_MEMORY_DATA: {
     uint32_t a = zx_typed_address(x);
     ZxHeap *bytes = y.heap;

@@ -1,6 +1,12 @@
 #include "heap.h"
 #include "launch.h"
 
+static int zx_string_equal(ZxValue a, ZxValue b) {
+  return a.type == ZX_STRING && b.type == ZX_STRING &&
+         a.heap->length == b.heap->length &&
+         !memcmp(a.heap->text, b.heap->text, a.heap->length * sizeof *a.heap->text);
+}
+
 static ZxModule *root_module(ZxRuntime *r) {
   return &r->program.modules[r->program.root];
 }
@@ -25,7 +31,7 @@ void zx_launch_call(ZxRuntime *r, ZxValue name, ZxValue arguments) {
   const ZxModule *module = root_module(r);
   for (uint32_t i = 0; i < module->export_count; i++) {
     const ZxExport *item = &module->exports[i];
-    if (!zx_lua_raw_equal(r->program.strings[item->name], name)) {
+    if (!zx_string_equal(r->program.strings[item->name], name)) {
       continue;
     }
     ZxValue value = *zx_global(r, r->program.root, item->slot);

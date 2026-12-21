@@ -2,10 +2,8 @@
 #define ZIRAN_ZX_FRONTEND_H
 #include "runtime.h"
 
-/* Language policy lives in frontends, not in the neutral core. A frontend
-   (today the Lua compatibility module) registers implementations for the
-   operations below when it loads; the neutral fallbacks keep plain ziran
-   images running without any frontend. */
+/* Explicit modules may supply call and diagnostic callbacks. Without a
+   callback, calls and diagnostics use the engine value and frame contracts. */
 typedef struct ZxFrontend {
   /* Call a frontend callable and keep every result of its result pack. */
   ZxValue (*call)(ZxRuntime *, ZxValue fn, const ZxValue *args, size_t count);

@@ -1,11 +1,10 @@
 #ifndef ZIRAN_ZX_SCALAR_TRACE_H
 #define ZIRAN_ZX_SCALAR_TRACE_H
 
-#include "lua_entries.h"
 #include "opcodes.h"
+#include "trace_fields.h"
 #include "packed_leaf.h"
 #include "runtime.h"
-#include "trace_lua.h"
 #include "typed.h"
 #include <stdlib.h>
 #include <string.h>
@@ -21,8 +20,7 @@
 enum {
   ZX_TRACE_REGS = 96,
   ZX_TRACE_STEPS = 96,
-  /* A Lua continue can skip a long arm. Keep the same emitted step bound. */
-  ZX_TRACE_LUA_SPAN = 256,
+
   ZX_TRACE_BATCH = 4096,
   ZX_TRACE_FIRST_LIST = ZX_TRACE_REGS + ZX_TRACE_STEPS,
   ZX_TRACE_LISTS = 8,
@@ -93,13 +91,6 @@ typedef struct {
   unsigned object, module, slot, write;
 } ZxTraceMapping;
 
-/* A call into one ziran/lua entry. The native index pins the exact binding;
-   every batch entry re-reads the global and replays in the interpreter when
-   it no longer matches. */
-typedef struct {
-  uint32_t module, slot, entry, native;
-} ZxTraceNative;
-
 typedef struct {
   ZxTraceStep steps[ZX_TRACE_STEPS];
   unsigned char type[ZX_TRACE_FIRST_LIST + ZX_TRACE_LISTS];
@@ -115,8 +106,6 @@ typedef struct {
   ZxTraceMapMethod map_methods[ZX_TRACE_CALLEES];
   unsigned callee_count;
   ZxTraceCallee callees[ZX_TRACE_CALLEES];
-  unsigned native_count;
-  ZxTraceNative natives[ZX_TRACE_CALLEES];
   unsigned mapping_count;
   ZxTraceMapping mappings[2];
   unsigned store, key;      /* one plus the container register, numeric index */
@@ -134,8 +123,7 @@ typedef struct {
 static inline unsigned zx_trace_byte_source(const ZxScalarTrace *t, unsigned fork) {
   if (!t->reads_array || fork != ZX_TRACE_STEPS || t->store || t->append ||
       t->iterator || t->binding_count || t->method_count || t->map_method_count ||
-      t->callee_count || t->native_count || t->field_count || t->length_name ||
-      t->memory) {
+      t->callee_count || t->field_count || t->length_name || t->memory) {
     return 0;
   }
   unsigned source = 0;
@@ -496,49 +484,6 @@ static inline int zx_trace_plan_field(ZxScalarTrace *t, unsigned regs, unsigned 
   return zx_trace_transfer(t, slot, reg, store);
 }
 
-/* Pin a ziran/lua entry binding for the entry check at batch start. One
-   (module, slot) global always resolves to one entry. */
-static inline int zx_trace_note_native(ZxScalarTrace *t, uint32_t module, uint32_t slot,
-                                       uint32_t entry, uint32_t native) {
-  for (unsigned i = 0; i < t->native_count; i++) {
-    const ZxTraceNative *n = t->natives + i;
-    if (n->module == module && n->slot == slot) {
-      return n->entry == entry && n->native == native;
-    }
-  }
-  if (t->native_count == ZX_TRACE_CALLEES) {
-    return 0;
-  }
-  t->natives[t->native_count++] = (ZxTraceNative){module, slot, entry, native};
-  return 1;
-}
-
-/* Lua numbers pass through the same guarded steps the packer proves for
-   portable operators. The module defines floor modulo for numbers, refuses
-   a zero divisor, declines a negative-zero product and replays anything
-   outside the bounded magnitudes, exactly like the guard. */
-static inline int zx_trace_lua_arith(ZxScalarTrace *t, unsigned dst, unsigned op,
-                                     unsigned left, unsigned right) {
-  if (left == 255 || right == 255 || op > ZX_LUA_MOD ||
-      !zx_trace_expect(t, left, ZX_NUMBER) || !zx_trace_expect(t, right, ZX_NUMBER)) {
-    return 0;
-  }
-  if (t->count + 1 >= ZX_TRACE_STEPS) {
-    return 0;
-  }
-  if (left < ZX_TRACE_REGS) {
-    t->read[left] = 1;
-  }
-  if (right < ZX_TRACE_REGS) {
-    t->read[right] = 1;
-  }
-  t->steps[t->count++] =
-      (ZxTraceStep){op == ZX_LUA_MOD ? ZX_GUARD_FLOOR_MOD : op, left, right, 0};
-  t->type[ZX_TRACE_REGS + t->count - 1] = ZX_NUMBER;
-  t->alias[dst] = ZX_TRACE_REGS + t->count - 1;
-  return 1;
-}
-
 /* Module slots written by a numeric loop are scalar variables. Discover
    all of them before following either arm so a load preceding its store
    sees the loop-carried value. The prefix has identical IDs on both arms.
@@ -763,179 +708,12 @@ static inline unsigned zx_trace_literal_word(const ZxScalarTrace *t,
                                  : UINT32_MAX;
 }
 
-/* Lower one recognized ziran/lua entry call into guarded steps. `a` holds
-   the full instruction arguments: a[0] is the destination and a[2..] the
-   entry operands, laid out identically for call and direct-call sites. */
-static inline int zx_trace_lua_entry_steps(ZxScalarTrace *t, const ZxProgram *program,
-                                           const ZxFunction *f, unsigned top,
-                                           const unsigned char *path, unsigned regs,
-                                           int entry, unsigned dst, const uint32_t *a,
-                                           size_t count) {
-  unsigned id, left, right;
-  switch (entry) {
-  case ZX_LUA_ENTRY_ARITH:
-    if (count != 7 || a[2] >= regs || a[3] >= regs || a[4] >= regs) {
-      return 0;
-    }
-    id = t->alias[a[2]];
-    if (id < ZX_TRACE_REGS || t->steps[id - ZX_TRACE_REGS].op != ZX_TRACE_CONSTANT) {
-      return 0;
-    }
-    if (!zx_trace_lua_arith(
-            t, dst, (unsigned)zx_scalar_constant(t->steps[id - ZX_TRACE_REGS].bits),
-            t->alias[a[3]], t->alias[a[4]])) {
-      return 0;
-    }
-    break;
-  case ZX_LUA_ENTRY_COMPARE: {
-    if (count != 5 || a[2] >= regs || a[3] >= regs || a[4] >= regs) {
-      return 0;
-    }
-    id = t->alias[a[2]];
-    if (id < ZX_TRACE_REGS || t->steps[id - ZX_TRACE_REGS].op != ZX_TRACE_CONSTANT) {
-      return 0;
-    }
-    unsigned predicate =
-        (unsigned)zx_scalar_constant(t->steps[id - ZX_TRACE_REGS].bits);
-    left = t->alias[a[3]];
-    right = t->alias[a[4]];
-    if (predicate > ZX_LUA_GE || left == 255 || right == 255 ||
-        !zx_trace_expect(t, left, ZX_NUMBER) || !zx_trace_expect(t, right, ZX_NUMBER) ||
-        t->count >= ZX_TRACE_STEPS) {
-      return 0;
-    }
-    if (left < ZX_TRACE_REGS) {
-      t->read[left] = 1;
-    }
-    if (right < ZX_TRACE_REGS) {
-      t->read[right] = 1;
-    }
-    t->steps[t->count++] = (ZxTraceStep){ZX_GUARD_EQ + predicate, left, right, 0};
-    t->type[ZX_TRACE_REGS + t->count - 1] = ZX_BOOLEAN;
-    t->alias[dst] = ZX_TRACE_REGS + t->count - 1;
-    break;
-  }
-  case ZX_LUA_ENTRY_TEST:
-    /* Lua truth of a proven boolean is the value itself. Numbers keep their
-       language truth in the interpreter. */
-    if (count != 3 || a[2] >= regs) {
-      return 0;
-    }
-    id = t->alias[a[2]];
-    if (id == 255 || !zx_trace_expect(t, id, ZX_BOOLEAN)) {
-      return 0;
-    }
-    t->alias[dst] = id;
-    break;
-  case ZX_LUA_ENTRY_UNARY: {
-    if (count != 4 || a[2] >= regs || a[3] >= regs) {
-      return 0;
-    }
-    id = t->alias[a[2]];
-    if (id < ZX_TRACE_REGS || t->steps[id - ZX_TRACE_REGS].op != ZX_TRACE_CONSTANT) {
-      return 0;
-    }
-    unsigned unary = (unsigned)zx_scalar_constant(t->steps[id - ZX_TRACE_REGS].bits);
-    left = t->alias[a[3]];
-    if (unary == ZX_LUA_LEN && left != 255 && left < t->slots &&
-        zx_trace_expect(t, left, ZX_TABLE) && !t->store && t->count < ZX_TRACE_STEPS) {
-      /* The length of a plain Lua table is its dense array span; the step
-         re-checks the span on every iteration. */
-      if (left < ZX_TRACE_REGS) {
-        t->read[left] = 1;
-      }
-      t->steps[t->count++] = (ZxTraceStep){ZX_TRACE_LEN, left, 0, 0};
-      t->type[ZX_TRACE_REGS + t->count - 1] = ZX_NUMBER;
-      t->alias[dst] = ZX_TRACE_REGS + t->count - 1;
-    } else if (unary == ZX_LUA_NOT) {
-      if (left == 255 || !zx_trace_expect(t, left, ZX_BOOLEAN) ||
-          t->count >= ZX_TRACE_STEPS) {
-        return 0;
-      }
-      if (left < ZX_TRACE_REGS) {
-        t->read[left] = 1;
-      }
-      t->steps[t->count++] = (ZxTraceStep){ZX_TRACE_NOT, left, 0, 0};
-      t->type[ZX_TRACE_REGS + t->count - 1] = ZX_BOOLEAN;
-      t->alias[dst] = ZX_TRACE_REGS + t->count - 1;
-    } else if (unary == ZX_LUA_UNM && left != 255 &&
-               zx_trace_expect(t, left, ZX_NUMBER) && t->count + 1 < ZX_TRACE_STEPS) {
-      /* Negation is zero minus the value; the guard declines out-of-range
-         magnitudes exactly like the entry. */
-      if (left < ZX_TRACE_REGS) {
-        t->read[left] = 1;
-      }
-      t->steps[t->count++] = (ZxTraceStep){ZX_TRACE_CONSTANT, 0, 0, 0};
-      t->type[ZX_TRACE_REGS + t->count - 1] = ZX_NUMBER;
-      unsigned zero = ZX_TRACE_REGS + t->count - 1;
-      t->steps[t->count++] = (ZxTraceStep){ZX_GUARD_SUB, zero, left, 0};
-      t->type[ZX_TRACE_REGS + t->count - 1] = ZX_NUMBER;
-      t->alias[dst] = ZX_TRACE_REGS + t->count - 1;
-    } else {
-      return 0;
-    }
-    break;
-  }
-  case ZX_LUA_ENTRY_INDEX: {
-    /* A proven string key on an invariant table reads one existing numeric
-       field; a proven number key reads one element of the array span. Any
-       other key replays in the interpreter. */
-    if (count != 5 || a[2] >= regs || a[3] >= regs) {
-      return 0;
-    }
-    unsigned word = zx_trace_literal_word(t, f, top, path[a[3]]);
-    left = t->alias[a[2]];
-    if (word >= program->string_count) {
-      right = t->alias[a[3]];
-      if (left == 255 || left >= t->slots || right == 255 ||
-          !zx_trace_plan_key(t, right) || !zx_trace_expect(t, left, ZX_TABLE) ||
-          t->count >= ZX_TRACE_STEPS) {
-        return 0;
-      }
-      if (left < ZX_TRACE_REGS) {
-        t->read[left] = 1;
-      }
-      if (right < ZX_TRACE_REGS) {
-        t->read[right] = 1;
-      }
-      t->steps[t->count++] = (ZxTraceStep){ZX_GUARD_INDEX, left, right, 0};
-      t->type[ZX_TRACE_REGS + t->count - 1] = ZX_NUMBER;
-      t->alias[dst] = ZX_TRACE_REGS + t->count - 1;
-      break;
-    }
-    if (left == 255 || !zx_trace_expect(t, left, ZX_TABLE) ||
-        !zx_trace_plan_field(t, regs, left, word, ZX_FIELD_LUA, 0, dst, 0)) {
-      return 0;
-    }
-    break;
-  }
-  case ZX_LUA_ENTRY_SET_INDEX: {
-    if (count != 6 || a[2] >= regs || a[3] >= regs || a[4] >= regs) {
-      return 0;
-    }
-    unsigned key_word = zx_trace_literal_word(t, f, top, path[a[3]]);
-    left = t->alias[a[2]];
-    if (left == 255 || key_word >= program->string_count ||
-        !zx_trace_expect(t, left, ZX_TABLE) ||
-        !zx_trace_plan_field(t, regs, left, key_word, ZX_FIELD_LUA, 1, a[4], 0)) {
-      return 0;
-    }
-    t->alias[dst] = 255;
-    break;
-  }
-  default:
-    return 0;
-  }
-  return 1;
-}
-
 static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
                                      const ZxFunction *f, unsigned top, unsigned tail,
                                      unsigned reverse, const ZxValue *live,
                                      ZxTraceNest *nest) {
   unsigned regs = f->registers;
-  if (regs > ZX_TRACE_REGS || top >= tail ||
-      tail - top > (f->result == ZX_RESULT_PACK ? ZX_TRACE_LUA_SPAN : ZX_TRACE_STEPS)) {
+  if (regs > ZX_TRACE_REGS || top >= tail || tail - top > ZX_TRACE_STEPS) {
     return 0;
   }
   memset(t, 0, sizeof *t);
@@ -1338,71 +1116,7 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
     case ZX_OP_DIRECT:
     case ZX_OP_CALL:
       if (ins->op == ZX_OP_DIRECT) {
-        /* A direct call names the entry function by image index. Resolve
-           the index through the library's export slots, pin the same
-           native binding and plan the identical guarded steps. */
-        if (ins->count < 3 || ins->count > 7) {
-          return 0;
-        }
-        uint32_t entry_module = 0, entry_slot = 0;
-        int entry = zx_lua_entry_fn(program, a[1], &entry_module, &entry_slot);
-        if (entry == ZX_LUA_ENTRY_NONE ||
-            !zx_trace_note_native(t, entry_module, entry_slot, entry, a[1]) ||
-            !zx_trace_lua_entry_steps(t, program, f, top, path, regs, entry, dst, a,
-                                      ins->count)) {
-          return 0;
-        }
-        path[dst] = 0;
-        continue;
-      }
-      /* Lua lowers every language operation to a call into a ziran/lua
-         module entry. With proven number operands the entry computes the
-         same guarded step planned below; any other operand kind fails the
-         plan and replays the call in the interpreter. The live callee pins
-         the native binding for the entry check at batch start. */
-      if (ins->count >= 3 && ins->count <= 7 && a[1] < regs && path[a[1]] && live) {
-        uint32_t entry_module = 0, entry_slot = 0;
-        int entry = ZX_LUA_ENTRY_NONE;
-        if (f->result == ZX_RESULT_PACK) {
-          /* A Lua callee names its global through a binding. The body clears
-             its span registers before the backedge, so the plan reads the
-             live module global itself; the batch re-verifies the same slot
-             through the pinned function index. */
-          if (path[a[1]] <= t->binding_count &&
-              t->bindings[path[a[1]] - 1].source == ZX_TRACE_GLOBAL) {
-            entry_module = t->bindings[path[a[1]] - 1].module;
-            entry_slot = t->bindings[path[a[1]] - 1].slot;
-            const ZxValue *bound = &program->modules[entry_module].globals[entry_slot];
-            if (bound->type == ZX_FUNCTION &&
-                (bound->heap->builtin == ZX_HEAP_CLOSURE ||
-                 bound->heap->builtin == ZX_HEAP_NATIVE)) {
-              entry = zx_lua_entry_at(program, entry_module, entry_slot);
-            }
-          }
-        } else if (path[a[1]] <= ZX_TRACE_STEPS) {
-          const ZxInstruction *global = f->code + top + path[a[1]] - 1;
-          if (global->op == ZX_OP_GLOBAL_GET && global->count >= 3 &&
-              live[a[1]].type == ZX_FUNCTION &&
-              (live[a[1]].heap->builtin == ZX_HEAP_CLOSURE ||
-               live[a[1]].heap->builtin == ZX_HEAP_NATIVE)) {
-            entry_module = global->args[1];
-            entry_slot = global->args[2];
-            entry = zx_lua_entry_at(program, entry_module, entry_slot);
-          }
-        }
-        if (entry != ZX_LUA_ENTRY_NONE) {
-          if (!zx_trace_note_native(
-                  t, entry_module, entry_slot, entry,
-                  program->modules[entry_module].globals[entry_slot].heap->function)) {
-            return 0;
-          }
-          if (!zx_trace_lua_entry_steps(t, program, f, top, path, regs, entry, dst, a,
-                                        ins->count)) {
-            return 0;
-          }
-          path[dst] = 0;
-          continue;
-        }
+        return 0;
       }
       if (ins->count == 5 && f->result != ZX_RESULT_PACK && a[1] < regs && path[a[1]] &&
           path[a[1]] <= ZX_TRACE_STEPS && a[2] < regs && a[3] < regs && a[4] < regs &&
@@ -1541,8 +1255,7 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
         return 0;
       }
       if (f->result == ZX_RESULT_PACK) {
-        /* Lua functions carry no instruction-offset path; the callee global
-           becomes a binding the entry check can name at (module, slot). */
+
         if (t->binding_count >= ZX_TRACE_BINDINGS) {
           return 0;
         }
@@ -1997,9 +1710,9 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
   }
   /* Only whole, side-effect-free rows can restart at the outer header.
      No delayed write or partial iterator advance crosses the inner loop. */
-  if (inner_tail && (t->forks || t->iterator || t->append || t->store || t->cells ||
-                     t->field_count || t->method_count || t->map_method_count ||
-                     t->callee_count || t->native_count || t->memory)) {
+  if (inner_tail &&
+      (t->forks || t->iterator || t->append || t->store || t->cells || t->field_count ||
+       t->method_count || t->map_method_count || t->callee_count || t->memory)) {
     return 0;
   }
   /* A global arithmetic body only sees its scalar inputs. It cannot observe
@@ -2041,7 +1754,7 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
     return nest->start && !inner_tail && !t->forks && !t->iterator && !t->append &&
            !t->store && !t->memory && !t->cells && !t->field_count &&
            !t->method_count && !t->map_method_count && !t->callee_count &&
-           !t->native_count && !t->binding_count && !t->reads_array && !list_count;
+           !t->binding_count && !t->reads_array && !list_count;
   }
   if (list_count || f->result != ZX_RESULT_PACK) {
     zx_trace_prune_literals(t);
@@ -2246,7 +1959,7 @@ static inline int zx_trace_can_commit(const ZxScalarTrace *t, const ZxFunction *
                                       unsigned top) {
   if (f->result == ZX_RESULT_PACK || t->forks || t->iterator || t->cells ||
       t->field_count || t->store || t->append || t->method_count ||
-      t->map_method_count || t->callee_count || t->native_count) {
+      t->map_method_count || t->callee_count) {
     return 0;
   }
   for (unsigned i = 0; i < f->registers; ++i) {
@@ -2275,8 +1988,6 @@ static inline unsigned zx_trace_fork(ZxScalarTrace *t, ZxScalarTrace *other,
       ((t->append || other->append) && (t->reads_array || other->reads_array)) ||
       other->binding_count != t->binding_count ||
       memcmp(other->bindings, t->bindings, t->binding_count * sizeof *t->bindings) ||
-      other->native_count != t->native_count ||
-      memcmp(other->natives, t->natives, t->native_count * sizeof *t->natives) ||
       other->memory != t->memory) {
     return ZX_TRACE_STEPS;
   }

@@ -142,10 +142,6 @@ static ZxNativeEntry *provider(ZxRuntime *r, ZxNative function) {
   return entry ? entry : add_entry(r, NULL, function);
 }
 
-void zx_register_first(ZxRuntime *r, ZxNative function, ZxNative first) {
-  provider(r, function)->first = first;
-}
-
 void zx_register_rows(ZxRuntime *r, ZxNative function, ZxRowFunction rows) {
   provider(r, function)->rows = rows;
 }
@@ -414,7 +410,20 @@ ZxValue zx_native(ZxRuntime *r, ZxValue name) {
     char missing[256];
     snprintf(missing, sizeof missing, "%s", text);
     free(text);
-    zx_error("native %s is not linked into this program", missing);
+    char package[128], display[128];
+    size_t length = strcspn(missing, ".");
+    if (length >= sizeof package) {
+      length = sizeof package - 1;
+    }
+    memcpy(package, missing, length);
+    package[length] = 0;
+    memcpy(display, package, length + 1);
+    if (display[0] >= 'a' && display[0] <= 'z') {
+      display[0] -= 'a' - 'A';
+    }
+    zx_error("CompatibilityModuleUnavailable: %s support lives in ziran/%s (unlinked "
+             "native %s)",
+             display, package, missing);
   }
   if (entry->value.type != ZX_FUNCTION) {
     entry->value = function_value(r, (size_t)(entry - r->natives), NULL, 0);
@@ -442,14 +451,14 @@ void zx_native_set_receiver(int receiver) {
 }
 
 static ZxValue invoke_native(ZxRuntime *r, ZxValue function, const ZxValue *args,
-                             size_t count, int receiver, int first) {
+                             size_t count, int receiver) {
   if (function.heap->function >= r->native_count) {
     zx_error("invalid native function");
   }
   int previous = native_receiver;
   native_receiver = receiver;
   const ZxNativeEntry *entry = &r->natives[function.heap->function];
-  ZxNative target = first && entry->first ? entry->first : entry->function;
+  ZxNative target = entry->function;
   /* Natives push no frame: the running frame is their caller. Mark it so
      position and stack walks treat the native as part of that level, not
      as a call of its own. */
@@ -467,17 +476,12 @@ static ZxValue invoke_native(ZxRuntime *r, ZxValue function, const ZxValue *args
 
 ZxValue zx_native_call(ZxRuntime *r, ZxValue function, const ZxValue *args,
                        size_t count) {
-  return invoke_native(r, function, args, count, 0, 0);
+  return invoke_native(r, function, args, count, 0);
 }
 
 ZxValue zx_native_method_call(ZxRuntime *r, ZxValue function, const ZxValue *args,
                               size_t count) {
-  return invoke_native(r, function, args, count, 1, 0);
-}
-
-ZxValue zx_native_first(ZxRuntime *r, ZxValue function, const ZxValue *args,
-                        size_t count, int receiver) {
-  return invoke_native(r, function, args, count, receiver, 1);
+  return invoke_native(r, function, args, count, 1);
 }
 
 ZxValue zx_userdata(ZxRuntime *r, const ZxClass *class_info, void *data,

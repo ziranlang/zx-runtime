@@ -1,8 +1,6 @@
-#ifndef ZIRAN_ZX_TRACE_LUA_H
-#define ZIRAN_ZX_TRACE_LUA_H
+#ifndef ZIRAN_ZX_TRACE_FIELDS_H
+#define ZIRAN_ZX_TRACE_FIELDS_H
 #include "guarded.h"
-#include "lua_fast.h"
-#include "lua_ops.h"
 #include <math.h>
 
 /* Invariant lookups are checked at entry. Neither a proxy nor a replacement
@@ -16,7 +14,7 @@ enum {
 
 enum { ZX_TRACE_LEN = 43, ZX_TRACE_ITEM };
 
-enum { ZX_FIELD_MAP, ZX_FIELD_OBJECT, ZX_FIELD_GET, ZX_FIELD_DEFAULT, ZX_FIELD_LUA };
+enum { ZX_FIELD_MAP, ZX_FIELD_OBJECT, ZX_FIELD_GET, ZX_FIELD_DEFAULT };
 
 /* Resolve once per batch. A field slot cannot move while the loop has
    no allocations, structural edits or user calls. Reject aliases across
@@ -29,14 +27,6 @@ static inline int zx_trace_field(ZxValue **extra, unsigned id, ZxValue obj, ZxVa
   ZxValue *slot;
   if (kind == ZX_FIELD_OBJECT) {
     slot = zx_plain_field(obj, key);
-  } else if (kind == ZX_FIELD_LUA) {
-    /* A Lua table without a metatable resolves string keys to their own
-       nodes; a table that could delegate replays in the interpreter. */
-    if (obj.type != ZX_TABLE || zx_table_metatable(obj).type != ZX_VOID) {
-      return 0;
-    }
-    size_t hint = 0;
-    slot = zx_table_field_slot(obj, key, &hint);
   } else {
     if ((kind == ZX_FIELD_GET || kind == ZX_FIELD_DEFAULT) &&
         (zx_collection_kind(obj) != ZX_BUILTIN_MAP ||
@@ -61,40 +51,7 @@ static inline int zx_trace_field(ZxValue **extra, unsigned id, ZxValue obj, ZxVa
 }
 
 static inline int zx_trace_length(const ZxHeap *h, double *out) {
-  if (h->type != ZX_TABLE) {
-    return zx_dense_length((ZxValue){h->type, .heap = (ZxHeap *)h}, out);
-  }
-  if (!zx_table_dense_end(h) ||
-      (h->length && h->items[h->length - 1].type == ZX_VOID)) {
-    return 0;
-  }
-  *out = (double)h->length;
-  return 1;
-}
-
-/* A positive integral start and a unit increment keep the induction
-   exact through the final update. The Lua upper bound is inclusive and
-   may be fractional. Check the range before either integer conversion. */
-static inline unsigned zx_trace_scan_count(const ZxHeap *h, double first, double last,
-                                           double step, unsigned limit) {
-  if (!(step == 1 && first >= 1 && first <= last && last <= UINT32_MAX &&
-        last <= h->length && (uint32_t)first == first)) {
-    return 0;
-  }
-  uint32_t count = (uint32_t)last - (uint32_t)first + 1;
-  return count < limit ? count : limit;
-}
-
-ZX_TRACE_INLINE int zx_trace_item(const ZxHeap *h, double key, double *out) {
-  if (!(key >= 1 && key <= h->length) || (size_t)key != key) {
-    return 0;
-  }
-  const ZxValue *slot = h->items + (size_t)key - 1;
-  if (slot->type != ZX_NUMBER) {
-    return 0;
-  }
-  *out = slot->number;
-  return 1;
+  return zx_dense_length((ZxValue){h->type, .heap = (ZxHeap *)h}, out);
 }
 
 /* One numeric store at the end of a pure iteration is visible to all
@@ -110,25 +67,7 @@ typedef struct {
 static inline int zx_trace_store(ZxHeap *h, double key, double value,
                                  ZxTraceWrite *undo) {
   ZxValue *slot;
-  if (h->type == ZX_TABLE) {
-    const ZxTable *t = h->data;
-    if (t->metatable.type == ZX_TABLE || !(key >= 1 && key <= h->capacity) ||
-        (size_t)key != key) {
-      return 0;
-    }
-    if (key == (double)(h->length + 1)) {
-      if (!zx_table_dense_end(h)) {
-        return 0;
-      }
-      h->items[h->length++] = (ZxValue){ZX_NUMBER, .number = value};
-      *undo = (ZxTraceWrite){.appended = h};
-      return 1;
-    }
-    if (key > h->length) {
-      return 0;
-    }
-    slot = h->items + (size_t)key - 1;
-  } else if (h->type == ZX_USERDATA) {
+  if (h->type == ZX_USERDATA) {
     int inserted = 0;
     slot = zx_map_number(h, key, &inserted);
     if (inserted) {
@@ -150,21 +89,9 @@ static inline int zx_trace_store(ZxHeap *h, double key, double value,
 /* A dynamic dictionary key is borrowed from a dense iterator or an indexed
    read. No allocation, callback or structural change can invalidate it before
    the final write. Missing text keys are inserted by the ordinary operation.
-   A plain dense Lua table reads its own array span the same way; a table
-   with a metatable or holes replays in the interpreter. */
+ */
 static inline const ZxValue *zx_trace_subscript(const ZxHeap *h, ZxValue key) {
   if (key.type == ZX_NUMBER) {
-    if (h->type == ZX_TABLE) {
-      const ZxTable *t = h->data;
-      if (t->metatable.type == ZX_TABLE || !zx_table_dense_end(h)) {
-        return NULL;
-      }
-      double x = key.number;
-      if (!(x >= 1 && x <= h->length) || (size_t)x != x) {
-        return NULL;
-      }
-      return h->items + (size_t)x - 1;
-    }
     return h->type == ZX_USERDATA ? zx_map_number(h, key.number, NULL)
                                   : zx_guard_element(h, key.number);
   }
@@ -283,7 +210,6 @@ typedef struct {
 
 static inline int zx_trace_bindings(ZxRuntime *r, ZxFrame *frame,
                                     const ZxTraceBinding *path, unsigned count) {
-  ZxValue values[ZX_TRACE_BINDINGS + 1];
   if (count > ZX_TRACE_BINDINGS) {
     return 0;
   }
@@ -294,23 +220,17 @@ static inline int zx_trace_bindings(ZxRuntime *r, ZxFrame *frame,
       if (b->key >= closure->length || closure->items[b->key].type != ZX_CELL) {
         return 0;
       }
-      values[i] = closure->items[b->key].heap->items[0];
     } else if (b->source == ZX_TRACE_GLOBAL) {
       ZxValue *g = zx_global(r, b->module, b->slot);
       if (!g) {
         return 0;
       }
-      values[i] = *g;
     } else if (b->source == ZX_TRACE_TEXT) {
-      values[i] = r->program.strings[b->key];
-    } else {
-      ZxValue obj = values[b->source], key = values[b->key];
-      if (obj.type != ZX_TABLE || key.type != ZX_STRING ||
-          key.heap->builtin != ZX_HEAP_BYTES ||
-          zx_table_metatable(obj).type == ZX_TABLE) {
+      if (b->key >= r->program.string_count) {
         return 0;
       }
-      values[i] = zx_table_get(obj, key);
+    } else {
+      return 0;
     }
   }
   return 1;

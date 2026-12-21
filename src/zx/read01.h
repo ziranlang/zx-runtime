@@ -1184,7 +1184,7 @@ static void blocks01(Decode01 *d) {
       require01(in, type == zx_image_word(d->signature.types + 4 * i),
                 "incorrect argument type");
       /* Argument projections read the incoming vector directly. Creating a
-       * second pack here allocates an unused array on every Lua call. */
+       * second pack here allocates an unused array on each variadic call. */
       if (d->signature.pack) {
         define01(d, (Value01){.type = ZX01_DYN, .slot = UINT32_MAX});
         continue;

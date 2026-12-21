@@ -15,8 +15,6 @@ _Thread_local ZxHeapProfile *zx_heap_profile;
 #include "memory.h"
 #include "small_heap.h"
 #include "json.h"
-#include "lua_ops.h"
-#include "lua_scalar.h"
 #include "guarded.h"
 #include <limits.h>
 #include <math.h>
@@ -107,7 +105,7 @@ static ZxValue heap(ZxRuntime *r, int type, size_t n) {
   return allocate_heap(r, type, n, false);
 }
 
-/* A bounded, weak index of large immutable Lua strings. A sample selects
+/* A bounded, weak index of large immutable byte strings. A sample selects
  * a candidate only. Check every byte before sharing an existing allocation.
  * Rebuild on collection so transient data neither displaces long-lived strings
  * nor keeps any object alive. */
@@ -137,7 +135,9 @@ static int short_bytes_equal(ZxHeap *known, int builtin, const char *bytes, size
   return 1;
 }
 
-ZxValue zx_lua_string(ZxRuntime *r, const char *bytes, size_t length) {
+/* A byte string holding exactly these bytes. Short and common lengths are
+   interned, so equal byte strings usually share storage. */
+ZxValue zx_byte_string(ZxRuntime *r, const char *bytes, size_t length) {
   ZxHeap **slot = NULL;
   if (length <= ZX_SHORT_TEXT_LIMIT) {
     slot = zx_short_text_slot(r, bytes, NULL, length);
@@ -200,10 +200,7 @@ static void release(ZxRuntime *r, ZxHeap *h) {
       r->spare_string = h;
       return;
     }
-  } else if (h->type == ZX_FUNCTION && h->builtin == ZX_HEAP_CLOSURE) {
-    free(((ZxClosureHeap *)h)->scalar_cache);
-  } else if (h->type == ZX_TABLE) {
-    zx_table_release(h);
+
   } else if (h->type == ZX_USERDATA) {
     if (h->userdata_class->finalize && h->data) {
       h->userdata_class->finalize(h->data);
@@ -496,20 +493,6 @@ ZxValue zx_cell(ZxRuntime *r, ZxValue item) {
   return v;
 }
 
-/* Closures created before decoding had no code to analyze. */
-static void attach_closure_cache(ZxRuntime *r, ZxValue fn) {
-  if (((ZxClosureHeap *)fn.heap)->scalar_cache) {
-    return;
-  }
-  const ZxFunction *f = &r->program.functions[fn.heap->function];
-  ZxScalarFields fields = {0};
-  if (zx_scalar_function(f, &fields)) {
-    ((ZxClosureHeap *)fn.heap)->scalar_cache = allocate(sizeof(ZxScalarCache));
-    ((ZxScalarCache *)((ZxClosureHeap *)fn.heap)->scalar_cache)->fields = fields;
-    r->allocation_bytes += sizeof(ZxScalarCache);
-  }
-}
-
 ZxValue zx_closure(ZxRuntime *r, uint32_t fn, const ZxValue *captures, size_t n) {
   if (fn >= r->program.function_count || n != r->program.functions[fn].captures) {
     zx_error("invalid function reference");
@@ -517,7 +500,6 @@ ZxValue zx_closure(ZxRuntime *r, uint32_t fn, const ZxValue *captures, size_t n)
   ZxValue v = heap(r, ZX_FUNCTION, n);
   v.heap->function = fn;
   v.heap->builtin = -1;
-  attach_closure_cache(r, v);
   if (n) {
     memcpy(v.heap->items, captures, n * sizeof *captures);
   }
@@ -922,9 +904,6 @@ void zx_reserve_values(ZxRuntime *r, ZxHeap *heap, size_t needed) {
               heap->length * sizeof *items);
     }
     heap->keys = items + capacity;
-  } else if (heap->type == ZX_TABLE) {
-    size_t initialized = move ? heap->length : old;
-    memset(items + initialized, 0, (capacity - initialized) * width);
   }
   heap->items = items;
   heap->capacity = capacity;
@@ -1638,66 +1617,10 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
      engine primitive; language rules stay in the module. */
   if (id >= ZX_BUILTIN_TABLE_NEW && id < ZX_BUILTIN_COUNT) {
     switch (id) {
-    case ZX_BUILTIN_TABLE_NEW:
-      if (n != 2 || args[0].type != ZX_NUMBER || args[1].type != ZX_NUMBER ||
-          args[0].number < 0 || args[1].number < 0) {
-        zx_error("table construction requires two sizes");
-      }
-      return zx_table(r, (size_t)args[0].number, (size_t)args[1].number);
-    case ZX_BUILTIN_TABLE_GET:
-      if (n != 2 || args[0].type != ZX_TABLE) {
-        zx_error("raw table access requires a table");
-      }
-      return zx_table_get(args[0], args[1]);
-    case ZX_BUILTIN_TABLE_SET:
-      if (n != 3 || args[0].type != ZX_TABLE) {
-        zx_error("raw table access requires a table");
-      }
-      zx_table_set(r, args[0], args[1], args[2]);
-      return zx_void();
-    case ZX_BUILTIN_TABLE_LENGTH:
-      if (!n || args[0].type != ZX_TABLE) {
-        zx_error("table length requires a table");
-      }
-      return zx_number((double)zx_table_length(args[0]));
-    case ZX_BUILTIN_TABLE_META:
-      if (!n || args[0].type != ZX_TABLE) {
-        zx_error("table metatables require a table");
-      }
-      return zx_table_metatable(args[0]);
-    case ZX_BUILTIN_TABLE_SET_META:
-      if (n != 2 || args[0].type != ZX_TABLE) {
-        zx_error("table metatables require a table");
-      }
-      zx_table_set_metatable(args[0], args[1]);
-      return zx_void();
-    case ZX_BUILTIN_VALUE_META:
-      return n ? zx_lua_metatable(r, args[0]) : zx_void();
-    case ZX_BUILTIN_VALUE_SET_META:
-      if (n != 2) {
-        zx_error("setmetatable requires a value and a metatable");
-      }
-      zx_lua_set_metatable(r, args[0], args[1]);
-      return zx_void();
+
     case ZX_BUILTIN_SAME_VALUE:
       return zx_number(n == 2 && storage_equal(args[0], args[1]));
-    case ZX_BUILTIN_IS_PACK:
-      return zx_number(n && zx_lua_is_pack(args[0]));
-    case ZX_BUILTIN_MAKE_PACK: {
-      if (!n || args[0].type != ZX_ARRAY) {
-        zx_error("a result pack requires an array");
-      }
-      if (zx_lua_is_pack(args[0]) || !args[0].heap->length) {
-        return args[0].heap->length ? args[0] : zx_lua_pack(r, NULL, 0);
-      }
-      return zx_lua_pack(r, args[0].heap->items, args[0].heap->length);
-    }
-    case ZX_BUILTIN_AS_BYTES:
-      return n ? zx_lua_bytes(r, args[0]) : zx_void();
-    case ZX_BUILTIN_AS_LITERAL_BYTES:
-      return n ? zx_lua_literal_bytes(r, args[0]) : zx_void();
-    case ZX_BUILTIN_AS_TEXT:
-      return n ? zx_lua_text(r, args[0]) : zx_void();
+
     case ZX_BUILTIN_BYTES_OF: {
       if (!n || args[0].type != ZX_ARRAY) {
         zx_error("a byte string requires an array of byte values");
@@ -1714,17 +1637,6 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       }
       result.heap->builtin = ZX_HEAP_BYTES;
       return result;
-    }
-    case ZX_BUILTIN_TAIL_REQUEST: {
-      if (n != 2 || args[1].type != ZX_ARRAY) {
-        zx_error("a tail request requires a function and an argument array");
-      }
-      ZxValue request = zx_heap_value(r, ZX_ARRAY, args[1].heap->length + 1);
-      request.heap->items[0] = args[0];
-      memcpy(request.heap->items + 1, args[1].heap->items,
-             args[1].heap->length * sizeof *request.heap->items);
-      request.heap->builtin = ZX_HEAP_TAIL;
-      return request;
     }
     case ZX_BUILTIN_INVOKE_VALUES:
       if (n != 2 || args[1].type != ZX_ARRAY) {
@@ -1761,45 +1673,11 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     }
     case ZX_BUILTIN_VALUE_TYPE:
       return zx_number(n ? (double)args[0].type : 0.0);
-    case ZX_BUILTIN_TABLE_ENTRY: {
-      if (n != 2 || args[0].type != ZX_TABLE) {
-        zx_error("table iteration requires a table");
-      }
-      ZxValue key = args[1], value;
-      if (!zx_table_next(args[0], &key, &value)) {
-        return zx_void();
-      }
-      ZxValue pair = zx_array(r, (ZxValue[]){key, value}, 2);
-      return pair;
-    }
+
     case ZX_BUILTIN_IS_BYTES:
       return zx_number(n && args[0].type == ZX_STRING &&
                        args[0].heap->builtin == ZX_HEAP_BYTES);
-    case ZX_BUILTIN_FUNCTION_FIELD: {
-      if (n != 2 || args[0].type != ZX_FUNCTION || args[1].type != ZX_STRING) {
-        return zx_void();
-      }
-      ZxValue fields;
-      if (args[0].heap->builtin == ZX_HEAP_NATIVE &&
-          args[0].heap->function_properties) {
-        fields = *args[0].heap->function_properties;
-      } else if (args[0].heap->builtin == ZX_HEAP_CLOSURE && args[0].heap->data) {
-        fields = (ZxValue){ZX_OBJECT, .heap = args[0].heap->data};
-      } else {
-        return zx_void();
-      }
-      if (fields.type != ZX_OBJECT) {
-        return zx_void();
-      }
-      ZxValue text = zx_lua_text(r, args[1]);
-      for (size_t i = 0; i < fields.heap->length; i++) {
-        if (zx_lua_raw_equal(fields.heap->keys[i], text) &&
-            zx_enumerable(r, fields, text)) {
-          return zx_get(r, args[0], text);
-        }
-      }
-      return zx_void();
-    }
+
     case ZX_BUILTIN_USERDATA_STATE:
       return n && args[0].type == ZX_USERDATA &&
                      args[0].heap->items[0].type == ZX_OBJECT
@@ -1808,17 +1686,97 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     case ZX_BUILTIN_IS_ACCESSOR:
       return zx_number(n && args[0].type == ZX_USERDATA &&
                        args[0].heap->builtin == ZX_USERDATA_ACCESSOR);
-    case ZX_BUILTIN_SEQUENCE_LENGTH: {
-      size_t length;
-      if (!n || !zx_lua_sequence_length(args[0], &length)) {
-        return zx_void();
-      }
-      return zx_number((double)length);
-    }
+
     case ZX_BUILTIN_USERDATA_CLASS:
       return n && args[0].type == ZX_USERDATA
                  ? zx_utf8(r, args[0].heap->userdata_class->name)
                  : zx_void();
+    case ZX_BUILTIN_LENGTH_OF: {
+      if (n == 1 && args[0].type == ZX_STRING) {
+        return zx_number((double)args[0].heap->length);
+      }
+      if (n == 1 && args[0].type == ZX_ARRAY) {
+        return zx_number((double)array_length(r, args[0]));
+      }
+      NumericView *view = n == 1 ? as_view(args[0]) : NULL;
+      if (!view) {
+        zx_error("a length requires a string, an array or a numeric view");
+      }
+      return zx_number((double)view->length);
+    }
+    case ZX_BUILTIN_UNIT_AT: {
+      if (n != 2 || args[0].type != ZX_STRING || args[1].type != ZX_NUMBER) {
+        zx_error("a code unit requires a string and an index");
+      }
+      double index = trunc(args[1].number);
+      return zx_number(index >= 0 && index < (double)args[0].heap->length
+                           ? args[0].heap->text[(size_t)index]
+                           : NAN);
+    }
+    case ZX_BUILTIN_UNITS: {
+      if (n != 3 || args[0].type != ZX_STRING || args[1].type != ZX_NUMBER ||
+          args[2].type != ZX_NUMBER) {
+        zx_error("a run of code units requires a string, a start and a count");
+      }
+      size_t length = args[0].heap->length;
+      double from = trunc(args[1].number), count = trunc(args[2].number);
+      size_t start = !(from > 0) ? 0 : from >= (double)length ? length : (size_t)from;
+      size_t taken = !(count > 0)                        ? 0
+                     : count >= (double)(length - start) ? length - start
+                                                         : (size_t)count;
+      if (taken == length) {
+        return args[0];
+      }
+      /* Short byte runs share interned storage, so a parser taking one
+         byte at a time allocates nothing for repeated bytes. */
+      if (args[0].heap->builtin == ZX_HEAP_BYTES && taken <= ZX_SHORT_TEXT_LIMIT) {
+        char bytes[ZX_SHORT_TEXT_LIMIT];
+        for (size_t i = 0; i < taken; i++) {
+          bytes[i] = (char)args[0].heap->text[start + i];
+        }
+        return zx_byte_string(r, bytes, taken);
+      }
+      ZxValue run = heap(r, ZX_STRING, taken);
+      memcpy(run.heap->text, args[0].heap->text + start,
+             taken * sizeof *run.heap->text);
+      if (args[0].heap->builtin == ZX_HEAP_BYTES) {
+        run.heap->builtin = ZX_HEAP_BYTES;
+      }
+      return run;
+    }
+    case ZX_BUILTIN_JOIN: {
+      if (n != 2 || args[0].type != ZX_STRING || args[1].type != ZX_STRING) {
+        zx_error("joining requires two strings");
+      }
+      if (!args[1].heap->length) {
+        return args[0];
+      }
+      if (!args[0].heap->length) {
+        return args[1];
+      }
+      size_t left = args[0].heap->length, right = args[1].heap->length;
+      if (right > SIZE_MAX / sizeof(uint16_t) - left) {
+        zx_error("string length overflow");
+      }
+      ZxValue joined = heap(r, ZX_STRING, left + right);
+      memcpy(joined.heap->text, args[0].heap->text, left * sizeof *joined.heap->text);
+      memcpy(joined.heap->text + left, args[1].heap->text,
+             right * sizeof *joined.heap->text);
+      if (args[0].heap->builtin == ZX_HEAP_BYTES &&
+          args[1].heap->builtin == ZX_HEAP_BYTES) {
+        joined.heap->builtin = ZX_HEAP_BYTES;
+      }
+      return joined;
+    }
+    case ZX_BUILTIN_UNIT_STRING: {
+      if (n != 1 || args[0].type != ZX_NUMBER || !(args[0].number >= 0) ||
+          args[0].number > 0xffff || trunc(args[0].number) != args[0].number) {
+        zx_error("a code unit string requires a unit from 0 through 65535");
+      }
+      ZxValue unit = heap(r, ZX_STRING, 1);
+      unit.heap->text[0] = (uint16_t)args[0].number;
+      return unit;
+    }
     default:
       zx_error("invalid value builtin");
     }
@@ -2134,8 +2092,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     ZxValue value = ordinary_primitive(r, args[0], 1);
     /* String() is an explicit text boundary. Dynamic calls retain byte
        strings; text conversion decodes their UTF-8 with replacement. */
-    return zx_is_symbol(value) ? symbol_text(r, value)
-                               : zx_lua_text(r, zx_text(r, value));
+    return zx_is_symbol(value) ? symbol_text(r, value) : zx_text(r, value);
   }
   if (id == ZX_BUILTIN_BIGINT) {
     ZxValue value = n ? ordinary_primitive(r, args[0], 0) : zx_void();
@@ -2668,17 +2625,12 @@ ZxValue zx_direct_closure(ZxRuntime *r, uint32_t id) {
 
 ZxValue zx_call_direct(ZxRuntime *r, uint32_t id, const ZxValue *args, size_t n) {
   zx_heap_safepoint(r);
-  /* A direct call returns everything the callee returned: linear wrappers
-     pass Lua result packs through, and typed call edges only see scalars. */
   return zx_call_values(r, zx_direct_closure(r, id), args, n);
 }
 
 ZxValue zx_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
   ZxValue result = zx_call_values(r, fn, args, n);
-  if (result.type == ZX_ARRAY && result.heap->builtin == ZX_HEAP_PACK) {
-    result = result.heap->length ? result.heap->items[0] : zx_void();
-  }
-  /* Byte strings are values, including when returned to a non-Lua caller.
+  /* Byte strings preserve their raw representation across calls.
      Decoding here destroys arbitrary binary data before the next consumer
      can inspect it. Text decoding belongs at an explicit text boundary. */
   return result;
@@ -2690,7 +2642,6 @@ static ZxValue run_closure(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t
     /* Resident image: this function's body decodes on first call. */
     zx_lazy_function(r, fn.heap->function);
     if (!f->body) {
-      attach_closure_cache(r, fn);
     }
   }
   if (f->native) {
@@ -2783,35 +2734,7 @@ ZxValue zx_call_values(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) 
 
 /* Callers have already established a synchronous closure. */
 ZxValue zx_call_sync_closure(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
-  /* A Lua `return f(...)` returns a tail-call request. A request that a
-     Lua closure returned has already left its frame, so following it here
-     keeps the C stack flat however long the chain is: every link reuses
-     the same frame slot. A request that a bridge closure built still
-     belongs to the Lua frame whose call is running — that frame returns
-     the request itself, and the level above follows it. */
-  ZxValue request = call_closure(r, fn, args, n);
-  if (request.type != ZX_ARRAY || request.heap->builtin != ZX_HEAP_TAIL) {
-    return request;
-  }
-  if (fn.heap->builtin != ZX_HEAP_CLOSURE ||
-      r->program.functions[fn.heap->function].result != ZX_RESULT_PACK) {
-    return request;
-  }
-  ZxRoots roots = {r->roots, &request, 1};
-  r->roots = &roots;
-  do {
-    fn = request.heap->items[0];
-    args = request.heap->items + 1;
-    n = request.heap->length - 1;
-    if (fn.type != ZX_FUNCTION || fn.heap->builtin != ZX_HEAP_CLOSURE ||
-        r->program.functions[fn.heap->function].result != ZX_RESULT_PACK) {
-      request = zx_lua_call(r, ZX_LUA_KEEP, fn, args, n);
-      break;
-    }
-    request = call_closure(r, fn, args, n);
-  } while (request.type == ZX_ARRAY && request.heap->builtin == ZX_HEAP_TAIL);
-  r->roots = roots.parent;
-  return request;
+  return call_closure(r, fn, args, n);
 }
 
 static long integer(ZxRuntime *r, ZxValue v) {
@@ -3167,16 +3090,11 @@ static void mark_values(const ZxValue *values, size_t count) {
 }
 
 static void trace_pending(ZxRuntime *r, ZxValue *cleanup) {
-  ZxHeap *weak = NULL;
   Collection *weak_collections = NULL;
   do {
     while (pending) {
       ZxHeap *heap = pending;
       pending = heap->mark == heap ? NULL : heap->mark;
-      if (heap->type == ZX_TABLE) {
-        zx_table_mark(heap, mark, &weak);
-        continue;
-      }
       if (heap->type == ZX_USERDATA && heap->userdata_class->trace) {
         heap->userdata_class->trace(heap->data, mark);
         if (heap->userdata_class->trace == collection_trace) {
@@ -3218,48 +3136,6 @@ static void trace_pending(ZxRuntime *r, ZxValue *cleanup) {
     collection_mark_values(weak_collections, mark);
   } while (pending);
   collection_clear_weak(r, weak_collections, cleanup);
-  zx_table_clear_weak(weak);
-}
-
-static ZxValue userdata_finalizers(ZxRuntime *r, int closing) {
-  ZxValue queue = zx_void();
-  if (!r->lua_userdata_finalizer || r->lua_finalizing) {
-    return queue;
-  }
-  for (ZxHeap *h = r->heap; h; h = h->next) {
-    if (h->type != ZX_USERDATA || (!closing && h->mark)) {
-      continue;
-    }
-    ZxValue userdata = {ZX_USERDATA, .heap = h};
-    ZxValue method = r->lua_userdata_finalizer(r, userdata);
-    if (method.type != ZX_FUNCTION) {
-      continue;
-    }
-    if (queue.type == ZX_VOID) {
-      queue = zx_array(r, NULL, 0);
-    }
-    zx_set(r, queue, zx_number((double)queue.heap->length), userdata);
-    zx_set(r, queue, zx_number((double)queue.heap->length), method);
-  }
-  return queue;
-}
-
-static void run_userdata_finalizers(ZxRuntime *r, ZxValue queue) {
-  if (queue.type == ZX_VOID) {
-    return;
-  }
-  ZxRoots roots = {r->roots, &queue, 1};
-  r->roots = &roots;
-  r->lua_finalizing = 1;
-  for (size_t i = 0; i < queue.heap->length; i += 2) {
-    ZxValue ignored;
-    if (!zx_protected_call(r, queue.heap->items[i + 1], queue.heap->items + i, 1,
-                           &ignored)) {
-      fputs("ziran: error in __gc metamethod\n", stderr);
-    }
-  }
-  r->lua_finalizing = 0;
-  r->roots = roots.parent;
 }
 
 void zx_collect(ZxRuntime *r) {
@@ -3291,7 +3167,6 @@ void zx_collect(ZxRuntime *r) {
   mark_values(r->builtins, ZX_BUILTIN_COUNT);
   zx_memory_mark(&r->memory, mark);
   zx_natives_mark(r, mark);
-  mark(r->lua);
   mark(r->empty_pack);
   mark(r->direct_functions);
 #ifndef ZX_NO_ASYNC
@@ -3309,11 +3184,6 @@ void zx_collect(ZxRuntime *r) {
   }
   ZxValue cleanup = zx_void();
   trace_pending(r, &cleanup);
-  ZxValue finalizers = userdata_finalizers(r, 0);
-  if (finalizers.type != ZX_VOID) {
-    mark(finalizers);
-    trace_pending(r, &cleanup);
-  }
   if (cleanup.heap) {
     cleanup.heap->mark = cleanup.heap;
   }
@@ -3338,8 +3208,7 @@ void zx_collect(ZxRuntime *r) {
         size_t extra = 0;
         if (h->type == ZX_ARRAY) {
           extra = h->length * sizeof(ZxValue) / 4;
-        } else if (h->type == ZX_TABLE) {
-          extra = zx_table_live_bytes(h) / 4;
+
         } else if (h->type == ZX_STRING) {
           extra = h->length * sizeof(uint16_t) / 4;
         } else if (h->type == ZX_OBJECT) {
@@ -3392,7 +3261,6 @@ void zx_collect(ZxRuntime *r) {
 #endif
   ZxRoots cleanup_root = {r->roots, &cleanup, 1};
   r->roots = &cleanup_root;
-  run_userdata_finalizers(r, finalizers);
   collection_cleanup(r, cleanup);
   r->roots = cleanup_root.parent;
 }
@@ -3432,7 +3300,6 @@ void zx_dispose(ZxRuntime *r) {
 #ifndef ZX_NO_ASYNC
   zx_async_dispose(r);
 #endif
-  run_userdata_finalizers(r, userdata_finalizers(r, 1));
   if (r->close_services) {
     r->close_services(r);
   }

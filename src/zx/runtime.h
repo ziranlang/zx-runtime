@@ -119,8 +119,6 @@ typedef struct {
   int writes;
   ZxRowFunction rows;
   ZxIteratorSpan iterator;
-  /* Optional entry when the caller consumes only the first result. */
-  ZxNative first;
 } ZxNativeEntry;
 
 typedef struct {
@@ -164,9 +162,6 @@ struct ZxHeap {
     uint32_t function;
     /* Immutable strings reuse the function slot for indexed property lookup. */
     uint32_t property_hash;
-    /* Largest positive integer key ever stored in a table's hash part.
-       UINT32_MAX means the bound saturated. No extra per-table storage. */
-    uint32_t table_sparse_end;
     /* For userdata, nonzero only for fixed, non-shared Uint32Array views. */
     uint32_t fixed_words;
   };
@@ -218,7 +213,7 @@ struct ZxFunction {
      result when one is i32, i64 or f32, which tags cannot express, else NULL.
      Linking a decoded image encodes those types again. */
   unsigned char *signature;
-  /* Lua debug metadata: [first line, last line, capture-name...] string ids,
+  /* Source debug metadata: [first line, last line, capture-name...] string ids,
      plus the entry scope's [line, position, name, slot-flag...] pairs. Both
      are NULL when the function has none. The portable image carries both as
      records; neither is an instruction, so dispatch never sees them. */
@@ -381,8 +376,6 @@ struct ZxRuntime {
   int interpreted;
   /* Initial JSX values are valid only through the tree pass that creates them. */
   uint32_t jsx_generation;
-  ZxNative lua_absolute, lua_floor;
-  ZxNative lua_byte, lua_sub, lua_table_concat;
   ZxNativeEntry *natives;
   size_t native_count, native_capacity;
   /* Named binding sets this host can admit for one embedded guest. */
@@ -393,11 +386,6 @@ struct ZxRuntime {
   const int *guest_folder;
   /* The runtime owning this guest, accessible only to native bindings. */
   ZxRuntime *guest_parent;
-  ZxValue lua;
-  ZxValue (*lua_userdata_finalizer)(ZxRuntime *, ZxValue);
-  int lua_finalizing;
-  void (*lua_debug_event)(ZxRuntime *, unsigned event, uint32_t line);
-  int lua_debug_running;
   ZxValue (*error_text)(ZxRuntime *, ZxValue);
   void *async;
   /* Bounded per-runtime plans. Entries contain no heap references. */
@@ -435,9 +423,10 @@ ZxValue zx_null(void);
 ZxValue zx_string(ZxRuntime *, const uint16_t *, size_t);
 ZxValue zx_utf8(ZxRuntime *, const char *);
 ZxValue zx_utf8_bytes(ZxRuntime *, const char *, size_t);
+ZxValue zx_byte_string(ZxRuntime *, const char *bytes, size_t length);
 char *zx_to_utf8(ZxRuntime *, ZxValue);
 char *zx_to_utf8_bytes(ZxRuntime *, ZxValue, size_t *);
-/* Borrowed for the lifetime of a rooted Lua byte string. */
+/* Borrowed for the lifetime of a rooted byte string. */
 const char *zx_byte_view(ZxRuntime *, ZxValue);
 ZxValue zx_text(ZxRuntime *, ZxValue);
 ZxValue zx_import_request(ZxRuntime *, ZxValue, ZxValue, int *);
@@ -471,8 +460,6 @@ ZxValue zx_value_service(ZxRuntime *, ZxValue name);
 void zx_register_native(ZxRuntime *, const char *name, ZxNative function);
 void zx_register_rows(ZxRuntime *, ZxNative, ZxRowFunction);
 void zx_register_iterator(ZxRuntime *, ZxNative, ZxIteratorSpan);
-void zx_register_first(ZxRuntime *, ZxNative, ZxNative);
-ZxValue zx_native_first(ZxRuntime *, ZxValue, const ZxValue *, size_t, int);
 void zx_register_batch_method(ZxRuntime *, ZxNative function, ZxBatchMethod batch,
                               int writes);
 void zx_register_native_with_captures(ZxRuntime *, const char *name, ZxNative function,
@@ -547,16 +534,11 @@ ZxFrame zx_frame(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 ZxFrame zx_native_frame(ZxRuntime *, ZxValue, const ZxValue *, size_t, uint32_t);
 ZxValue zx_return(ZxRuntime *, ZxFrame *, ZxValue);
 
-enum { ZX_LUA_DEBUG_STEP, ZX_LUA_DEBUG_LINE, ZX_LUA_DEBUG_CALL, ZX_LUA_DEBUG_RETURN };
-
-/* A Lua function frame installs its entry scope (name/slot pairs of every
-   debug-visible local) at call time. Returning fires the return hook. */
+/* Install debug-visible local scopes. */
 static inline void zx_debug_enter(ZxRuntime *r, ZxFrame *frame, ZxFunction *f) {
+  (void)r;
   frame->debug_scope = f->debug_scope;
   frame->debug_count = f->debug_scope_len;
-  if (r->lua_debug_event && f->debug_scope) {
-    r->lua_debug_event(r, ZX_LUA_DEBUG_CALL, 0);
-  }
 }
 
 static inline void zx_leave_frame(ZxRuntime *r, ZxFrame *frame) {
@@ -567,12 +549,6 @@ static inline void zx_leave_frame(ZxRuntime *r, ZxFrame *frame) {
 }
 
 static inline ZxValue zx_debug_return(ZxRuntime *r, ZxFrame *frame, ZxValue value) {
-  if (r->lua_debug_event && frame->debug_scope) {
-    ZxRoots roots = {r->roots, &value, 1};
-    r->roots = &roots;
-    r->lua_debug_event(r, ZX_LUA_DEBUG_RETURN, 0);
-    r->roots = roots.parent;
-  }
   zx_leave_frame(r, frame);
   return value;
 }
@@ -612,56 +588,6 @@ int zx_native_trace(ZxRuntime *, ZxFrame *, unsigned, unsigned, const uint8_t *,
 void zx_dispose(ZxRuntime *);
 ZxValue zx_interpret(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
-/* Lua tables and semantics shared by the Lua frontend, its standard library
-   and C modules. Strings created by Lua hold one byte per unit. */
-ZxValue zx_table(ZxRuntime *, size_t array, size_t hash);
-ZxValue zx_table_get(ZxValue table, ZxValue key);
-ZxValue zx_table_get_text(ZxRuntime *, ZxValue table, const char *key);
-void zx_table_set(ZxRuntime *, ZxValue table, ZxValue key, ZxValue value);
-size_t zx_table_length(ZxValue table);
-int zx_table_next(ZxValue table, ZxValue *key, ZxValue *value);
-ZxValue zx_table_metatable(ZxValue table);
-void zx_table_set_metatable(ZxValue table, ZxValue metatable);
-int zx_lua_raw_equal(ZxValue, ZxValue);
-int zx_lua_truth(ZxValue);
-ZxValue zx_lua_globals(ZxRuntime *);
-ZxValue zx_lua_registry(ZxRuntime *);
-ZxValue zx_lua_metatable(ZxRuntime *, ZxValue);
-void zx_lua_set_metatable(ZxRuntime *, ZxValue, ZxValue);
-ZxValue zx_lua_metamethod(ZxRuntime *, ZxValue, const char *event);
-ZxValue zx_lua_index(ZxRuntime *, ZxValue object, ZxValue key);
-ZxValue zx_lua_index_named(ZxRuntime *, ZxValue object, ZxValue key, uint32_t name);
-void zx_lua_set_index(ZxRuntime *, ZxValue object, ZxValue key, ZxValue value);
-ZxValue zx_lua_arith(ZxRuntime *, unsigned op, ZxValue a, ZxValue b);
-ZxValue zx_lua_arith_named(ZxRuntime *, unsigned op, ZxValue a, ZxValue b,
-                           uint32_t name_a, uint32_t name_b);
-ZxValue zx_lua_unary(ZxRuntime *, unsigned op, ZxValue a);
-ZxValue zx_lua_compare(ZxRuntime *, unsigned op, ZxValue a, ZxValue b);
-ZxValue zx_lua_concat(ZxRuntime *, const ZxValue *values, size_t count);
-ZxValue zx_lua_call(ZxRuntime *, unsigned flags, ZxValue fn, const ZxValue *args,
-                    size_t count);
-ZxValue zx_lua_tail(ZxRuntime *, unsigned flags, ZxValue fn, const ZxValue *args,
-                    size_t count);
-ZxValue zx_lua_method(ZxRuntime *, unsigned flags, ZxValue object, ZxValue name,
-                      const ZxValue *args, size_t count);
-ZxValue zx_lua_table(ZxRuntime *, unsigned flags, uint32_t array, const ZxValue *values,
-                     size_t count);
-ZxValue zx_lua_values(ZxRuntime *, unsigned flags, const ZxValue *values, size_t count);
-ZxValue zx_lua_varargs(ZxRuntime *, const ZxValue *args, size_t argc, uint32_t from);
-ZxValue zx_lua_select(ZxValue values, uint32_t index);
-ZxValue zx_lua_pack(ZxRuntime *, const ZxValue *values, size_t count);
-size_t zx_lua_unpack(ZxValue values, const ZxValue **items);
-int zx_lua_is_pack(ZxValue);
-ZxValue zx_lua_first(ZxValue);
-int zx_lua_sequence_length(ZxValue value, size_t *length);
-ZxValue zx_lua_string(ZxRuntime *, const char *bytes, size_t length);
-ZxValue zx_lua_literal(ZxRuntime *, uint32_t index, ZxValue text);
-ZxValue zx_lua_bytes(ZxRuntime *, ZxValue string);
-ZxValue zx_lua_literal_bytes(ZxRuntime *, ZxValue string);
-ZxValue zx_lua_text(ZxRuntime *, ZxValue string);
-ZxValue zx_lua_tostring(ZxRuntime *, ZxValue);
-int zx_lua_tonumber(ZxValue, double *);
-void zx_lua_format_number(double, char *, size_t);
 _Noreturn void zx_throw(ZxRuntime *, ZxValue error);
 /* Throws a new built-in error such as ZX_BUILTIN_TYPE_ERROR. */
 _Noreturn void zx_throw_error(ZxRuntime *, int constructor, const char *message);

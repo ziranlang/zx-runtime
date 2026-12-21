@@ -1,14 +1,14 @@
 #ifndef ZIRAN_NATIVE_ABI_H
 #define ZIRAN_NATIVE_ABI_H
-
-#include "lua_fast.h"
+#include "heap.h"
+#include "closure.h"
 
 /* Compare the host and shared object's C layouts before exchanging any VM
    pointers. This is a local build contract, independent of portable ZX bytes.
    Bump the first word for changes to calling conventions or semantics that
    do not change offsets. Never compare padded structs or process addresses. */
 static const uint32_t zx_native_layout[] = {
-    1,
+    2,
     sizeof(void *),
     sizeof(size_t),
     ZX_BUILTIN_COUNT,
@@ -39,7 +39,6 @@ static const uint32_t zx_native_layout[] = {
     FIELD(ZxHeap, type),
     FIELD(ZxHeap, builtin),
     FIELD(ZxHeap, function),
-    FIELD(ZxHeap, table_sparse_end),
     FIELD(ZxHeap, fixed_words),
     sizeof(ZxViewSpan),
     FIELD(ZxViewSpan, data),
@@ -51,23 +50,6 @@ static const uint32_t zx_native_layout[] = {
     FIELD(ZxHeap, keys),
     FIELD(ZxHeap, mark),
     sizeof(ZxClosureHeap),
-    FIELD(ZxClosureHeap, scalar_cache),
-    sizeof(ZxScalarCache),
-    FIELD(ZxScalarCache, fields),
-    FIELD(ZxScalarCache, numbers),
-    FIELD(ZxScalarCache, hints),
-    FIELD(ZxScalarCache, results),
-    FIELD(ZxScalarResults, truth),
-    FIELD(ZxScalarResults, tags),
-    FIELD(ZxScalarResults, values),
-    sizeof(ZxTable),
-    FIELD(ZxTable, nodes),
-    FIELD(ZxTable, capacity),
-    FIELD(ZxTable, used),
-    FIELD(ZxTable, metatable),
-    sizeof(ZxTableNode),
-    FIELD(ZxTableNode, key),
-    FIELD(ZxTableNode, value),
     sizeof(ZxFunction),
     FIELD(ZxFunction, name),
     FIELD(ZxFunction, module),
@@ -129,7 +111,6 @@ static const uint32_t zx_native_layout[] = {
     FIELD(ZxNativeEntry, writes),
     FIELD(ZxNativeEntry, rows),
     FIELD(ZxNativeEntry, iterator),
-    FIELD(ZxNativeEntry, first),
     sizeof(ZxRuntime),
     FIELD(ZxRuntime, program),
     FIELD(ZxRuntime, heap),
@@ -192,22 +173,12 @@ static const uint32_t zx_native_layout[] = {
     FIELD(ZxRuntime, image_providers),
     FIELD(ZxRuntime, interpreted),
     FIELD(ZxRuntime, jsx_generation),
-    FIELD(ZxRuntime, lua_absolute),
-    FIELD(ZxRuntime, lua_floor),
-    FIELD(ZxRuntime, lua_byte),
-    FIELD(ZxRuntime, lua_sub),
-    FIELD(ZxRuntime, lua_table_concat),
     FIELD(ZxRuntime, natives),
     FIELD(ZxRuntime, native_count),
     FIELD(ZxRuntime, native_capacity),
     FIELD(ZxRuntime, guest_grants),
     FIELD(ZxRuntime, guest_folder),
     FIELD(ZxRuntime, guest_parent),
-    FIELD(ZxRuntime, lua),
-    FIELD(ZxRuntime, lua_userdata_finalizer),
-    FIELD(ZxRuntime, lua_finalizing),
-    FIELD(ZxRuntime, lua_debug_event),
-    FIELD(ZxRuntime, lua_debug_running),
     FIELD(ZxRuntime, async),
     FIELD(ZxRuntime, trace_sites),
     FIELD(ZxRuntime, locale),

@@ -4,7 +4,6 @@
 #include "i32.h"
 #include "guard_ids.h"
 #include "numeric_views.h"
-#include "lua_ops.h"
 #include <math.h>
 #include <string.h>
 
@@ -246,7 +245,7 @@ int zx_call_binding(ZxRuntime *, ZxValue, unsigned, unsigned, unsigned);
 
 /* A scalar call may elide a frame only when no hook or collection is due. */
 static inline int zx_numeric_closure(const ZxRuntime *r) {
-  if (r->depth >= 512 || r->lua_debug_event || r->heap_count > r->next_collection ||
+  if (r->depth >= 512 || r->heap_count > r->next_collection ||
       (r->next_collection_bytes && r->allocation_bytes >= r->next_collection_bytes)) {
     return 0;
   }

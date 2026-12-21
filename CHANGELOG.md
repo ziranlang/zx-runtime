@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Remove the built-in Lua runtime, standard-library natives, table semantics,
+  debug hooks and Lua tracing. Compatibility support belongs in ziran/lua.
+  Missing native bindings report CompatibilityModuleUnavailable.
+
 - Batch numeric table scans across verified calls and branches. Recheck live
   bindings and bounds on entry and replay the last accepted iteration to
   preserve register values at early exits.

@@ -9,7 +9,7 @@
 
  * Calling a function compiled with the ZX_RESULT_ASYNC result byte returns a
  * promise and starts its body immediately. Tasks run on their own C stacks
- * like Lua coroutines. AWAIT queues a continuation even for plain values
+ * like stackful fibers. AWAIT queues a continuation even for plain values
  * and settled promises. zx_async_pump runs runnable tasks on the
  * host's stack until every task waits or finishes. The collector reaches
  * suspended frames through zx_async_mark.

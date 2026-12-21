@@ -5,9 +5,9 @@
 #include <string.h>
 
 /* Values of ZxHeap.builtin that are not builtin function numbers. */
-enum { ZX_HEAP_CLOSURE = -1, ZX_HEAP_NATIVE = -2 };
+enum { ZX_HEAP_CLOSURE = -1, ZX_HEAP_NATIVE = -2, ZX_HEAP_BYTES = 1 };
 
-/* Weak index shared by immutable text and Lua byte strings. The hash only
+/* Weak index shared by immutable text and byte strings. The hash only
    chooses a candidate. Check the representation, length and full contents
    on every hit. Collection clears all slots before reclaiming strings. */
 enum { ZX_SHORT_TEXT_LIMIT = 32 };
@@ -167,7 +167,7 @@ static inline void zx_scratch_end(ZxRuntime *r, ZxScratch *scope) {
   r->stack->used = scope->used;
 }
 
-/* Grow an array, Lua table or record while preserving its initialized prefix. */
+/* Grow an array or record while preserving its initialized prefix. */
 void zx_reserve_values(ZxRuntime *, ZxHeap *, size_t needed);
 void zx_object_clear_index(ZxHeap *);
 ZxValue zx_heap_value(ZxRuntime *, int type, size_t length);
@@ -236,9 +236,6 @@ static inline void zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closur
 }
 
 void zx_report_error(const char *message);
-void zx_table_release(ZxHeap *);
-void zx_table_mark(ZxHeap *, void (*mark)(ZxValue), ZxHeap **weak);
-void zx_table_clear_weak(ZxHeap *weak);
 
 void zx_async_mark(ZxRuntime *, void (*mark)(ZxValue));
 size_t zx_encode_utf8(const ZxHeap *string, char *out);

@@ -497,8 +497,7 @@ static ZxValue collection_method(ZxRuntime *r, ZxValue fn, const ZxValue *args,
    Prototype methods carry descriptors for their standard attributes, so the
    stricter descriptor-free record guard is insufficient here. */
 int zx_trace_map_method(ZxRuntime *r, ZxValue receiver, ZxValue key, int write) {
-  if (r->depth >= 504 || r->lua_debug_event ||
-      zx_collection_kind(receiver) != ZX_BUILTIN_MAP ||
+  if (r->depth >= 504 || zx_collection_kind(receiver) != ZX_BUILTIN_MAP ||
       receiver.heap->items[2].type != ZX_VOID || !named(key, write ? "set" : "get")) {
     return 0;
   }
