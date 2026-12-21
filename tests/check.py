@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -25,3 +26,10 @@ with tempfile.TemporaryDirectory() as directory:
     if not executed:
         sys.exit('Missing reference vector')
     print(f'PASS {len(cases)} matching loader decisions and reference execution')
+
+    scan = root / 'scan'
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + [
+        '-std=c11', '-DZX_PORTABLE', '-Isrc', '-I', str(SPEC / 'src'),
+        'tests/scan.c', 'src/zx/context.c', 'build/libzx.a', '-lm', '-o', str(scan)
+    ], check=True)
+    subprocess.run([str(scan)], check=True)

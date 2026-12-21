@@ -2056,6 +2056,62 @@ static inline int zx_trace_plan(ZxScalarTrace *t, const ZxProgram *program,
   return zx_trace_plan_body(t, program, f, top, tail, reverse, live, NULL);
 }
 
+/* Register source positions for non-control instructions. Separating immediates
+   from registers is shared by path evaluation and scratch liveness. */
+enum { ZX_SOURCE_PLAIN, ZX_SOURCE_PAIR, ZX_SOURCE_SINGLE, ZX_SOURCE_INTRINSIC };
+
+typedef struct {
+  unsigned first, form;
+} ZxTraceSources;
+
+static inline ZxTraceSources zx_trace_sources(const ZxInstruction *ins) {
+  ZxTraceSources src = {0};
+  switch (ins->op) {
+  case ZX_OP_TYPED_CONVERT:
+    src.first = 4;
+    break;
+  case ZX_OP_TYPED:
+  case ZX_OP_TYPED_COMPARE:
+    src.first = 3;
+    break;
+  case ZX_OP_TYPED_SELECT:
+  case ZX_OP_ARRAY:
+  case ZX_OP_MOVE:
+  case ZX_OP_GET:
+  case ZX_OP_CALL:
+    src.first = 1;
+    break;
+  case ZX_OP_TYPED_LOAD:
+  case ZX_OP_TYPED_UNBOX:
+  case ZX_OP_CLOSURE:
+  case ZX_OP_GUARDED:
+    src.first = 2;
+    break;
+  case ZX_OP_TYPED_CONST:
+  case ZX_OP_GLOBAL_GET:
+  case ZX_OP_CAPTURE_GET:
+  case ZX_OP_BOOLEAN:
+  case ZX_OP_NUMBER:
+  case ZX_OP_STRING:
+  case ZX_OP_UNDEFINED:
+  case ZX_OP_NULL:
+    src.first = ins->count;
+    break;
+  case ZX_OP_BINARY:
+    src = (ZxTraceSources){2, ZX_SOURCE_PAIR};
+    break;
+  case ZX_OP_UNARY:
+    src = (ZxTraceSources){2, ZX_SOURCE_SINGLE};
+    break;
+  case ZX_OP_BUILTIN:
+    src = (ZxTraceSources){ins->count, ZX_SOURCE_INTRINSIC};
+    break;
+  default:
+    return (ZxTraceSources){.first = UINT32_MAX};
+  }
+  return src;
+}
+
 /* Prove that a scratch register is overwritten before any possible read.
    Follow exits and enclosing loops as well as the body. An unknown operation
    or an edge outside the bounded window ends the proof. Each instruction is
@@ -2106,42 +2162,8 @@ static inline int zx_trace_dead(const ZxFunction *f, unsigned top, unsigned reg)
       }
       continue;
     } else {
-      unsigned first;
-      switch (op) {
-      case ZX_OP_TYPED_CONVERT:
-        first = 4;
-        break;
-      case ZX_OP_TYPED:
-      case ZX_OP_TYPED_COMPARE:
-        first = 3;
-        break;
-      case ZX_OP_TYPED_SELECT:
-      case ZX_OP_ARRAY:
-      case ZX_OP_MOVE:
-      case ZX_OP_GET:
-      case ZX_OP_CALL:
-        first = 1;
-        break;
-      case ZX_OP_TYPED_LOAD:
-      case ZX_OP_TYPED_UNBOX:
-      case ZX_OP_CLOSURE:
-      case ZX_OP_BINARY:
-      case ZX_OP_UNARY:
-      case ZX_OP_GUARDED:
-        first = 2;
-        break;
-      case ZX_OP_TYPED_CONST:
-      case ZX_OP_GLOBAL_GET:
-      case ZX_OP_BUILTIN:
-      case ZX_OP_CAPTURE_GET:
-      case ZX_OP_BOOLEAN:
-      case ZX_OP_NUMBER:
-      case ZX_OP_STRING:
-      case ZX_OP_UNDEFINED:
-      case ZX_OP_NULL:
-        first = ins->count;
-        break;
-      default:
+      unsigned first = zx_trace_sources(ins).first;
+      if (first > ins->count) {
         return 0;
       }
       for (unsigned j = first; j < ins->count; ++j) {

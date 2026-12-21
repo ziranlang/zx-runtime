@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Batch numeric table scans across verified calls and branches. Recheck live
+  bindings and bounds on entry and replay the last accepted iteration to
+  preserve register values at early exits.
+
 - Read canonical compact block prefixes and ASCII/UTF-16 text through the
   shared ZX01 helpers in eager, declaration and resident binding walks.
   Preserve exact code units and reject obsolete features and alternate encodings.
