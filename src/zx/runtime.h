@@ -31,7 +31,7 @@ double zx_numeric_apply(unsigned id, double x, double y);
 /* Builtins have a fixed host ABI; portable callbacks can inspect extra arguments. */
 static inline unsigned zx_builtin_arity(unsigned id) {
   if (id >= ZX_BUILTIN_SAME_VALUE && id < ZX_BUILTIN_COUNT) {
-    if (id == ZX_BUILTIN_FIBER_RESUME) {
+    if (id == ZX_BUILTIN_FIBER_RESUME || id == ZX_BUILTIN_HANDLE_CALL) {
       return 2;
     }
     if (id == ZX_BUILTIN_FIBER_CURRENT) {
@@ -650,6 +650,8 @@ _Noreturn void zx_throw(ZxRuntime *, ZxValue error);
 _Noreturn void zx_throw_error(ZxRuntime *, int constructor, const char *message);
 int zx_protected_call(ZxRuntime *, ZxValue fn, const ZxValue *args, size_t count,
                       ZxValue *result);
+/* Calls body and handler through the explicit value convention. A handler
+   sees the failing frames and receives one unchanged exception value. */
 int zx_protected_call_handler(ZxRuntime *, ZxValue fn, const ZxValue *args,
                               size_t count, ZxValue handler, ZxValue *result);
 int zx_protected_load(ZxRuntime *, const unsigned char *, size_t, char *message,

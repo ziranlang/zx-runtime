@@ -102,13 +102,6 @@ ZxValue zx_bridge_string(ZxRuntime *r, const char *bytes, size_t length) {
   return zx_utf8_bytes(r, bytes, length);
 }
 
-ZxValue zx_protect_dispatch(ZxRuntime *r, ZxValue handler, ZxValue *error) {
-  const ZxFrontend *frontend = r ? r->frontend : NULL;
-  return frontend && frontend->dispatch_handler
-             ? frontend->dispatch_handler(r, handler, error)
-             : *error;
-}
-
 /* Without a frontend the THROW instruction throws the plain value: no
    source frame runs here, so no position prefix applies. */
 void zx_bridge_throw(ZxRuntime *r, ZxValue value) {

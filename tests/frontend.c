@@ -16,11 +16,6 @@ static ZxValue text(ZxRuntime *r, const char *bytes, size_t length) {
   return zx_number(17);
 }
 
-static ZxValue dispatch(ZxRuntime *r, ZxValue handler, ZxValue *error) {
-  assert(r == &active && error->number == -43);
-  return handler;
-}
-
 static void throw_value(ZxRuntime *r, ZxValue value) {
   assert(r == &active && value.number == -43);
   throws++;
@@ -110,12 +105,81 @@ static void check_frame_reuse(void) {
   zx_dispose(&r);
 }
 
+/* The explicit value-call API must work with and without frontend hooks.
+ * A failing body leaves a real frame visible to its handler until return. */
+static ZxFrame *failing_frame;
+static unsigned handled, entered;
+
+static ZxValue protected_body(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                              size_t n) {
+  entered++;
+  assert(!n);
+  (void)args;
+  zx_collect(r);
+  if (self.heap->items[0].number == 0) {
+    return self.heap->items[1];
+  }
+  ZxFrame frame = {.parent = r->frame, .closure = self, .line = 731};
+  r->frame = &frame;
+  r->depth++;
+  failing_frame = &frame;
+  ZxValue value = zx_number(83);
+  zx_throw(r, zx_array(r, &value, 1));
+}
+
+static ZxValue protected_handler(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                                 size_t n) {
+  handled++;
+  assert(n == 1 && r->frame == failing_frame && r->frame->line == 731);
+  zx_collect(r);
+  assert(args[0].type == ZX_ARRAY && args[0].heap->length == 1);
+  assert(args[0].heap->items[0].number == 83);
+  if (self.heap->items[0].number != 0) {
+    zx_throw(r, zx_number(97));
+  }
+  return args[0];
+}
+
+static void check_handled_calls(ZxRuntime *r) {
+  ZxValue keep[] = {zx_void(), zx_void(), zx_void()};
+  ZxRoots roots = {r->roots, keep, 3};
+  r->roots = &roots;
+  for (unsigned mode = 0; mode < 3; mode++) {
+    ZxValue captures[] = {zx_number(mode), zx_utf8(r, "kept")};
+    keep[0] = captures[1];
+    keep[0] = zx_native_closure(r, protected_body, captures, 2);
+    ZxValue fail = zx_number(mode == 2);
+    keep[1] = zx_native_closure(r, protected_handler, &fail, 1);
+    ZxValue body = keep[0], handler = keep[1];
+    keep[0] = keep[1] = zx_void();
+    ZxFrame caller = {.closure = zx_void(), .native = 7};
+    r->frame = &caller;
+    r->depth = 1;
+    unsigned before = handled;
+    int ok = zx_protected_call_handler(r, body, NULL, 0, handler, &keep[2]);
+    assert(ok == (mode == 0));
+    assert(handled == before + (mode != 0));
+    assert(r->frame == &caller && r->depth == 1 && caller.native == 7);
+    assert(r->roots == &roots);
+    if (!mode) {
+      assert(keep[2].type == ZX_STRING && keep[2].heap->length == 4);
+    } else if (mode == 1) {
+      assert(keep[2].type == ZX_ARRAY && keep[2].heap->items[0].number == 83);
+    } else {
+      assert(keep[2].type == ZX_NUMBER && keep[2].number == 97);
+    }
+    zx_collect(r);
+    r->frame = NULL;
+    r->depth = 0;
+  }
+  r->roots = roots.parent;
+}
+
 int main(void) {
   check_frame_reuse();
   puts("PASS untyped frame reuse and collector roots");
   static const ZxFrontend hooks = {.call = call,
                                    .error_string = text,
-                                   .dispatch_handler = dispatch,
                                    .throw_value = throw_value,
                                    .locate = locate,
                                    .traceback = traceback};
@@ -134,10 +198,12 @@ int main(void) {
   assert(raw.type == ZX_STRING && raw.heap->length == 3);
   assert(zx_bridge_call(&active, handler, &arg, 1).number == -43);
   assert(zx_bridge_call(&plain, zx_builtin(&plain, 8), &arg, 1).number == 43);
-  assert(zx_protect_dispatch(&active, handler, &arg).number == 7);
-  assert(zx_protect_dispatch(&plain, handler, &arg).number == -43);
   zx_bridge_throw(&active, arg);
   assert(throws == 1);
+  check_handled_calls(&active);
+  check_handled_calls(&plain);
+  assert(entered == 6 && handled == 4);
+  puts("PASS explicit handled calls, pre-unwind inspection and collector roots");
   check_nested();
   zx_dispose(&active);
   assert(!active.frontend && !zx_location(&active, 2, out, sizeof out));

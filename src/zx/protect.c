@@ -36,6 +36,16 @@ static _Thread_local ZxProtection *protection;
 static _Thread_local ZxPendingError pending;
 static _Thread_local ZxRuntime *current;
 
+/* Losing a diagnostic is a failure, never a replacement exception. */
+static const char *pending_message(void) {
+  if (!pending.message) {
+    fputs("ziran: RuntimeErrorStateUnavailable: no pending exception diagnostic\n",
+          stderr);
+    exit(1);
+  }
+  return pending.message;
+}
+
 void zx_raise_runtime(ZxRuntime *r) {
   current = r;
 }
@@ -49,14 +59,16 @@ static void locate(char *out, size_t size, const char *message) {
   }
 }
 
-/* A message handler runs where the error happened, before the stack
-   unwinds, so it can still see the failing frames. The bridge owns the
-   handler call: conventions and result packs are frontend policy. */
+/* The explicitly supplied handler runs before failing frames unwind.
+   The engine calls it with one unchanged exception value. */
 static _Noreturn void handle(ZxValue error) {
   ZxProtection *target = protection;
   ZxValue handler = target->handler;
   target->handler = zx_void();
-  pending.value = zx_protect_dispatch(current, handler, &error);
+  ZxValue live[] = {handler, error};
+  ZxRoots roots = {current->roots, live, 2};
+  current->roots = &roots;
+  pending.value = zx_call_values(current, live[0], &live[1], 1);
   pending.has_value = 1;
   longjmp(target->jump, 1);
 }
@@ -73,9 +85,12 @@ void zx_raise_message(const char *message) {
   free(pending.message);
   size_t length = strlen(located) + 1;
   pending.message = malloc(length);
-  if (pending.message) {
-    memcpy(pending.message, located, length);
+  if (!pending.message) {
+    fputs("ziran: RuntimeErrorStorageUnavailable: cannot store exception diagnostic\n",
+          stderr);
+    exit(1);
   }
+  memcpy(pending.message, located, length);
   pending.has_value = 0;
   longjmp(protection->jump, 1);
 }
@@ -213,20 +228,29 @@ void *zx_protection_swap(void *next) {
   return previous;
 }
 
+static int protected_call(ZxRuntime *, ZxValue, const ZxValue *, size_t, ZxValue, int,
+                          ZxValue *);
+
 int zx_protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count,
                       ZxValue *result) {
-  return zx_protected_call_handler(r, fn, args, count, zx_void(), result);
+  return protected_call(r, fn, args, count, zx_void(), 0, result);
 }
 
 static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count,
                           ZxValue handler, int body, ZxValue *result) {
-  ZxProtection frame = {.parent = protection, .handler = handler};
+  ZxProtection *saved_protection = protection;
+  ZxProtection frame = {.parent = saved_protection, .handler = handler};
   ZxFrame *saved_frame = r->frame;
+  unsigned saved_native = saved_frame ? saved_frame->native : 0;
   unsigned saved_depth = r->depth;
   uint32_t saved_stack_pointer = r->memory.stack;
   ZxStackChunk *saved_stack = r->stack;
   size_t saved_used = saved_stack ? saved_stack->used : 0;
   ZxRoots *saved_roots = r->roots;
+  ZxValue live[] = {fn, handler};
+  ZxRoots live_roots = {saved_roots, live, 2};
+  ZxRoots argument_roots = {&live_roots, (ZxValue *)args, count};
+  r->roots = &argument_roots;
   int saved_receiver = zx_native_has_receiver();
   ZxRuntime *saved_current = current;
   current = r;
@@ -235,18 +259,23 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
   uint32_t saved_span = zx_module_trace(r) ? zx_module_trace(r)->active : 0;
 #endif
   if (!setjmp(frame.jump)) {
-    *result = body ? zx_closure_body_call(r, fn, args, count)
-                   : zx_bridge_call(r, fn, args, count);
-    protection = frame.parent;
+    *result = body == 1   ? zx_closure_body_call(r, fn, args, count)
+              : body == 2 ? zx_call_values(r, fn, args, count)
+                          : zx_bridge_call(r, fn, args, count);
+    r->roots = saved_roots;
+    protection = saved_protection;
     current = saved_current;
     return 1;
   }
-  protection = frame.parent;
+  protection = saved_protection;
   current = saved_current;
 #ifdef ZIRAN_POSIX_RUNNER
   zx_module_unwind(zx_module_trace(r), saved_span);
 #endif
   r->frame = saved_frame;
+  if (saved_frame) {
+    saved_frame->native = saved_native;
+  }
   r->depth = saved_depth;
   zx_memory_stack_restore(&r->memory, saved_stack_pointer);
   r->stack = saved_stack;
@@ -259,7 +288,7 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
     *result = pending.value;
     pending.value = zx_void();
   } else {
-    const char *message = pending.message ? pending.message : "error";
+    const char *message = pending_message();
     *result = zx_bridge_string(r, message, strlen(message));
     free(pending.message);
     pending.message = NULL;
@@ -269,7 +298,7 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
 
 int zx_protected_call_handler(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                               size_t count, ZxValue handler, ZxValue *result) {
-  return protected_call(r, fn, args, count, handler, 0, result);
+  return protected_call(r, fn, args, count, handler, 2, result);
 }
 
 /* Protects a raw closure-body call; async task bodies start here so their
@@ -306,7 +335,7 @@ static int protected_load(ZxRuntime *r, const unsigned char *bytes, size_t size,
 #endif
   current = saved_current;
   if (message_size) {
-    snprintf(message, message_size, "%s", pending.message ? pending.message : "error");
+    snprintf(message, message_size, "%s", pending_message());
   }
   free(pending.message);
   pending.message = NULL;
@@ -363,7 +392,7 @@ int zx_protected_lazy_decode(ZxRuntime *r, uint32_t index) {
 /* Re-raises the message of the most recent caught error through the caller's
    own protection, or reports and exits when none is armed. */
 void zx_reraise(void) {
-  const char *message = pending.message ? pending.message : "error";
+  const char *message = pending_message();
   if (!protection) {
     zx_report_error(message);
     exit(1);

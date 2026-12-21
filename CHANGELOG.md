@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Implement HANDLE_CALL. The handler runs before the failing frames unwind
+  and receives the unchanged exception through the ordinary value call, so
+  the frontend hook table no longer has a handler entry. Root the body,
+  handler and arguments during a protected call and restore the caller's
+  native position after a failure. A lost or unstorable exception
+  diagnostic now stops with a named error instead of the text "error".
+
 - Implement FIBER_NEW, FIBER_RESUME, FIBER_YIELD, FIBER_STATE and
   FIBER_CURRENT over the ZxFiber stacks async functions use. The running
   fibers are collector roots, since each holds its resumer's frames while it

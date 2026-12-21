@@ -2208,6 +2208,19 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
          insertion order: the one record order every runner keeps. */
       return zx_object_names(r, args[0], 0);
     }
+    case ZX_BUILTIN_HANDLE_CALL: {
+      if (n != 2 || args[0].type != ZX_FUNCTION || args[1].type != ZX_FUNCTION) {
+        zx_error("HandledCallArgumentError: expected a body and a handler function");
+      }
+      ZxValue pair[2] = {zx_void(), zx_void()};
+      ZxRoots roots = {r->roots, pair, 2};
+      r->roots = &roots;
+      pair[0] =
+          zx_boolean(zx_protected_call_handler(r, args[0], NULL, 0, args[1], &pair[1]));
+      ZxValue result = zx_array(r, pair, 2);
+      r->roots = roots.parent;
+      return result;
+    }
     case ZX_BUILTIN_FRAME_AT:
     case ZX_BUILTIN_FUNCTION_INFO:
     case ZX_BUILTIN_FUNCTION_LINES:

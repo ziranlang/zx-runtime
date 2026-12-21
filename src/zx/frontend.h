@@ -9,8 +9,6 @@ typedef struct ZxFrontend {
   ZxValue (*call)(ZxRuntime *, ZxValue fn, const ZxValue *args, size_t count);
   /* The frontend string for raw bytes: identity and encoding are policy. */
   ZxValue (*error_string)(ZxRuntime *, const char *bytes, size_t length);
-  /* Run a protected-call message handler where the error happened. */
-  ZxValue (*dispatch_handler)(ZxRuntime *, ZxValue handler, ZxValue *error);
   /* Throw a value across the protected boundary. */
   void (*throw_value)(ZxRuntime *, ZxValue);
   /* Write "module:line:" for the source level above the failure. */
@@ -25,7 +23,6 @@ size_t zx_location(ZxRuntime *, unsigned level, char *out, size_t size);
 void zx_report_traceback(ZxRuntime *);
 ZxValue zx_bridge_call(ZxRuntime *, ZxValue fn, const ZxValue *, size_t);
 ZxValue zx_bridge_string(ZxRuntime *, const char *, size_t);
-ZxValue zx_protect_dispatch(ZxRuntime *, ZxValue handler, ZxValue *error);
 /* The THROW instruction crosses the protected boundary through here. */
 void zx_bridge_throw(ZxRuntime *, ZxValue);
 #endif
