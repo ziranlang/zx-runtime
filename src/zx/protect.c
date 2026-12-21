@@ -327,16 +327,15 @@ int zx_protected_load_trusted(ZxRuntime *r, const unsigned char *bytes, size_t s
   return protected_load(r, bytes, size, message, message_size, 1);
 }
 
-/* Decodes one lazy resident-image function under a fresh protection frame so
-   a failed decode releases its gate instead of unwinding past it. Returns 1
-   on success, 0 on failure (the pending message stays for zx_reraise). */
-int zx_protected_lazy_decode(ZxRuntime *r, uint32_t index) {
+/* Keep the caller's decode context alive across an error so it can release
+   scratch before re-raising. The pending message stays for zx_reraise. */
+int zx_protected_image_decode(ZxRuntime *r, void (*decode)(void *), void *state) {
   ZxProtection frame = {.parent = protection, .handler = zx_void()};
   ZxRuntime *saved_current = current;
   current = r;
   protection = &frame;
   if (!setjmp(frame.jump)) {
-    zx_decode_function(r, index);
+    decode(state);
     protection = frame.parent;
     current = saved_current;
     return 1;
@@ -344,6 +343,21 @@ int zx_protected_lazy_decode(ZxRuntime *r, uint32_t index) {
   protection = frame.parent;
   current = saved_current;
   return 0;
+}
+
+typedef struct {
+  ZxRuntime *runtime;
+  uint32_t index;
+} LazyDecode;
+
+static void decode_lazy(void *state) {
+  LazyDecode *decode = state;
+  zx_decode_function(decode->runtime, decode->index);
+}
+
+int zx_protected_lazy_decode(ZxRuntime *r, uint32_t index) {
+  LazyDecode decode = {r, index};
+  return zx_protected_image_decode(r, decode_lazy, &decode);
 }
 
 /* Re-raises the message of the most recent caught error through the caller's

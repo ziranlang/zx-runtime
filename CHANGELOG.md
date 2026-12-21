@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Release lazy-decoder operand and graph scratch on checked-reader rejection,
+  reset partial function state, and preserve the diagnostic on repeated attempts.
+
 - Run the neutral item and unit builtins ITEMS_APPEND, ITEMS_SPLICE,
   ITEMS_RANGE, ITEMS_FIND, UNITS_FIND and OWN_KEYS on arrays and strings as
   stored, and the memory operations UNITS and UNIT_DATA that move 16-bit

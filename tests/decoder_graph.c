@@ -4,8 +4,30 @@
 #include <assert.h>
 #include <stdlib.h>
 
+static void check_rejection(const char *path) {
+  FILE *file = fopen(path, "rb");
+  assert(file && !fseek(file, 0, SEEK_END));
+  long size = ftell(file);
+  assert(size > 0 && !fseek(file, 0, SEEK_SET));
+  unsigned char *bytes = malloc((size_t)size);
+  assert(bytes && fread(bytes, 1, (size_t)size, file) == (size_t)size && !fclose(file));
+  ZxRuntime r = {0};
+  zx_load_resident(&r, bytes, (size_t)size, NULL);
+  for (unsigned attempt = 0; attempt < 8; attempt++) {
+    assert(!zx_protected_lazy_decode(&r, 1));
+    const ZxFunction *f = &r.program.functions[1];
+    assert(!f->decoded && !f->code && !f->length && !f->registers);
+    assert(f->locals == f->arity);
+  }
+  zx_initialize(&r);
+  assert(r.program.functions[0].decoded);
+  zx_dispose(&r);
+  free(bytes);
+}
+
 int main(int argc, char **argv) {
-  assert(argc == 2);
+  assert(argc == 3);
+  check_rejection(argv[2]);
   FILE *file = fopen(argv[1], "rb");
   assert(file && !fseek(file, 0, SEEK_END));
   long size = ftell(file);
@@ -48,5 +70,5 @@ int main(int argc, char **argv) {
   }
   free(bytes);
   puts("PASS scalar chains/cycles, CFG scratch/alias/home reuse, eager/cold and "
-       "repeated loads");
+       "repeated loads; repeated checked-reader rejection cleanup");
 }

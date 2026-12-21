@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = Path(os.environ.get('ZX_SPEC_DIR', ROOT / '.deps/spec')).resolve()
 sys.path.insert(0, str(SPEC / 'tests'))
 from ssa_fixtures import block, envelope, function_record, op
+from intrinsic_fixtures import fixtures as intrinsic_fixtures
 
 
 def words(*values):
@@ -69,20 +70,37 @@ def main():
     body += words(0, 0, 0xffffffff, 0xffffffff, 0)
     image = output / 'decoder-graph.zx'
     image.write_bytes(envelope(1, body))
+    rejection = output / 'decoder-rejection.zx'
+    rejection.write_bytes(next(data for name, valid, data in intrinsic_fixtures()
+                               if name == 'rev1-guard-14' and not valid))
     try:
         flags = [os.environ.get('CC', 'cc'), '-std=c11', '-DZX_PORTABLE',
                  '-D_DEFAULT_SOURCE', '-Isrc', '-I' + str(SPEC / 'src'), '-O1']
         objects = []
         if args.sanitize:
             flags += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-g']
-            objects = [str(output / 'load-sanitize.o')]
-            subprocess.run([*flags, '-c', 'src/zx/load.c', '-o', *objects], cwd=ROOT, check=True)
+            for name in ('load', 'protect'):
+                target = str(output / (name + '-sanitize.o'))
+                objects.append(target)
+                subprocess.run([*flags, '-c', 'src/zx/' + name + '.c', '-o', target],
+                               cwd=ROOT, check=True)
         subprocess.run([*flags, 'tests/decoder_graph.c', *objects,
                         'src/zx/context.c', str(args.archive.resolve()),
                         '-lm', '-o', str(output / 'decoder-graph')], cwd=ROOT, check=True)
-        subprocess.run([str(output / 'decoder-graph'), str(image)], cwd=ROOT, check=True)
+        subprocess.run([str(output / 'decoder-graph'), str(image), str(rejection)],
+                       cwd=ROOT, check=True)
+        reader = output / 'decoder-rejection'
+        subprocess.run([*flags, 'tests/reader.c', *objects, 'src/zx/context.c',
+                        str(args.archive.resolve()), '-lm', '-o', str(reader)],
+                       cwd=ROOT, check=True)
+        result = subprocess.run([str(reader), str(rejection), '--resident-decode'],
+                                capture_output=True, timeout=30)
+        assert result.returncode == 1 and result.stderr == (
+            b'ziran: ZX01 unknown or retired guard selector at byte 199\n'), result.stderr
+        print('PASS existing rejection diagnostic unchanged; decoder scratch released')
     finally:
         image.unlink()
+        rejection.unlink()
 
 
 if __name__ == '__main__':

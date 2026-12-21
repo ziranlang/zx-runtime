@@ -610,6 +610,9 @@ int zx_protected_load_trusted(ZxRuntime *, const unsigned char *, size_t, char *
 /* Decodes one lazy resident-image function under a fresh protection frame so
    a failure releases its decode gate. */
 int zx_protected_lazy_decode(ZxRuntime *, uint32_t index);
+/* Internal reader scope: caller-owned scratch survives a decode failure so
+   the reader can release it before re-raising the pending error. */
+int zx_protected_image_decode(ZxRuntime *, void (*decode)(void *), void *state);
 /* Re-raises the most recent caught error through the caller's protection. */
 void zx_reraise(void);
 /* Async functions, promises and awaited values. Calls to functions whose

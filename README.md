@@ -50,6 +50,8 @@ that range. Scope-exit clearing remains confined to scratch slots. This changes
 frame assignment only; the image encoding and dominance checks are unchanged.
 `tests/decoder_graph.py --sanitize` checks alias lifetimes, disjoint shared
 regions, backward serialized dominators, repeated loads and eager/cold decoding.
+It also reuses the retired-guard rejection fixture to check repeated failed
+decodes release scratch and leave the function ready for another attempt.
 Use `--archive FILE --build-dir DIR` to check a current integration archive
 with test outputs in an existing managed temporary directory.
 

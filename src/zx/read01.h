@@ -121,6 +121,7 @@ typedef struct {
   uint32_t count, capacity, block, blocks, text, reg, code_capacity;
   uint32_t base, declared, position;
   uint32_t *ends;
+  uint32_t *pending_operands;
   Use01 *uses;
   uint32_t use_count, use_capacity;
   size_t body_start;
@@ -682,6 +683,7 @@ static void decode_op01(Decode01 *d, int last) {
   }
   require01(in, (op >= ZX01_JUMP) == last, "misplaced terminator");
   uint32_t small[8], *a = n <= 8 ? small : alloc(n, sizeof *a);
+  d->pending_operands = a == small ? NULL : a;
   zx01_operands(&item, d->count, a);
   Value01 v = {.type = type};
   uint32_t *out;
@@ -1151,6 +1153,7 @@ static void decode_op01(Decode01 *d, int last) {
   }
   if (a != small) {
     free(a);
+    d->pending_operands = NULL;
   }
 }
 
@@ -1481,6 +1484,7 @@ static void body01(Decode01 *d) {
       }
     }
     free(d->dom);
+    d->dom = NULL;
     free(d->ends);
     d->ends = NULL;
   }
@@ -1517,6 +1521,7 @@ static void body01(Decode01 *d) {
   promote01(fn);
   for (uint32_t i = 1; i < d->blocks; i++) {
     free(d->cfg[i].types);
+    d->cfg[i].types = NULL;
   }
 }
 
@@ -1581,6 +1586,12 @@ static void resolve_call01(Reader *in, ZxProgram *p, ZxInstruction *op,
    pass already filled module, name, captures, arity, parameters, signature
    and result; only the body still reads the wire. Runs under the decode
    gate (see zx_lazy_function), never while guest code executes. */
+static void decode_body01(void *state) {
+  Decode01 *d = state;
+  body01(d);
+  function_end01(d->in);
+}
+
 static void decode_function01(ZxRuntime *r, uint32_t index) {
   ZxProgram *p = &r->program;
   ZxImageReader *reader = p->reader;
@@ -1602,11 +1613,26 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
                 .fn = f,
                 .signature = s,
                 .text = reader->text};
-  body01(&d);
-  function_end01(&in);
+  int decoded = zx_protected_image_decode(r, decode_body01, &d);
+  free(d.pending_operands);
+  free(d.dom);
+  free(d.ends);
+  free(d.uses);
+  for (uint32_t i = 1; graph.blocks && i < d.blocks; i++) {
+    free(graph.blocks[i].types);
+  }
   free(operands.words);
   free(graph.blocks);
   free(graph.work);
+  if (!decoded) {
+    free(d.result_types);
+    free(d.values);
+    free(f->code);
+    f->code = NULL;
+    f->length = f->registers = f->decoded = f->packed_operands = 0;
+    f->locals = f->arity;
+    zx_reraise();
+  }
   if (!d.nonscalar && !d.environment && !f->captures && !s.pack && !s.async &&
       !initializer && (!s.result || zx01_scalar(s.result))) {
     f->types = alloc((size_t)f->arity + 1 + f->length, 1);
