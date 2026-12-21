@@ -20,7 +20,7 @@ static ZxValue error_text(ZxRuntime *r, ZxValue error) {
   if (!message.heap->length) {
     return name;
   }
-  return zx_binary(r, 0, zx_binary(r, 0, name, zx_utf8(r, ": ")), message);
+  return zx_join_strings(r, zx_join_strings(r, name, zx_utf8(r, ": ")), message);
 }
 
 static ZxValue error_string_method(ZxRuntime *r, ZxValue fn, const ZxValue *args,
@@ -44,11 +44,11 @@ static ZxValue error_stack(ZxRuntime *r, ZxValue error) {
     }
     ZxFunction *f = &r->program.functions[frame->closure.heap->function];
     ZxValue name = r->program.strings[f->name];
-    text = zx_binary(r, 0, text, zx_utf8(r, "\n    at "));
-    text = zx_binary(r, 0, text, name);
-    text = zx_binary(r, 0, text, zx_utf8(r, " ("));
-    text = zx_binary(r, 0, text, zx_utf8(r, where));
-    text = zx_binary(r, 0, text, zx_utf8(r, ")"));
+    text = zx_join_strings(r, text, zx_utf8(r, "\n    at "));
+    text = zx_join_strings(r, text, name);
+    text = zx_join_strings(r, text, zx_utf8(r, " ("));
+    text = zx_join_strings(r, text, zx_utf8(r, where));
+    text = zx_join_strings(r, text, zx_utf8(r, ")"));
   }
   return text;
 }

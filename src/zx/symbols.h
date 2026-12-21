@@ -25,9 +25,9 @@ static ZxValue symbol_text(ZxRuntime *r, ZxValue value) {
   ZxValue description = symbol_data(value)->description;
   ZxValue text = zx_utf8(r, "Symbol(");
   if (description.type != ZX_VOID) {
-    text = zx_binary(r, 0, text, description);
+    text = zx_join_strings(r, text, description);
   }
-  return zx_binary(r, 0, text, zx_utf8(r, ")"));
+  return zx_join_strings(r, text, zx_utf8(r, ")"));
 }
 
 static ZxValue symbol_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
@@ -57,7 +57,7 @@ static ZxValue symbol_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t 
   }
   SymbolData *data = allocate(sizeof *data);
   data->description = id == ZX_BUILTIN_WELL_KNOWN_SYMBOL
-                          ? zx_binary(r, 0, zx_utf8(r, "Symbol."), key)
+                          ? zx_join_strings(r, zx_utf8(r, "Symbol."), key)
                           : key;
   data->registered = registered;
   ZxValue value = zx_userdata(r, &symbol_class, data, zx_void());
