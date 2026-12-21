@@ -732,6 +732,36 @@ static int storage_equal(ZxValue a, ZxValue b) {
   return a.heap == b.heap;
 }
 
+int zx_same_value(ZxValue a, ZxValue b) {
+  return storage_equal(a, b);
+}
+
+ZxValue zx_join_strings(ZxRuntime *r, ZxValue left, ZxValue right) {
+  if (left.type != ZX_STRING || right.type != ZX_STRING) {
+    zx_error("joining requires two strings");
+  }
+  int bytes =
+      left.heap->builtin == ZX_HEAP_BYTES && right.heap->builtin == ZX_HEAP_BYTES;
+  size_t first = left.heap->length, second = right.heap->length;
+  if (!second && (bytes || left.heap->builtin != ZX_HEAP_BYTES)) {
+    return left;
+  }
+  if (!first && (bytes || right.heap->builtin != ZX_HEAP_BYTES)) {
+    return right;
+  }
+  if (second > SIZE_MAX / sizeof(uint16_t) - first) {
+    zx_error("string length overflow");
+  }
+  ZxValue joined = heap(r, ZX_STRING, first + second);
+  memcpy(joined.heap->text, left.heap->text, first * sizeof *joined.heap->text);
+  memcpy(joined.heap->text + first, right.heap->text,
+         second * sizeof *joined.heap->text);
+  if (bytes) {
+    joined.heap->builtin = ZX_HEAP_BYTES;
+  }
+  return joined;
+}
+
 /* An absent slot is distinguishable from a stored undefined only inside the
  * array. Indexed reads and iteration expose ordinary undefined. */
 static ZxValue array_hole(void) {
@@ -1605,6 +1635,61 @@ static ZxValue read_jsx_binding(ZxRuntime *r, ZxValue fn, const ZxValue *args,
 
 static ZxValue string_raw(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue create_realm(ZxRuntime *);
+static int extensible(ZxRuntime *, ZxValue);
+static int is_proxy(ZxValue);
+
+/* A start and count, each truncated toward zero, clamped to LENGTH units or
+   items exactly as UNITS clamps them. */
+static size_t neutral_run(double from, double count, size_t length, size_t *taken) {
+  from = trunc(from);
+  count = trunc(count);
+  size_t start = !(from > 0) ? 0 : from >= (double)length ? length : (size_t)from;
+  *taken = !(count > 0)                        ? 0
+           : count >= (double)(length - start) ? length - start
+                                               : (size_t)count;
+  return start;
+}
+
+/* Item operations take an array as stored: its logical length must be its
+   dense storage, and a change needs an extensible array. No index property,
+   getter or prototype is consulted. */
+static ZxHeap *neutral_items(ZxRuntime *r, ZxValue value, int change) {
+  if (value.type != ZX_ARRAY || array_length(r, value) != value.heap->length) {
+    zx_error("item operations require an array with dense storage");
+  }
+  if (change && !extensible(r, value)) {
+    zx_error("item operations cannot change a fixed array");
+  }
+  return value.heap;
+}
+
+/* The first index from FROM, or searching back the last, where NEEDLE's
+   units occur in TEXT; -1 when there is none. */
+static double units_find(ZxValue text, ZxValue needle, double from, int last) {
+  size_t length = text.heap->length, width = needle.heap->length;
+  if (width > length) {
+    return -1;
+  }
+  size_t ignored, at = neutral_run(from, 0, length, &ignored);
+  const uint16_t *haystack = text.heap->text, *units = needle.heap->text;
+  if (last) {
+    for (at = at > length - width ? length - width : at;; at--) {
+      if (!memcmp(haystack + at, units, width * sizeof *units)) {
+        return (double)at;
+      }
+      if (!at) {
+        return -1;
+      }
+    }
+  }
+  for (; at + width <= length; at++) {
+    if (!memcmp(haystack + at, units, width * sizeof *units)) {
+      return (double)at;
+    }
+  }
+  return -1;
+}
+
 #ifndef ZX_NO_ASYNC
 static ZxValue import_call(ZxRuntime *, const ZxValue *, size_t);
 #endif
@@ -1744,30 +1829,11 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       }
       return run;
     }
-    case ZX_BUILTIN_JOIN: {
-      if (n != 2 || args[0].type != ZX_STRING || args[1].type != ZX_STRING) {
+    case ZX_BUILTIN_JOIN:
+      if (n != 2) {
         zx_error("joining requires two strings");
       }
-      if (!args[1].heap->length) {
-        return args[0];
-      }
-      if (!args[0].heap->length) {
-        return args[1];
-      }
-      size_t left = args[0].heap->length, right = args[1].heap->length;
-      if (right > SIZE_MAX / sizeof(uint16_t) - left) {
-        zx_error("string length overflow");
-      }
-      ZxValue joined = heap(r, ZX_STRING, left + right);
-      memcpy(joined.heap->text, args[0].heap->text, left * sizeof *joined.heap->text);
-      memcpy(joined.heap->text + left, args[1].heap->text,
-             right * sizeof *joined.heap->text);
-      if (args[0].heap->builtin == ZX_HEAP_BYTES &&
-          args[1].heap->builtin == ZX_HEAP_BYTES) {
-        joined.heap->builtin = ZX_HEAP_BYTES;
-      }
-      return joined;
-    }
+      return zx_join_strings(r, args[0], args[1]);
     case ZX_BUILTIN_UNIT_STRING: {
       if (n != 1 || args[0].type != ZX_NUMBER || !(args[0].number >= 0) ||
           args[0].number > 0xffff || trunc(args[0].number) != args[0].number) {
@@ -1776,6 +1842,97 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       ZxValue unit = heap(r, ZX_STRING, 1);
       unit.heap->text[0] = (uint16_t)args[0].number;
       return unit;
+    }
+    case ZX_BUILTIN_ITEMS_APPEND: {
+      if (n != 2) {
+        zx_error("appending requires an array and a value");
+      }
+      ZxHeap *items = neutral_items(r, args[0], 1);
+      if (items->length >= UINT32_MAX) {
+        zx_error("invalid array length");
+      }
+      zx_reserve_values(r, items, items->length + 1);
+      items->items[items->length++] = args[1];
+      return zx_number((double)items->length);
+    }
+    case ZX_BUILTIN_ITEMS_SPLICE: {
+      if (n != 4 || args[1].type != ZX_NUMBER || args[2].type != ZX_NUMBER ||
+          (args[3].type != ZX_VOID && args[3].type != ZX_ARRAY)) {
+        zx_error("a splice requires an array, a start, a count and inserted items");
+      }
+      ZxHeap *items = neutral_items(r, args[0], 1);
+      ZxHeap *inserted = args[3].type == ZX_ARRAY ? neutral_items(r, args[3], 0) : NULL;
+      size_t length = items->length, removed;
+      size_t start = neutral_run(args[1].number, args[2].number, length, &removed);
+      size_t count = inserted ? inserted->length : 0;
+      if (count > UINT32_MAX - (length - removed)) {
+        zx_error("invalid array length");
+      }
+      ZxValue result = heap(r, ZX_ARRAY, removed);
+      for (size_t i = 0; i < removed; i++) {
+        result.heap->items[i] = array_item(items, start + i);
+      }
+      /* Inserting an array into itself inserts its items before the change. */
+      ZxValue *copy = NULL;
+      if (inserted == items && count) {
+        copy = allocate(count * sizeof *copy);
+        for (size_t i = 0; i < count; i++) {
+          copy[i] = array_item(items, i);
+        }
+      }
+      size_t size = length - removed + count, tail = length - start - removed;
+      zx_reserve_values(r, items, size);
+      if (tail) {
+        memmove(items->items + start + count, items->items + start + removed,
+                tail * sizeof *items->items);
+      }
+      for (size_t i = 0; i < count; i++) {
+        items->items[start + i] = copy ? copy[i] : array_item(inserted, i);
+      }
+      free(copy);
+      items->length = size;
+      return result;
+    }
+    case ZX_BUILTIN_ITEMS_RANGE: {
+      if (n != 3 || args[1].type != ZX_NUMBER || args[2].type != ZX_NUMBER) {
+        zx_error("an item range requires an array, a start and a count");
+      }
+      ZxHeap *items = neutral_items(r, args[0], 0);
+      size_t taken,
+          start = neutral_run(args[1].number, args[2].number, items->length, &taken);
+      ZxValue range = heap(r, ZX_ARRAY, taken);
+      for (size_t i = 0; i < taken; i++) {
+        range.heap->items[i] = array_item(items, start + i);
+      }
+      return range;
+    }
+    case ZX_BUILTIN_ITEMS_FIND: {
+      if (n != 3 || args[2].type != ZX_NUMBER) {
+        zx_error("an item search requires an array, a value and a start");
+      }
+      ZxHeap *items = neutral_items(r, args[0], 0);
+      size_t ignored, at = neutral_run(args[2].number, 0, items->length, &ignored);
+      for (; at < items->length; at++) {
+        if (storage_equal(array_item(items, at), args[1])) {
+          return zx_number((double)at);
+        }
+      }
+      return zx_number(-1);
+    }
+    case ZX_BUILTIN_UNITS_FIND:
+      if (n != 4 || args[0].type != ZX_STRING || args[1].type != ZX_STRING ||
+          args[2].type != ZX_NUMBER || args[3].type != ZX_NUMBER ||
+          (args[3].number != 0 && args[3].number != 1)) {
+        zx_error("a unit search requires a string, a needle, a start and 0 or 1");
+      }
+      return zx_number(units_find(args[0], args[1], args[2].number, args[3].number == 1));
+    case ZX_BUILTIN_OWN_KEYS: {
+      if (n != 1 || args[0].type != ZX_OBJECT || is_proxy(args[0])) {
+        zx_error("own keys require a record");
+      }
+      /* Array-index keys first in ascending order, then the other keys in
+         insertion order: the one record order every runner keeps. */
+      return zx_object_names(r, args[0], 0);
     }
     default:
       zx_error("invalid value builtin");

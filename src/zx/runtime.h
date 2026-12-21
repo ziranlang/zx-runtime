@@ -424,6 +424,13 @@ ZxValue zx_string(ZxRuntime *, const uint16_t *, size_t);
 ZxValue zx_utf8(ZxRuntime *, const char *);
 ZxValue zx_utf8_bytes(ZxRuntime *, const char *, size_t);
 ZxValue zx_byte_string(ZxRuntime *, const char *bytes, size_t length);
+/* The code units of LEFT followed by those of RIGHT; both must be strings.
+   Two byte strings join to a byte string. No value converts. */
+ZxValue zx_join_strings(ZxRuntime *, ZxValue left, ZxValue right);
+/* Tagged storage equality: unlike tags differ, NaN differs from itself,
+   zero signs compare equal, strings compare their code units, and other
+   values compare identity. */
+int zx_same_value(ZxValue, ZxValue);
 char *zx_to_utf8(ZxRuntime *, ZxValue);
 char *zx_to_utf8_bytes(ZxRuntime *, ZxValue, size_t *);
 /* Borrowed for the lifetime of a rooted byte string. */

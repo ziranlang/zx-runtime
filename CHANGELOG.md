@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Run the neutral item and unit builtins ITEMS_APPEND, ITEMS_SPLICE,
+  ITEMS_RANGE, ITEMS_FIND, UNITS_FIND and OWN_KEYS on arrays and strings as
+  stored, and the memory operations UNITS and UNIT_DATA that move 16-bit
+  code units between strings and linear memory. Export zx_join_strings and
+  zx_same_value, the JOIN and SAME_VALUE bodies, for host bindings.
+
 - Keep bound native-method argument vectors on the runtime scratch stack so a
   throw from the method unwinds them instead of leaking a heap copy.
 
