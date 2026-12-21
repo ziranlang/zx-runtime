@@ -511,16 +511,17 @@ void *zx_userdata_data(ZxValue value, const ZxClass *class_info) {
 static ZxValue bound_method(ZxRuntime *r, ZxValue self, const ZxValue *args,
                             size_t count) {
   ZxValue receiver = self.heap->items[0], method = self.heap->items[1];
-  ZxValue *all = malloc((count + 1) * sizeof *all);
-  if (!all) {
-    zx_error("out of memory");
-  }
+  /* The runtime stack holds the argument vector and roots it for the
+     collector. A throw from the method unwinds the stack with its
+     protection frame, so nothing leaks. */
+  ZxScratch scratch;
+  ZxValue *all = zx_scratch_begin(r, &scratch, count + 1);
   all[0] = receiver;
   if (count) {
     memcpy(all + 1, args, count * sizeof *args);
   }
   ZxValue result = zx_call(r, method, all, count + 1);
-  free(all);
+  zx_scratch_end(r, &scratch);
   return result;
 }
 

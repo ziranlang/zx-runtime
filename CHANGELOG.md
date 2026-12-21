@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Keep bound native-method argument vectors on the runtime scratch stack so a
+  throw from the method unwinds them instead of leaking a heap copy.
+
 - Remove the built-in Lua runtime, standard-library natives, table semantics,
   debug hooks and Lua tracing. Compatibility support belongs in ziran/lua.
   Missing native bindings report CompatibilityModuleUnavailable.
