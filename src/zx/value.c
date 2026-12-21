@@ -1700,14 +1700,18 @@ static ZxValue import_call(ZxRuntime *, const ZxValue *, size_t);
 /* The frame LEVEL steps out from the one calling a reflection builtin. Only
    the running execution's frames are visible, so FIBER must be void. */
 static ZxFrame *reflected_frame(ZxRuntime *r, ZxValue level, ZxValue fiber) {
+  ZxFrame *frame = r->frame;
   if (fiber.type != ZX_VOID) {
-    zx_error("only the running execution's frames can be read");
+#ifdef ZX_NO_ASYNC
+    zx_error("fibers are not available in this runner");
+#else
+    frame = zx_fiber_value_frames(r, fiber);
+#endif
   }
   if (level.type != ZX_NUMBER || !(level.number >= 0) ||
       trunc(level.number) != level.number) {
     zx_error("a frame level must be a whole number from 0");
   }
-  ZxFrame *frame = r->frame;
   for (double step = 0; frame && step < level.number; step++) {
     frame = frame->parent;
   }
@@ -1904,6 +1908,35 @@ static ZxValue collector_builtin(ZxRuntime *r, int id, const ZxValue *args, size
   default:
     zx_error("invalid value builtin");
   }
+}
+
+/* Fibers ------------------------------------------------------------------ */
+
+/* Runners built without async tasks have no fiber stacks. */
+static ZxValue fiber_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
+#ifdef ZX_NO_ASYNC
+  (void)r;
+  (void)id;
+  (void)args;
+  (void)n;
+  zx_error("fibers are not available in this runner");
+#else
+  ZxValue first = n ? args[0] : zx_void();
+  switch (id) {
+  case ZX_BUILTIN_FIBER_NEW:
+    return zx_fiber_value_new(r, first);
+  case ZX_BUILTIN_FIBER_RESUME:
+    return zx_fiber_value_resume(r, first, n > 1 ? args[1] : zx_void());
+  case ZX_BUILTIN_FIBER_YIELD:
+    return zx_fiber_value_yield(r, first);
+  case ZX_BUILTIN_FIBER_STATE:
+    return zx_number(zx_fiber_value_state(first));
+  case ZX_BUILTIN_FIBER_CURRENT:
+    return zx_fiber_value_current();
+  default:
+    zx_error("invalid value builtin");
+  }
+#endif
 }
 
 static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
@@ -2187,6 +2220,12 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     case ZX_BUILTIN_GC_COUNT:
     case ZX_BUILTIN_GC_AUTOMATIC:
       return collector_builtin(r, id, args, n);
+    case ZX_BUILTIN_FIBER_NEW:
+    case ZX_BUILTIN_FIBER_RESUME:
+    case ZX_BUILTIN_FIBER_YIELD:
+    case ZX_BUILTIN_FIBER_STATE:
+    case ZX_BUILTIN_FIBER_CURRENT:
+      return fiber_builtin(r, id, args, n);
     default:
       zx_error("invalid value builtin");
     }
@@ -3550,6 +3589,9 @@ void zx_collect(ZxRuntime *r) {
   mark(r->well_known_symbols);
   mark(r->intl);
   mark(r->temporal);
+#ifndef ZX_NO_ASYNC
+  zx_fiber_values_mark(mark);
+#endif
   mark(r->atomics);
   mark(r->atomic_waiters);
   mark_values(r->builtins, ZX_BUILTIN_COUNT);

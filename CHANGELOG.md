@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Implement FIBER_NEW, FIBER_RESUME, FIBER_YIELD, FIBER_STATE and
+  FIBER_CURRENT over the ZxFiber stacks async functions use. The running
+  fibers are collector roots, since each holds its resumer's frames while it
+  runs; a finished fiber's stack is released at once. await inside such a
+  fiber is a named error, and the reflection builtins read a suspended
+  fiber's frames.
+
 - Read and update existing ordinary array elements directly in GET and SET.
   Preserve property handling for holes, growth, descriptors and special keys.
 

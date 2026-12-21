@@ -677,6 +677,9 @@ static void resume_task(ZxRuntime *r, Task *task) {
 }
 
 static ZxValue await_value(ZxRuntime *r, ZxValue value, int propagate) {
+  if (zx_fiber_value_running()) {
+    zx_error("await is not available inside a fiber");
+  }
   Promise *record = promise_record(value);
   if (!record) {
     return value;

@@ -121,3 +121,177 @@ void zx_fiber_dispose(ZxFiber *fiber) {
   zx_stack_dispose(fiber->base);
   *fiber = (ZxFiber){0};
 }
+
+/* Fibers as values ----------------------------------------------------------
+   FIBER_NEW and the other fiber builtins run a function on its own ZxFiber
+   stack, as async functions do, but its resumer drives it directly: a resume
+   runs the fiber until it yields or finishes, and one value crosses each
+   way. While a fiber runs, its ZxFiber holds the resumer's execution, so the
+   running fibers are collector roots. */
+
+enum { FIBER_SUSPENDED, FIBER_RUNNING, FIBER_NORMAL, FIBER_DEAD };
+
+enum { FIBER_YIELDED, FIBER_RETURNED, FIBER_RAISED };
+
+typedef struct ValueFiber {
+  ZxFiber fiber;
+  ZxRuntime *runtime;
+  /* The fiber itself, its body, and the value crossing at a switch. */
+  ZxValue self, function, transfer;
+  /* The fiber that resumed this one, or NULL for the thread's execution. */
+  struct ValueFiber *resumer;
+  int state, outcome, started;
+} ValueFiber;
+
+static _Thread_local ValueFiber *value_current;
+
+static void value_fiber_release(ValueFiber *f) {
+  if (f->started) {
+    zx_fiber_dispose(&f->fiber);
+    f->started = 0;
+  }
+}
+
+static void value_fiber_finalize(void *data) {
+  ValueFiber *f = data;
+  value_fiber_release(f);
+  free(f);
+}
+
+static void value_fiber_trace(void *data, void (*mark)(ZxValue)) {
+  ValueFiber *f = data;
+  mark(f->function);
+  mark(f->transfer);
+  if (f->started) {
+    zx_fiber_mark(&f->fiber, mark);
+  }
+}
+
+static const ZxClass value_fiber_class = {"fiber", value_fiber_finalize,
+                                          value_fiber_trace};
+
+static ValueFiber *value_fiber_of(ZxValue value) {
+  if (value.type != ZX_USERDATA || value.heap->userdata_class != &value_fiber_class) {
+    zx_error("a fiber is required");
+  }
+  return value.heap->data;
+}
+
+ZxValue zx_fiber_value_new(ZxRuntime *r, ZxValue function) {
+  if (function.type != ZX_FUNCTION) {
+    zx_error("a fiber runs a function");
+  }
+  ValueFiber *f = calloc(1, sizeof *f);
+  if (!f) {
+    zx_error("out of memory");
+  }
+  f->runtime = r;
+  f->function = function;
+  f->transfer = zx_void();
+  f->state = FIBER_SUSPENDED;
+  ZxValue roots[] = {function};
+  ZxRoots rooted = {r->roots, roots, 1};
+  r->roots = &rooted;
+  f->self = zx_userdata(r, &value_fiber_class, f, zx_void());
+  r->roots = rooted.parent;
+  return f->self;
+}
+
+/* Runs on the fiber's stack: the body once, then the outcome to the resumer.
+   A finished fiber is never resumed again, and its stack is released. */
+static void value_fiber_entry(void) {
+  for (;;) {
+    ValueFiber *f = value_current;
+    ZxValue argument = f->transfer, result;
+    f->transfer = zx_void();
+    int ok = zx_protected_call(f->runtime, f->function, &argument, 1, &result);
+    f->transfer = result;
+    f->outcome = ok ? FIBER_RETURNED : FIBER_RAISED;
+    f->state = FIBER_DEAD;
+    zx_fiber_yield(&f->fiber);
+  }
+}
+
+ZxValue zx_fiber_value_resume(ZxRuntime *r, ZxValue fiber, ZxValue value) {
+  ValueFiber *f = value_fiber_of(fiber);
+  if (f->state != FIBER_SUSPENDED) {
+    zx_error("only a suspended fiber can be resumed");
+  }
+  ValueFiber *resumer = value_current;
+  if (resumer) {
+    resumer->state = FIBER_NORMAL;
+  }
+  f->resumer = resumer;
+  f->transfer = value;
+  f->state = FIBER_RUNNING;
+  f->started = 1;
+  value_current = f;
+  zx_fiber_resume(r, &f->fiber, value_fiber_entry);
+  value_current = resumer;
+  if (resumer) {
+    resumer->state = FIBER_RUNNING;
+  }
+  f->resumer = NULL;
+  ZxValue pair[] = {zx_number(f->outcome), f->transfer};
+  f->transfer = zx_void();
+  ZxRoots rooted = {r->roots, pair, 2};
+  r->roots = &rooted;
+  ZxValue result = zx_array(r, pair, 2);
+  r->roots = rooted.parent;
+  if (f->state == FIBER_DEAD) {
+    value_fiber_release(f);
+  }
+  return result;
+}
+
+ZxValue zx_fiber_value_yield(ZxRuntime *r, ZxValue value) {
+  (void)r;
+  ValueFiber *f = value_current;
+  if (!f) {
+    zx_error("yield is only available inside a fiber");
+  }
+  f->transfer = value;
+  f->outcome = FIBER_YIELDED;
+  f->state = FIBER_SUSPENDED;
+  zx_fiber_yield(&f->fiber);
+  ZxValue resumed = f->transfer;
+  f->transfer = zx_void();
+  return resumed;
+}
+
+double zx_fiber_value_state(ZxValue fiber) {
+  return value_fiber_of(fiber)->state;
+}
+
+ZxValue zx_fiber_value_current(void) {
+  return value_current ? value_current->self : zx_void();
+}
+
+int zx_fiber_value_running(void) {
+  return value_current != NULL;
+}
+
+ZxFrame *zx_fiber_value_frames(ZxRuntime *r, ZxValue fiber) {
+  ValueFiber *f = value_fiber_of(fiber);
+  if (f == value_current) {
+    return r->frame;
+  }
+  if (f->state == FIBER_SUSPENDED) {
+    return f->started ? f->fiber.frame : NULL;
+  }
+  if (f->state == FIBER_NORMAL) {
+    /* A fiber resuming another keeps its frames in the one it resumed. */
+    for (ValueFiber *g = value_current; g; g = g->resumer) {
+      if (g->resumer == f) {
+        return g->fiber.frame;
+      }
+    }
+  }
+  return NULL;
+}
+
+void zx_fiber_values_mark(void (*mark)(ZxValue)) {
+  for (ValueFiber *f = value_current; f; f = f->resumer) {
+    mark(f->self);
+  }
+}

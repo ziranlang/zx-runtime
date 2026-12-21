@@ -31,6 +31,12 @@ double zx_numeric_apply(unsigned id, double x, double y);
 /* Builtins have a fixed host ABI; portable callbacks can inspect extra arguments. */
 static inline unsigned zx_builtin_arity(unsigned id) {
   if (id >= ZX_BUILTIN_SAME_VALUE && id < ZX_BUILTIN_COUNT) {
+    if (id == ZX_BUILTIN_FIBER_RESUME) {
+      return 2;
+    }
+    if (id == ZX_BUILTIN_FIBER_CURRENT) {
+      return 0;
+    }
     if (id == ZX_BUILTIN_GC_COLLECT || id == ZX_BUILTIN_GC_COUNT) {
       return 0;
     }
@@ -605,6 +611,17 @@ void zx_load(ZxRuntime *, const unsigned char *, size_t);
 /* Decodes an undecoded resident-image function; run_closure calls it before
    the first call executes the body. */
 void zx_lazy_function(ZxRuntime *, uint32_t index);
+/* Fibers as values (FIBER_NEW and the other fiber builtins), in fiber.c. */
+ZxValue zx_fiber_value_new(ZxRuntime *, ZxValue function);
+ZxValue zx_fiber_value_resume(ZxRuntime *, ZxValue fiber, ZxValue value);
+ZxValue zx_fiber_value_yield(ZxRuntime *, ZxValue value);
+double zx_fiber_value_state(ZxValue fiber);
+ZxValue zx_fiber_value_current(void);
+/* The frames of FIBER, or NULL for one not started or finished. */
+ZxFrame *zx_fiber_value_frames(ZxRuntime *, ZxValue fiber);
+/* Marks the running fibers, which hold their resumers' executions. */
+void zx_fiber_values_mark(void (*mark)(ZxValue));
+int zx_fiber_value_running(void);
 /* The raw first-call decode, run under the gate by zx_lazy_function. */
 void zx_decode_function(ZxRuntime *, uint32_t);
 /* Frees the retained decode tables and releases the resident mapping. */
