@@ -1694,6 +1694,217 @@ static double units_find(ZxValue text, ZxValue needle, double from, int last) {
 static ZxValue import_call(ZxRuntime *, const ZxValue *, size_t);
 #endif
 
+/* Reflection of running code ---------------------------------------------- */
+
+/* The frame LEVEL steps out from the one calling a reflection builtin. Only
+   the running execution's frames are visible, so FIBER must be void. */
+static ZxFrame *reflected_frame(ZxRuntime *r, ZxValue level, ZxValue fiber) {
+  if (fiber.type != ZX_VOID) {
+    zx_error("only the running execution's frames can be read");
+  }
+  if (level.type != ZX_NUMBER || !(level.number >= 0) ||
+      trunc(level.number) != level.number) {
+    zx_error("a frame level must be a whole number from 0");
+  }
+  ZxFrame *frame = r->frame;
+  for (double step = 0; frame && step < level.number; step++) {
+    frame = frame->parent;
+  }
+  return frame;
+}
+
+/* The compiled function behind FN, decoded, or NULL for a host function. */
+static ZxFunction *reflected_function(ZxRuntime *r, ZxValue fn) {
+  if (fn.type != ZX_FUNCTION || fn.heap->builtin != ZX_HEAP_CLOSURE ||
+      fn.heap->function >= r->program.function_count) {
+    return NULL;
+  }
+  if (r->program.functions[fn.heap->function].body) {
+    /* A resident image decodes a body, and its source records, on first use;
+       initializers and called functions are decoded already. */
+    zx_lazy_function(r, fn.heap->function);
+  }
+  return &r->program.functions[fn.heap->function];
+}
+
+/* 0 for a host function, 1 for compiled code without source positions and 2
+   for code with them. */
+static double function_kind(ZxRuntime *r, ZxValue fn) {
+  ZxFunction *f = reflected_function(r, fn);
+  return !f ? 0 : f->debug_info ? 2 : 1;
+}
+
+/* A shared cell's value, or VALUE itself. */
+static ZxValue cell_content(ZxValue value) {
+  return value.type == ZX_CELL ? value.heap->items[0] : value;
+}
+
+/* The slot of the named local INDEX in FRAME's scope, with its name. Scopes
+   are [line, position] and then [name, slot << 1 | in-locals] pairs. */
+static ZxValue *frame_local_slot(ZxRuntime *r, ZxFrame *frame, ZxValue index,
+                                 ZxValue *name) {
+  if (!frame || index.type != ZX_NUMBER || !(index.number >= 0) ||
+      trunc(index.number) != index.number || frame->debug_count < 2 ||
+      index.number >= (double)((frame->debug_count - 2) / 2)) {
+    return NULL;
+  }
+  const uint32_t *entry = frame->debug_scope + 2 + (size_t)index.number * 2;
+  if (entry[0] >= r->program.string_count) {
+    return NULL;
+  }
+  *name = r->program.strings[entry[0]];
+  uint32_t slot = entry[1] >> 1;
+  return entry[1] & 1 ? zx_local(frame, slot) : zx_register(frame, slot);
+}
+
+/* Capture INDEX of the compiled closure FN and its name, or NULL. Function
+   metadata is [first line, last line, capture name...]. */
+static ZxValue *capture_slot(ZxRuntime *r, ZxValue fn, ZxValue index, ZxValue *name) {
+  ZxFunction *f = reflected_function(r, fn);
+  if (!f || index.type != ZX_NUMBER || !(index.number >= 0) ||
+      trunc(index.number) != index.number || index.number >= (double)fn.heap->length) {
+    return NULL;
+  }
+  size_t at = (size_t)index.number;
+  *name = f->debug_info && at + 2 < f->debug_info_count &&
+                  f->debug_info[at + 2] < r->program.string_count
+              ? r->program.strings[f->debug_info[at + 2]]
+              : zx_void();
+  return &fn.heap->items[at];
+}
+
+static ZxValue code_reflection_builtin(ZxRuntime *r, int id, const ZxValue *args,
+                                       size_t n) {
+  ZxValue arg[4] = {zx_void(), zx_void(), zx_void(), zx_void()};
+  for (size_t i = 0; i < n && i < 4; i++) {
+    arg[i] = args[i];
+  }
+  switch (id) {
+  case ZX_BUILTIN_FRAME_AT: {
+    ZxFrame *frame = reflected_frame(r, arg[0], arg[1]);
+    if (!frame) {
+      return zx_void();
+    }
+    ZxValue items[] = {frame->closure, zx_number(frame->line),
+                       zx_number(function_kind(r, frame->closure)),
+                       zx_number(frame->native ? 1 : 0)};
+    return zx_array(r, items, 4);
+  }
+  case ZX_BUILTIN_FUNCTION_INFO: {
+    if (arg[0].type != ZX_FUNCTION) {
+      return zx_void();
+    }
+    ZxFunction *f = reflected_function(r, arg[0]);
+    if (!f) {
+      ZxValue items[] = {zx_void(),    zx_number(-1), zx_number(-1), zx_number(0),
+                         zx_number(0), zx_number(0),  zx_void(),     zx_number(0)};
+      return zx_array(r, items, 8);
+    }
+    double first = f->debug_info ? f->debug_info[0] : f->source_line;
+    double last = f->debug_info && f->debug_info_count > 1 ? f->debug_info[1] : first;
+    const ZxModule *module = &r->program.modules[f->module];
+    ZxValue items[] = {r->program.strings[module->id],
+                       zx_number(first),
+                       zx_number(last),
+                       zx_number(f->debug_info ? 2 : 1),
+                       zx_number(f->arity),
+                       zx_number(f->captures),
+                       f->name < r->program.string_count ? r->program.strings[f->name]
+                                                         : zx_void(),
+                       zx_number((uint32_t)(f - r->program.functions) == module->init)};
+    return zx_array(r, items, 8);
+  }
+  case ZX_BUILTIN_FUNCTION_LINES: {
+    ZxFunction *f = reflected_function(r, arg[0]);
+    if (!f) {
+      return zx_void();
+    }
+    size_t count = 0;
+    for (uint32_t i = 0; i < f->length; i++) {
+      count += f->code[i].op == ZX_OP_LINE && f->code[i].args[0];
+    }
+    ZxValue lines = zx_heap_value(r, ZX_ARRAY, count);
+    count = 0;
+    for (uint32_t i = 0; i < f->length; i++) {
+      if (f->code[i].op == ZX_OP_LINE && f->code[i].args[0]) {
+        lines.heap->items[count++] = zx_number(f->code[i].args[0]);
+      }
+    }
+    return lines;
+  }
+  case ZX_BUILTIN_CAPTURE:
+  case ZX_BUILTIN_FRAME_LOCAL: {
+    ZxValue name = zx_void();
+    ZxValue *slot =
+        id == ZX_BUILTIN_CAPTURE
+            ? capture_slot(r, arg[0], arg[1], &name)
+            : frame_local_slot(r, reflected_frame(r, arg[0], arg[2]), arg[1], &name);
+    if (!slot) {
+      return zx_void();
+    }
+    ZxValue items[] = {name, cell_content(*slot)};
+    return zx_array(r, items, 2);
+  }
+  case ZX_BUILTIN_SET_CAPTURE: {
+    ZxValue name;
+    ZxValue *slot = capture_slot(r, arg[0], arg[1], &name);
+    if (!slot || slot->type != ZX_CELL) {
+      return zx_number(0);
+    }
+    slot->heap->items[0] = arg[2];
+    return zx_number(1);
+  }
+  case ZX_BUILTIN_SET_FRAME_LOCAL: {
+    ZxValue name;
+    ZxValue *slot =
+        frame_local_slot(r, reflected_frame(r, arg[0], arg[3]), arg[1], &name);
+    if (!slot) {
+      return zx_number(0);
+    }
+    if (slot->type == ZX_CELL) {
+      slot->heap->items[0] = arg[2];
+    } else {
+      *slot = arg[2];
+    }
+    return zx_number(1);
+  }
+  default:
+    zx_error("invalid value builtin");
+  }
+}
+
+/* The collector ------------------------------------------------------------ */
+
+static ZxValue collector_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
+  switch (id) {
+  case ZX_BUILTIN_GC_COLLECT:
+    zx_collect(r);
+    return zx_void();
+  case ZX_BUILTIN_GC_COUNT:
+    return zx_number(
+        ((double)r->heap_count * (double)sizeof(ZxHeap) + (double)r->allocation_bytes) /
+        1024.0);
+  case ZX_BUILTIN_GC_AUTOMATIC: {
+    if (n != 1 || args[0].type != ZX_NUMBER ||
+        (args[0].number != 0 && args[0].number != 1)) {
+      zx_error("automatic collection takes 1 for on or 0 for off");
+    }
+    int was = !r->collection_paused;
+    r->collection_paused = args[0].number == 0;
+    if (r->collection_paused) {
+      r->next_collection = SIZE_MAX;
+      r->next_collection_bytes = 0;
+    } else if (!was) {
+      /* Collect at the next safepoint, which recomputes both limits. */
+      r->next_collection = 0;
+    }
+    return zx_number(was);
+  }
+  default:
+    zx_error("invalid value builtin");
+  }
+}
+
 static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
   if (id == ZX_BUILTIN_MAPPING) {
     return mapping_builtin(r, args, n);
@@ -1936,6 +2147,18 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
          insertion order: the one record order every runner keeps. */
       return zx_object_names(r, args[0], 0);
     }
+    case ZX_BUILTIN_FRAME_AT:
+    case ZX_BUILTIN_FUNCTION_INFO:
+    case ZX_BUILTIN_FUNCTION_LINES:
+    case ZX_BUILTIN_CAPTURE:
+    case ZX_BUILTIN_SET_CAPTURE:
+    case ZX_BUILTIN_FRAME_LOCAL:
+    case ZX_BUILTIN_SET_FRAME_LOCAL:
+      return code_reflection_builtin(r, id, args, n);
+    case ZX_BUILTIN_GC_COLLECT:
+    case ZX_BUILTIN_GC_COUNT:
+    case ZX_BUILTIN_GC_AUTOMATIC:
+      return collector_builtin(r, id, args, n);
     default:
       zx_error("invalid value builtin");
     }
@@ -3405,6 +3628,10 @@ void zx_collect(ZxRuntime *r) {
       (uint64_t)r->heap_count * 4 + 4096 + allowance / sizeof(ZxHeap);
   r->next_collection =
       widened_count > (uint64_t)SIZE_MAX ? SIZE_MAX : (size_t)widened_count;
+  if (r->collection_paused) {
+    r->next_collection = SIZE_MAX;
+    r->next_collection_bytes = 0;
+  }
   r->allocation_bytes = 0;
 #ifdef ZIRAN_POSIX_RUNNER
   if (measuring) {

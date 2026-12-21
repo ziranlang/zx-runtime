@@ -23,6 +23,18 @@ unsigned zx_fixed_numeric_arity(unsigned id);
 /* Builtins have a fixed host ABI; portable callbacks can inspect extra arguments. */
 static inline unsigned zx_builtin_arity(unsigned id) {
   if (id >= ZX_BUILTIN_SAME_VALUE && id < ZX_BUILTIN_COUNT) {
+    if (id == ZX_BUILTIN_GC_COLLECT || id == ZX_BUILTIN_GC_COUNT) {
+      return 0;
+    }
+    if (id == ZX_BUILTIN_SET_FRAME_LOCAL) {
+      return 4;
+    }
+    if (id == ZX_BUILTIN_SET_CAPTURE || id == ZX_BUILTIN_FRAME_LOCAL) {
+      return 3;
+    }
+    if (id == ZX_BUILTIN_FRAME_AT || id == ZX_BUILTIN_CAPTURE) {
+      return 2;
+    }
     if (id == ZX_BUILTIN_CALL_WITH_RECEIVER) {
       return 3;
     }
@@ -338,6 +350,8 @@ struct ZxRuntime {
   /* A command-line runner exits with this status after the program and its
      pending work have finished. A host service sets it for the program. */
   int exit_status;
+  /* GC_AUTOMATIC(0): safepoints never collect until turned on again. */
+  int collection_paused;
   unsigned depth;
   ZxMemory memory;
   int initialized;

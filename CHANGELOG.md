@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- Implement GC_COLLECT, GC_COUNT and GC_AUTOMATIC. With automatic collection
+  off, `zx_collect` leaves both safepoint limits unreachable until it is
+  turned on again; the runtime gains a `collection_paused` flag.
+
+- Implement the neutral reflection builtins FRAME_AT, FUNCTION_INFO,
+  FUNCTION_LINES, CAPTURE, SET_CAPTURE, FRAME_LOCAL and SET_FRAME_LOCAL. They
+  read the running execution's frames, a function's source records,
+  captures and scoped locals, with no change to the runtime's layout.
+
 - Remove the retired Lua table value tag, native ABI entry and scan regression.
   Give ordinary arrays and records stable value identities for module storage.
 
