@@ -37,6 +37,22 @@ The archive retains language compatibility behavior including Lua operations,
 prototype handling and conversions. Language neutrality remains incomplete.
 The SDK selects its runtime revision through a Git submodule pin.
 
+When shared SSA definitions require re-emission, the checked reader records
+last uses by wire operation and reuses dead temporary slots. Only entry values
+used after entry retain fixed slots. Shared definitions with disjoint CFG live
+regions share persistent homes, including across backward serialized edges;
+the regions include every predecessor path from each use to its definition.
+Shared values use persistent homes even in their defining block;
+boxing aliases extend the existing slot's lifetime. Destinations never reuse
+an input during the same operation. After measuring scratch space, including
+parallel edge-copy snapshots, one final replay places persistent homes above
+that range. Scope-exit clearing remains confined to scratch slots. This changes
+frame assignment only; the image encoding and dominance checks are unchanged.
+`tests/decoder_graph.py --sanitize` checks alias lifetimes, disjoint shared
+regions, backward serialized dominators, repeated loads and eager/cold decoding.
+Use `--archive FILE --build-dir DIR` to check a current integration archive
+with test outputs in an existing managed temporary directory.
+
 Numeric call selectors accept tagged numbers with explicit arities. They use
 the pinned value-free math core; the caller's compatibility module supplies
 coercion, defaults, namespace metadata and source-language exceptional cases.

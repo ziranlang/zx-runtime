@@ -11,6 +11,10 @@
 - Keep bound native-method argument vectors on the runtime scratch stack so a
   throw from the method unwinds them instead of leaking a heap copy.
 
+- Reuse dead temporaries and disjoint shared-SSA homes during checked decoding;
+  retain only live entry slots and place homes above scratch. Preserve alias lifetimes,
+  parallel edge copies and scope-exit clearing without changing wire bytes.
+
 - Remove the built-in Lua runtime, standard-library natives, table semantics,
   debug hooks and Lua tracing. Compatibility support belongs in ziran/lua.
   Missing native bindings report CompatibilityModuleUnavailable.

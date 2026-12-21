@@ -19,7 +19,7 @@ int main(int argc, char **argv) {
     } else {
       zx_load(&r, bytes, (size_t)size);
     }
-    assert(r.program.function_count == 2056);
+    assert(r.program.function_count == 2058);
     for (uint32_t i = 1; i < r.program.function_count; i++) {
       if (mode & 1) {
         assert(!r.program.functions[i].decoded);
@@ -28,21 +28,25 @@ int main(int argc, char **argv) {
       const ZxFunction *f = &r.program.functions[i];
       /* Forward chain to a dynamic body, a scalar cycle, a cycle with a
        * dynamic escape, and alternating block counts with shared SSA. */
-      if (i <= 2048 || i == 2051 || i == 2052) {
+      if (i <= 2048 || i == 2051 || i == 2052 || i == 2056) {
         assert(!f->types);
       } else if (i == 2049 || i == 2050) {
         assert((f->types != NULL) == !(mode & 1));
       } else {
         assert(f->types);
       }
+      if (i >= 2056) {
+        assert(f->registers <= 8);
+      }
     }
     zx_initialize(&r);
     for (uint32_t i = 2053; i < r.program.function_count; i++) {
       ZxValue result = zx_call(&r, zx_closure(&r, i, NULL, 0), NULL, 0);
-      assert(result.type == ZX_NUMBER && result.number == 43);
+      assert(result.type == ZX_NUMBER && result.number == (i == 2056 ? 50 : 43));
     }
     zx_dispose(&r);
   }
   free(bytes);
-  puts("PASS scalar chains/cycles, CFG scratch reset, eager/cold and repeated loads");
+  puts("PASS scalar chains/cycles, CFG scratch/alias/home reuse, eager/cold and "
+       "repeated loads");
 }

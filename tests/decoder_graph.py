@@ -19,9 +19,12 @@ def words(*values):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sanitize', action='store_true')
+    parser.add_argument('--archive', type=Path, default=ROOT / 'build/libzx.a')
+    parser.add_argument('--build-dir', type=Path, default=ROOT / 'build')
     args = parser.parse_args()
+    output = args.build_dir.resolve(strict=True)
     body = words(1, 2) + b'm\0\0\0' + words(0, 2, 0, 0, 0, 0, 4, 0)
-    body += words(0, 1, 0, 0, 0, 0, 0, 2056)
+    body += words(0, 1, 0, 0, 0, 0, 0, 2058)
     body += function_record(0, 0, [block([], op(82))])
     for i in range(1, 2048):
         body += function_record(1, 0, [block([], op(37, 4, i + 1), op(82, 0, 0))])
@@ -40,8 +43,31 @@ def main():
             blocks += [block([], op(80, 0, j + 1 if j + 1 < count else 1, 0))
                        for j in range(3, count)]
         body += function_record(1, 0, blocks)
+    # A shared definition triggers replay. BOX/proven UNBOX alias a local
+    # scratch slot across many dead results; its lifetime must be extended.
+    operations = [op(1, 4, 7), op(1, 4, 43), op(6, 8, 1)]
+    operations += [op(1, 4, i) for i in range(64)]
+    operations += [op(7, 4, 2), op(80, 0, 2, 1, 67)]
+    body += function_record(1, 0, [
+        block([], op(80, 0, 1, 0)), block([], *operations),
+        block([4], op(12, 4, 68, 0), op(82, 0, 69))])
+    # Adjacent live regions overlap, but nonadjacent definitions can share
+    # homes. Keeping one permanent slot per definition would need 16 slots.
+    blocks = [block([], op(80, 0, 1, 0))]
+    previous, next_id = None, 0
+    for b in range(1, 17):
+        operations = []
+        if previous is not None:
+            operations.append(op(12, 4, previous, previous))
+            next_id += 1
+        operations.append(op(1, 4, 43))
+        previous = next_id
+        next_id += 1
+        blocks.append(block([], *operations, op(80, 0, b + 1, 0)))
+    blocks.append(block([], op(82, 0, previous)))
+    body += function_record(1, 0, blocks)
     body += words(0, 0, 0xffffffff, 0xffffffff, 0)
-    image = ROOT / 'build/decoder-graph.zx'
+    image = output / 'decoder-graph.zx'
     image.write_bytes(envelope(1, body))
     try:
         flags = [os.environ.get('CC', 'cc'), '-std=c11', '-DZX_PORTABLE',
@@ -49,12 +75,12 @@ def main():
         objects = []
         if args.sanitize:
             flags += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-g']
-            objects = ['build/load-sanitize.o']
+            objects = [str(output / 'load-sanitize.o')]
             subprocess.run([*flags, '-c', 'src/zx/load.c', '-o', *objects], cwd=ROOT, check=True)
         subprocess.run([*flags, 'tests/decoder_graph.c', *objects,
-                        'src/zx/context.c', 'build/libzx.a',
-                        '-lm', '-o', 'build/decoder-graph'], cwd=ROOT, check=True)
-        subprocess.run(['build/decoder-graph', str(image)], cwd=ROOT, check=True)
+                        'src/zx/context.c', str(args.archive.resolve()),
+                        '-lm', '-o', str(output / 'decoder-graph')], cwd=ROOT, check=True)
+        subprocess.run([str(output / 'decoder-graph'), str(image)], cwd=ROOT, check=True)
     finally:
         image.unlink()
 

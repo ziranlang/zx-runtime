@@ -13,9 +13,13 @@ typedef struct {
 } Signature01;
 
 typedef struct {
-  uint32_t type, slot, block, known, saved;
+  uint32_t type, slot, block, known, saved, last, uses;
   unsigned char capture, undefined;
 } Value01;
+
+typedef struct {
+  uint32_t block, next;
+} Use01;
 
 typedef struct {
   uint32_t start, edges[2], count;
@@ -115,7 +119,10 @@ typedef struct {
   Signature01 signature;
   Value01 *values;
   uint32_t count, capacity, block, blocks, text, reg, code_capacity;
-  uint32_t base, declared;
+  uint32_t base, declared, position;
+  uint32_t *ends;
+  Use01 *uses;
+  uint32_t use_count, use_capacity;
   size_t body_start;
   int initializer, environment, shared;
   /* Set once a value or effect falls outside bool, integer and float. */
@@ -277,8 +284,19 @@ static void define01(Decode01 *d, Value01 v) {
   }
   if (d->count < d->declared) {
     v.saved = d->values[d->count].saved;
+    v.last = d->values[d->count].last;
+    v.uses = d->values[d->count].uses;
     if (d->dom && v.saved) {
       move01(d, v.saved - 1, v.slot, v.type);
+    }
+  }
+  if (d->ends && v.type != ZX01_CELL && v.slot >= (d->block ? d->base : 0) &&
+      v.slot < d->reg) {
+    /* BOX and proven UNBOX can alias an existing slot. Extend its lifetime
+       rather than replacing the lifetime of the original definition. */
+    uint32_t end = v.saved ? d->position : v.last;
+    if (end > d->ends[v.slot]) {
+      d->ends[v.slot] = end;
     }
   }
   v.block = d->block;
@@ -352,6 +370,9 @@ static uint32_t value_type01(Decode01 *d, uint32_t i, const char *message) {
 
 static Value01 input01(Decode01 *d, uint32_t i, uint32_t type) {
   value_type01(d, i, "undefined SSA input");
+  if (!d->ends) {
+    d->values[i].last = d->position;
+  }
   Value01 v = d->values[i];
   if (d->dom) {
     require01(d->in, zx_ssa_use(d->dom, d->blocks, v.block, d->block, i, d->count),
@@ -363,6 +384,11 @@ static Value01 input01(Decode01 *d, uint32_t i, uint32_t type) {
       d->shared = 1;
       if (v.type != ZX01_CELL) {
         d->values[i].saved = 1;
+        if (d->use_count == d->use_capacity) {
+          d->uses = grow01(d->uses, &d->use_capacity, sizeof *d->uses);
+        }
+        d->uses[d->use_count++] = (Use01){d->block, d->values[i].uses};
+        d->values[i].uses = d->use_count;
       }
     } else {
       if (v.saved) {
@@ -370,12 +396,30 @@ static Value01 input01(Decode01 *d, uint32_t i, uint32_t type) {
       }
     }
   }
+  if (d->ends && v.saved) {
+    /* Use the stable home even within the defining block so its temporary
+       can die immediately after the copy in define01. */
+    v.slot = v.saved - 1;
+  }
   require01(d->in, v.type == type, "wrong operand type");
   return v;
 }
 
 static uint32_t reg01(Decode01 *d) {
+  /* Reuse only between wire operations: an emitted operation may read its
+     inputs after writing its destination, or expand to several IR records. */
+  if (d->ends) {
+    for (uint32_t n = d->block ? d->base : 0; n < d->reg; n++) {
+      if (d->ends[n] < d->position) {
+        d->ends[n] = d->position;
+        return n;
+      }
+    }
+  }
   uint32_t n = d->reg++;
+  if (d->ends) {
+    d->ends[n] = d->position;
+  }
   if (d->reg > d->fn->registers) {
     d->fn->registers = d->reg;
   }
@@ -594,7 +638,8 @@ static void move01(Decode01 *d, uint32_t to, uint32_t from, uint32_t type) {
    that would have been overwritten by earlier destinations, including on
    self edges and cycles. The other moves need no intermediate storage. */
 static void transfer01(Decode01 *d, uint32_t *edge) {
-  uint32_t n = edge[1], *src = edge + 2, base = d->block ? d->base : d->reg;
+  uint32_t n = edge[1], *src = edge + 2;
+  uint32_t base = d->block || d->ends ? d->base : d->reg;
   const uint32_t *types = d->cfg[edge[0]].types;
   require01(d->in, n <= UINT32_MAX - base, "edge register limit");
   uint32_t temp = d->reg > base + n ? d->reg : base + n;
@@ -622,6 +667,19 @@ static void decode_op01(Decode01 *d, int last) {
   instruction01(in, &item);
   uint32_t op = item.op, type = item.type, n = item.count;
   d->op_start = d->fn->length;
+  d->position++;
+  if (last && !d->block && d->ends) {
+    /* Only entry definitions used after entry need fixed slots. Other entry
+       results die at its edge, whose copies may reuse their scratch slots. */
+    d->base = 0;
+    for (uint32_t i = 0; i < d->count; i++) {
+      Value01 *value = &d->values[i];
+      if (value->type != ZX01_CELL && value->slot != UINT32_MAX &&
+          value->last > d->position && value->slot >= d->base) {
+        d->base = value->slot + 1;
+      }
+    }
+  }
   require01(in, (op >= ZX01_JUMP) == last, "misplaced terminator");
   uint32_t small[8], *a = n <= 8 ? small : alloc(n, sizeof *a);
   zx01_operands(&item, d->count, a);
@@ -1161,8 +1219,12 @@ static void blocks01(Decode01 *d) {
   Reader *in = d->in;
   ZxFunction *fn = d->fn;
   uint32_t base = 0;
+  d->position = 0;
   for (d->block = 0; d->block < d->blocks; d->block++) {
     d->reg = base;
+    if (d->ends) {
+      memset(d->ends + base, 0, (d->fn->registers - base) * sizeof *d->ends);
+    }
     d->cfg[d->block].start = fn->length;
     d->cfg[d->block].scratch = base;
     d->cfg[d->block].clear = 0;
@@ -1213,7 +1275,7 @@ static void blocks01(Decode01 *d) {
       d->cfg[d->block].scratch = d->reg;
     }
     if (!d->block) {
-      d->base = base = d->reg;
+      d->base = base = d->ends ? d->base : d->reg;
     }
   }
 }
@@ -1271,6 +1333,79 @@ static void clear_ranges01(Decode01 *d, uint32_t *work) {
   }
 }
 
+/* A shared definition is live on predecessor paths from its uses back to its
+   defining block. Whole-block overlap is conservative, including loops and
+   blocks serialized before their dominators. Disjoint regions share a home. */
+static void homes01(Decode01 *d, uint32_t *work) {
+  uint32_t words = d->blocks / 32 + (d->blocks % 32 != 0);
+  uint32_t *heads = alloc(d->blocks, sizeof *heads);
+  Use01 *pred = alloc(d->blocks, 2 * sizeof *pred);
+  uint32_t edges = 0;
+  for (uint32_t b = 0; b < d->blocks; b++) {
+    for (uint32_t k = 0; k < d->cfg[b].count; k++) {
+      uint32_t to = d->cfg[b].edges[k];
+      pred[edges++] = (Use01){b, heads[to]};
+      heads[to] = edges;
+    }
+  }
+  uint32_t **homes = alloc(d->count, sizeof *homes), count = 0;
+  uint32_t *live = alloc(words, sizeof *live);
+  for (uint32_t i = 0; i < d->count; i++) {
+    Value01 *v = &d->values[i];
+    if (!v->saved) {
+      continue;
+    }
+    memset(live, 0, words * sizeof *live);
+    uint32_t head = 0, tail = 0;
+    live[v->block / 32] |= 1u << (v->block % 32);
+    for (uint32_t use = v->uses; use; use = d->uses[use - 1].next) {
+      uint32_t b = d->uses[use - 1].block, bit = 1u << (b % 32);
+      if (!(live[b / 32] & bit)) {
+        live[b / 32] |= bit;
+        work[tail++] = b;
+      }
+    }
+    while (head < tail) {
+      uint32_t b = work[head++];
+      for (uint32_t e = heads[b]; e; e = pred[e - 1].next) {
+        uint32_t from = pred[e - 1].block, bit = 1u << (from % 32);
+        if (!(live[from / 32] & bit)) {
+          live[from / 32] |= bit;
+          work[tail++] = from;
+        }
+      }
+    }
+    uint32_t home = 0;
+    for (; home < count; home++) {
+      uint32_t k = 0;
+      while (k < words && !(live[k] & homes[home][k])) {
+        k++;
+      }
+      if (k == words) {
+        break;
+      }
+    }
+    if (home == count) {
+      homes[count++] = alloc(words, sizeof **homes);
+    }
+    for (uint32_t k = 0; k < words; k++) {
+      homes[home][k] |= live[k];
+    }
+    require01(d->in, home < UINT32_MAX - d->fn->registers, "shared register limit");
+    v->saved = d->fn->registers + home + 1;
+  }
+  d->fn->registers += count;
+  for (uint32_t i = 0; i < count; i++) {
+    free(homes[i]);
+  }
+  free(homes);
+  free(live);
+  free(heads);
+  free(pred);
+  free(d->uses);
+  d->uses = NULL;
+}
+
 static void body01(Decode01 *d) {
   Reader *in = d->in;
   ZxFunction *fn = d->fn;
@@ -1309,23 +1444,45 @@ static void body01(Decode01 *d) {
        a persistent home beyond both the scratch range and parallel copies.
        Cells already live in stable slots. Re-emit after the graph is known. */
     d->dom = dominators01(d);
-    for (uint32_t i = 0; i < d->count; ++i) {
-      if (d->values[i].saved) {
-        require01(in, fn->registers < UINT32_MAX, "shared register limit");
-        d->values[i].saved = ++fn->registers;
+    homes01(d, work);
+    d->ends = alloc(fn->registers, sizeof *d->ends);
+    for (unsigned pass = 0; pass < 2; pass++) {
+      d->used = 0;
+      for (uint32_t i = 0; i < d->blocks; ++i) {
+        d->cfg[i].count = 0;
+      }
+      fn->length = d->environment = 0;
+      fn->locals = fn->arity;
+      d->declared = d->count;
+      d->count = 0;
+      in->at = d->body_start;
+      blocks01(d);
+      if (!pass) {
+        /* Persistent homes must follow the compact scratch range, not the
+           discovery pass's monotonic range. Re-emit once with their final
+           addresses; branch snapshots participate in the measured bound. */
+        uint32_t scratch = d->base;
+        for (uint32_t i = 0; i < d->blocks; i++) {
+          if (d->cfg[i].scratch > scratch) {
+            scratch = d->cfg[i].scratch;
+          }
+        }
+        if (scratch == temporaries) {
+          break;
+        }
+        uint32_t old = temporaries;
+        fn->registers -= old - scratch;
+        temporaries = scratch;
+        for (uint32_t i = 0; i < d->count; i++) {
+          if (d->values[i].saved) {
+            d->values[i].saved -= old - scratch;
+          }
+        }
       }
     }
-    d->used = 0;
-    for (uint32_t i = 0; i < d->blocks; ++i) {
-      d->cfg[i].count = 0;
-    }
-    fn->length = d->environment = 0;
-    fn->locals = fn->arity;
-    d->declared = d->count;
-    d->count = 0;
-    in->at = d->body_start;
-    blocks01(d);
     free(d->dom);
+    free(d->ends);
+    d->ends = NULL;
   }
   /* Keep writable operands next to the final instructions. Resolve pointers
      only now, when neither the code nor the word buffer can move again. */
