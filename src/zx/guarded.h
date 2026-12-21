@@ -129,6 +129,17 @@ static inline ZxValue *zx_guard_element(const ZxHeap *h, double x) {
   return NULL;
 }
 
+/* Direct GET and SET require an ordinary array and an existing own slot.
+ * Keep special arrays, descriptors, holes, growth and non-index keys on the
+ * general property path. Check the upper bound before converting the key. */
+static inline ZxValue *zx_plain_slot(ZxValue array, ZxValue key) {
+  if (array.type != ZX_ARRAY || key.type != ZX_NUMBER || array.heap->builtin ||
+      !(key.number < UINT32_MAX)) {
+    return NULL;
+  }
+  return zx_guard_element(array.heap, key.number);
+}
+
 ZxValue *zx_map_number(const ZxHeap *, double, int *);
 void zx_map_undo_insert(ZxHeap *);
 

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Read and update existing ordinary array elements directly in GET and SET.
+  Preserve property handling for holes, growth, descriptors and special keys.
+
 - Restore the pinned decimal headers and the ZX specification that defines
   the property and object operations used by the standalone runtime.
 

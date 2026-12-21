@@ -49,8 +49,22 @@ ZX_INSTRUCTION(OBJECT, 21, -1, {
   ZX_VALUES(values, R, 2, 2);
   R(a[0]) = zx_object(r, keys, values, ZX_COUNT(values));
 })
-ZX_INSTRUCTION(GET, 22, 3, R(a[0]) = zx_get(r, R(a[1]), R(a[2]));)
-ZX_INSTRUCTION(SET, 23, 3, zx_set(r, R(a[0]), R(a[1]), R(a[2]));)
+ZX_INSTRUCTION(GET, 22, 3, {
+  ZxValue object = R(a[1]);
+  ZxValue key = R(a[2]);
+  ZxValue *slot = zx_plain_slot(object, key);
+  R(a[0]) = slot ? *slot : zx_get(r, object, key);
+})
+ZX_INSTRUCTION(SET, 23, 3, {
+  ZxValue object = R(a[0]);
+  ZxValue key = R(a[1]);
+  ZxValue *slot = zx_plain_slot(object, key);
+  if (slot) {
+    *slot = R(a[2]);
+  } else {
+    zx_set(r, object, key, R(a[2]));
+  }
+})
 ZX_INSTRUCTION(BUILTIN, 24, 2, R(a[0]) = zx_builtin(r, a[1]);)
 ZX_INSTRUCTION(METHOD, 25, -3, {
   ZX_VALUES(values, R, 3, 1);
