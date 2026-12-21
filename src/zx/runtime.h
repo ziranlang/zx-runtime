@@ -22,15 +22,12 @@ unsigned zx_fixed_numeric_arity(unsigned id);
 
 /* Builtins have a fixed host ABI; portable callbacks can inspect extra arguments. */
 static inline unsigned zx_builtin_arity(unsigned id) {
-  if (id >= ZX_BUILTIN_TABLE_NEW && id < ZX_BUILTIN_COUNT) {
-    if (id == ZX_BUILTIN_TABLE_SET || id == ZX_BUILTIN_CALL_WITH_RECEIVER) {
+  if (id >= ZX_BUILTIN_SAME_VALUE && id < ZX_BUILTIN_COUNT) {
+    if (id == ZX_BUILTIN_CALL_WITH_RECEIVER) {
       return 3;
     }
-    if (id == ZX_BUILTIN_TABLE_NEW || id == ZX_BUILTIN_TABLE_GET ||
-        id == ZX_BUILTIN_TABLE_SET_META || id == ZX_BUILTIN_VALUE_SET_META ||
-        id == ZX_BUILTIN_SAME_VALUE || id == ZX_BUILTIN_TAIL_REQUEST ||
-        id == ZX_BUILTIN_INVOKE_VALUES || id == ZX_BUILTIN_PARAMETER_TYPE ||
-        id == ZX_BUILTIN_TABLE_ENTRY || id == ZX_BUILTIN_FUNCTION_FIELD) {
+    if (id == ZX_BUILTIN_SAME_VALUE || id == ZX_BUILTIN_INVOKE_VALUES ||
+        id == ZX_BUILTIN_PARAMETER_TYPE) {
       return 2;
     }
     return 1;
@@ -70,8 +67,7 @@ enum {
   ZX_NULL,
   ZX_CELL,
   ZX_USERDATA,
-  ZX_TABLE,
-  ZX_PROMISE
+  ZX_PROMISE = 11
 };
 
 /* ZX01 convention 1 accepts an argument pack and can return multiple values.

@@ -185,7 +185,7 @@ void zx_object_clear_index(ZxHeap *object) {
 }
 
 static bool inline_values(const ZxHeap *h) {
-  return (h->type == ZX_ARRAY || h->type == ZX_OBJECT || h->type == ZX_TABLE) &&
+  return (h->type == ZX_ARRAY || h->type == ZX_OBJECT) &&
          h->items == ((const FixedHeap *)h)->items;
 }
 
@@ -1700,7 +1700,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   }
   /* Neutral value machinery for compatibility modules. Each entry wraps one
      engine primitive; language rules stay in the module. */
-  if (id >= ZX_BUILTIN_TABLE_NEW && id < ZX_BUILTIN_COUNT) {
+  if (id >= ZX_BUILTIN_SAME_VALUE && id < ZX_BUILTIN_COUNT) {
     switch (id) {
 
     case ZX_BUILTIN_SAME_VALUE:
@@ -1729,9 +1729,10 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       }
       return zx_call_values(r, args[0], args[1].heap->items, args[1].heap->length);
     case ZX_BUILTIN_VALUE_ID: {
-      int identified = n && (args[0].type == ZX_TABLE || args[0].type == ZX_FUNCTION ||
-                             args[0].type == ZX_USERDATA ||
-                             args[0].type == ZX_PROMISE || args[0].type == ZX_CELL);
+      int identified =
+          n && (args[0].type == ZX_ARRAY || args[0].type == ZX_OBJECT ||
+                args[0].type == ZX_FUNCTION || args[0].type == ZX_USERDATA ||
+                args[0].type == ZX_PROMISE || args[0].type == ZX_CELL);
       return zx_number(identified ? (double)((uint64_t)(uintptr_t)args[0].heap >> 4)
                                   : 0.0);
     }
@@ -1925,7 +1926,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
           (args[3].number != 0 && args[3].number != 1)) {
         zx_error("a unit search requires a string, a needle, a start and 0 or 1");
       }
-      return zx_number(units_find(args[0], args[1], args[2].number, args[3].number == 1));
+      return zx_number(
+          units_find(args[0], args[1], args[2].number, args[3].number == 1));
     case ZX_BUILTIN_OWN_KEYS: {
       if (n != 1 || args[0].type != ZX_OBJECT || is_proxy(args[0])) {
         zx_error("own keys require a record");
@@ -2416,8 +2418,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     if (zx_is_symbol(args[0])) {
       return zx_utf8(r, "symbol");
     }
-    if (args[0].type == ZX_USERDATA || args[0].type == ZX_TABLE ||
-        args[0].type == ZX_PROMISE) {
+    if (args[0].type == ZX_USERDATA || args[0].type == ZX_PROMISE) {
       return zx_utf8(r, "object");
     }
     static const char *names[] = {"undefined", "number", "boolean",  "string",

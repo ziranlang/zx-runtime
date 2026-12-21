@@ -579,8 +579,6 @@ const char *zx_type_name(ZxValue value) {
     return "function";
   case ZX_USERDATA:
     return value.heap->userdata_class->name;
-  case ZX_TABLE:
-    return "table";
   default:
     return "value";
   }

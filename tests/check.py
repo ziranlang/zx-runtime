@@ -2,21 +2,23 @@
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import tempfile
 
 SPEC = Path(os.environ.get('ZX_SPEC_DIR', '.deps/spec')).resolve()
+BUILD = Path(os.environ.get('BUILD_DIR', 'build')).resolve()
+SPEC_BUILD = Path(os.environ.get('ZX_SPEC_BUILD_DIR', SPEC / 'build')).resolve()
 with tempfile.TemporaryDirectory() as directory:
     subprocess.run([sys.executable, 'tests/conformance.py',
-                    '--reader', 'build/zx01-check', '--oracle', 'build/zx01-ssa-oracle',
+                    '--reader', str(SPEC_BUILD / 'zx01-check'),
+                    '--oracle', str(SPEC_BUILD / 'zx01-ssa-oracle'),
                     '--fixtures', directory], cwd=SPEC, check=True)
     root = Path(directory)
     cases = json.loads((root / 'manifest.json').read_text())['files']
     executed = False
     for case in cases:
-        command = ['build/reader', root / case['path']]
+        command = [str(BUILD / 'reader'), root / case['path']]
         if case['case'] == 'reference-vector':
             command.append('--run')
             executed = True
@@ -26,10 +28,3 @@ with tempfile.TemporaryDirectory() as directory:
     if not executed:
         sys.exit('Missing reference vector')
     print(f'PASS {len(cases)} matching loader decisions and reference execution')
-
-    scan = root / 'scan'
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + [
-        '-std=c11', '-DZX_PORTABLE', '-Isrc', '-I', str(SPEC / 'src'),
-        'tests/scan.c', 'src/zx/context.c', 'build/libzx.a', '-lm', '-o', str(scan)
-    ], check=True)
-    subprocess.run([str(scan)], check=True)

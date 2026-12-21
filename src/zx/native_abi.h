@@ -24,7 +24,6 @@ static const uint32_t zx_native_layout[] = {
     ZX_NULL,
     ZX_CELL,
     ZX_USERDATA,
-    ZX_TABLE,
     ZX_PROMISE,
     (uint32_t)ZX_HEAP_CLOSURE,
     (uint32_t)ZX_HEAP_NATIVE,

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Remove the retired Lua table value tag, native ABI entry and scan regression.
+  Give ordinary arrays and records stable value identities for module storage.
+
 - Release lazy-decoder operand and graph scratch on checked-reader rejection,
   reset partial function state, and preserve the diagnostic on repeated attempts.
 
