@@ -61,7 +61,58 @@ static void check_nested(void) {
   }
 }
 
+/* Reuse a stack region with different argument and local counts. Only the
+   closure and copied arguments should keep objects alive during collection. */
+static void check_frame_reuse(void) {
+  ZxRuntime r = {0};
+  r.program.function_count = 1;
+  r.program.functions = calloc(1, sizeof *r.program.functions);
+  ZxFunction *fn = r.program.functions;
+  fn->parameters = malloc(5);
+  memset(fn->parameters, 255, 5);
+  ZxValue closure = zx_closure(&r, 0, NULL, 0);
+  (void)zx_stack_values(&r, 1);
+  ZxStackChunk *stack = r.stack;
+  for (unsigned n = 0; n <= 5; n++) {
+    for (unsigned extra = 0; extra <= 2; extra += 2) {
+      fn->arity = n;
+      fn->locals = n + extra;
+      ZxValue args[] = {zx_utf8(&r, "kept"), zx_number(2), zx_number(3), zx_number(4),
+                        zx_number(5)};
+      ZxValue stale = zx_cell(&r, zx_number(99));
+      for (size_t i = stack->used; i < stack->capacity; i++) {
+        stack->values[i] = stale;
+      }
+      ZxFrame f;
+      zx_enter_untyped(&r, &f, closure, n ? args : NULL, n, 7, fn->locals, n);
+      r.frame = &f;
+      zx_collect(&r);
+      assert(r.heap_count == (n ? 2u : 1u));
+      assert(f.nregisters == 7 && f.nlocals == n + extra);
+      for (unsigned i = 0; i < f.nregisters; i++) {
+        assert(f.registers[i].type == ZX_VOID);
+      }
+      for (unsigned i = n; i < f.nlocals; i++) {
+        assert(f.locals[i].type == ZX_VOID);
+      }
+      if (n) {
+        assert(f.locals[0].type == ZX_STRING && f.locals[0].heap == args[0].heap);
+        assert(f.locals[0].heap->length == 4);
+      }
+      for (unsigned i = 1; i < n; i++) {
+        assert(f.locals[i].type == ZX_NUMBER && f.locals[i].number == i + 1);
+      }
+      zx_leave_frame(&r, &f);
+      assert(!r.frame && !r.depth && r.stack == stack && stack->used == 1);
+    }
+  }
+  zx_raise_runtime(NULL);
+  zx_dispose(&r);
+}
+
 int main(void) {
+  check_frame_reuse();
+  puts("PASS untyped frame reuse and collector roots");
   static const ZxFrontend hooks = {.call = call,
                                    .error_string = text,
                                    .dispatch_handler = dispatch,

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Restore the ZX specification revision used by the SDK so standalone builds
+  have the reflection and collector builtins and the matching descriptor tests.
+  Check that reused call frames retain live arguments and release stale roots.
+
 - Implement GC_COLLECT, GC_COUNT and GC_AUTOMATIC. With automatic collection
   off, `zx_collect` leaves both safepoint limits unreachable until it is
   turned on again; the runtime gains a `collection_paused` flag.
