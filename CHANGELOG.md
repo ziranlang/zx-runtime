@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Compute every typed numeric builtin and the power operator with the
+  portable libm in ziran/math, so native, AOT and WebAssembly engines return
+  the same bits on every host. Export zx_numeric_shape, zx_numeric_start and
+  zx_numeric_apply, the engine's numeric dispatch, for hosts outside the
+  engine such as the browser script runtime.
+
 - Restore the ZX specification revision used by the SDK so standalone builds
   have the reflection and collector builtins and the matching descriptor tests.
   Check that reused call frames retain live arguments and release stale roots.

@@ -558,6 +558,12 @@ static int numeric_reduction(unsigned operation) {
          operation == ZIRAN_HYPOT;
 }
 
+static double numeric_start(unsigned operation) {
+  return operation == ZIRAN_MINIMUM   ? INFINITY
+         : operation == ZIRAN_MAXIMUM ? -INFINITY
+                                      : 0;
+}
+
 unsigned zx_fixed_numeric_arity(unsigned id) {
   if (id >= sizeof numeric_operations || !numeric_operations[id]) {
     return 0;
@@ -566,11 +572,28 @@ unsigned zx_fixed_numeric_arity(unsigned id) {
   return numeric_reduction(operation) ? 0 : ziran_scalar_arity(operation);
 }
 
+unsigned zx_numeric_shape(unsigned id) {
+  if (id >= sizeof numeric_operations || !numeric_operations[id]) {
+    return 0;
+  }
+  unsigned operation = numeric_operations[id] - 1;
+  return numeric_reduction(operation) ? 3 : ziran_scalar_arity(operation);
+}
+
+double zx_numeric_start(unsigned id) {
+  return zx_numeric_shape(id) == 3 ? numeric_start(numeric_operations[id] - 1) : 0;
+}
+
+double zx_numeric_apply(unsigned id, double x, double y) {
+  if (!zx_numeric_shape(id)) {
+    zx_error("invalid numeric builtin");
+  }
+  return ziran_scalar(numeric_operations[id] - 1, x, y);
+}
+
 static ZxValue zx_math(unsigned operation, const ZxValue *args, size_t n) {
   if (numeric_reduction(operation)) {
-    double result = operation == ZIRAN_MINIMUM   ? INFINITY
-                    : operation == ZIRAN_MAXIMUM ? -INFINITY
-                                                 : 0;
+    double result = numeric_start(operation);
     for (size_t i = 0; i < n; i++) {
       if (args[i].type != ZX_NUMBER) {
         zx_error("numeric primitive requires numbers");
@@ -1418,7 +1441,7 @@ ZxValue zx_binary_special(ZxRuntime *r, unsigned op, ZxValue a, ZxValue b) {
   case 4:
     return zx_number(zx_number_remainder(x, y));
   case 5:
-    return zx_number(isinf(y) && fabs(x) == 1 ? NAN : pow(x, y));
+    return zx_number(isinf(y) && fabs(x) == 1 ? NAN : ziran_scalar(ZIRAN_POW, x, y));
   case 12:
   case 13:
   case 14:

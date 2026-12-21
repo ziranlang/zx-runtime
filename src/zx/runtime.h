@@ -19,6 +19,14 @@ typedef struct ZxProgram ZxProgram;
 
 /* Fixed numeric inputs, or zero for reductions and non-scalar selectors. */
 unsigned zx_fixed_numeric_arity(unsigned id);
+/* Hosts outside the engine, such as the browser script runtime, apply typed
+ * numeric builtins through the engine's dispatch and numeric core instead of
+ * keeping a second math library. The shape is 0 for other IDs, 1 or 2 for
+ * fixed operands, or 3 for a fold that starts from zx_numeric_start(id) and
+ * applies zx_numeric_apply(id, result, operand) to each operand in order. */
+unsigned zx_numeric_shape(unsigned id);
+double zx_numeric_start(unsigned id);
+double zx_numeric_apply(unsigned id, double x, double y);
 
 /* Builtins have a fixed host ABI; portable callbacks can inspect extra arguments. */
 static inline unsigned zx_builtin_arity(unsigned id) {

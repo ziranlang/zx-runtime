@@ -18,12 +18,13 @@
     }
   },
   "math": {
-    "commit": "bc165e28bf409ea7d1c1a7a431a26cadc620a908",
+    "commit": "602e1c501f6aa29ec2bc72319657bf5c6432ee2d",
     "files": {
       "bigint.h": "5b315e1ff30989243e31a64034cfb983f1a6f67bf7d22a93f87f5e4d09885330",
       "decimal.h": "40d87582789f1a73af779598f6b33a3183ba55a66c7349ed1588feaed4108535",
       "digits.h": "c9386202769552fdd6bec332ae6abad742be9909b7fb3007a50b3b708304b75e",
-      "scalar.h": "f37245110925d034e5a0dce4c7df5ca98406e356aa8741700ac4c20c12ccd29c",
+      "libm.h": "dba95d7aed2009b7ec366f1e268aacef07d572905ef9616ac2645c57756f59e5",
+      "scalar.h": "0354836ae323c3e35991d36fb5c33580f95e1f8cfe15d1e82a6ebbef405b90ce",
       "sum.h": "24c708541e1d16e26af9a39af46486925879df4d57a7a4e437b1ad36f9826de1"
     }
   },
