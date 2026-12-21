@@ -75,8 +75,8 @@ ZxValue zx_interpret(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t 
   ZxValue name[ZX_COUNT(name) ? ZX_COUNT(name) : 1];                                   \
   for (size_t i = 0; i < ZX_COUNT(name); i++)                                          \
   name[i] = read(a[(first) + i * (step)])
-  /* loadstring may move the function table, but an active closure keeps its
-     own instruction buffer alive for the duration of the call. */
+  /* Keep the active closure's instruction buffer for the duration of the
+     call, independently of its function table entry. */
   const ZxInstruction *code = r->program.functions[index].code;
   uint32_t length = r->program.functions[index].length;
   for (uint32_t pc = 0; pc < length; pc++) {

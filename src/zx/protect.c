@@ -49,7 +49,7 @@ static void locate(char *out, size_t size, const char *message) {
   }
 }
 
-/* xpcall's message handler runs where the error happened, before the stack
+/* A message handler runs where the error happened, before the stack
    unwinds, so it can still see the failing frames. The bridge owns the
    handler call: conventions and result packs are frontend policy. */
 static _Noreturn void handle(ZxValue error) {
