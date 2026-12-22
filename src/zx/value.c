@@ -3395,6 +3395,19 @@ ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
 
 ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
                   size_t n) {
+  if (v.type == ZX_OBJECT) {
+    ZxValue method = zx_get(r, v, name);
+    if (method.type == ZX_FUNCTION) {
+      /* Only a wrapped function uses its receiver. */
+      return method.heap->builtin == ZX_HEAP_CLOSURE
+                 ? zx_call(r, method, args, n)
+                 : invoke_with_receiver(r, method, v, args, n);
+    }
+    if (n || !named(name, "toString")) {
+      property_error(r, "object method must be callable");
+    }
+    return zx_text(r, v);
+  }
   const ZxMethodEntry *entry = method_find(r, value_kind(v), name);
   if (entry) {
     if ((v.type == ZX_ARRAY && (v.heap->data || v.heap->array_prototype)) ||

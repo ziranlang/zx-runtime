@@ -114,6 +114,7 @@ enum {
   STEP_RETURN,
   STEP_DIRECT,
   STEP_CALL,
+  STEP_METHOD,
   STEP_LOAD_U8,
   STEP_LOAD_WORD,
   STEP_LOAD,
@@ -421,6 +422,13 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     }
     zx_step_seen(w, zx_step_add(w, STEP_CALL, a[0], a[1], n - 2, 0))->code = code;
     return 1;
+  case ZX_OP_METHOD:
+    REGISTERS(0, 2)
+    if (n < 3 || !zx_step_registers(f, a, 3, n)) {
+      return 0;
+    }
+    zx_step_seen(w, zx_step_add(w, STEP_METHOD, a[0], a[1], n - 3, 0))->code = code;
+    return 1;
   case ZX_OP_I32:
     if (n != 5 || a[0] >= f->registers || !zx_step_registers(f, a, 3, 5)) {
       return 0;
@@ -472,7 +480,7 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
 #ifndef ZX_TRACE_LLVM
 static int zx_step_plain(uint32_t op) {
   return op != STEP_ANY && op != STEP_GET && op != STEP_DIRECT && op != STEP_CALL &&
-         op != STEP_UNBOX;
+         op != STEP_METHOD && op != STEP_UNBOX;
 }
 #endif
 
@@ -867,11 +875,24 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
       }
       NEXT()
     }
+    case STEP_METHOD:
     case STEP_CALL: {
       SEEN()
       zx_heap_safepoint(r);
       const uint32_t *from = s->code->args + 2;
       ZxValue fn = zx_read_value(regs + s->b);
+      if (s->op == STEP_METHOD) {
+        from++;
+        if (fn.type == ZX_OBJECT) {
+          fn = zx_get(r, fn, r->program.strings[s->code->args[2]]);
+        }
+        /* Only an ordinary function has no use for its receiver. */
+        if (fn.type != ZX_FUNCTION || fn.heap->builtin != ZX_HEAP_CLOSURE ||
+            regs[s->b].type != ZX_OBJECT) {
+          zx_step_any(r, frame, s->code, plan->code, args, argc);
+          NEXT()
+        }
+      }
       uint32_t count = s->c;
       ZxSteps *callee = NULL;
       if (fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_HEAP_CLOSURE &&
