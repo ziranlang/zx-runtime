@@ -116,6 +116,11 @@ static ZxValue method(ZxRuntime *r, ZxValue value, const char *name,
   return zx_method(r, value, keep(r, text(r, name)), args, n);
 }
 
+static void define_method(ZxRuntime *r, int core, const char *name) {
+  ZxValue method[] = {zx_number(core), text(r, name), zx_number(1), zx_void()};
+  zx_call(r, zx_builtin(r, ZX_BUILTIN_METHOD_DEFINE), method, 4);
+}
+
 /* Native methods that convert or call back while they hold a new value. */
 static void natives(ZxRuntime *r) {
   ZxValue message = guest(r, text(r, "message"));
@@ -136,8 +141,10 @@ static void natives(ZxRuntime *r) {
   keep(r, view);
   assert(zx_get(r, view, zx_number(0)).number == 1);
   assert(zx_get(r, view, zx_number(1)).number == 2);
-  ZxValue search[] = {zx_number(2), items[0]};
-  assert(method(r, view, "indexOf", search, 2).number == 1);
+  define_method(r, 199, "indexOf");
+  define_method(r, 209, "map");
+  ZxValue search = zx_number(2);
+  assert(method(r, view, "indexOf", &search, 1).number == 1);
   ZxValue callback = keep(r, zx_native_closure(r, doubled, NULL, 0));
   view = keep(r, method(r, view, "map", &callback, 1));
   assert(zx_get(r, view, zx_number(0)).number == 2);
