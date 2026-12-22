@@ -2544,6 +2544,9 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     }
     double stream = args[0].number, value = args[1].number;
     if (stream == 0) {
+      /* The guest's stream keeps its own end-of-file state. Read again after
+         an earlier end, which a terminal or a page can follow with more. */
+      clearerr(stdin);
       return zx_number(getchar());
     }
     if (stream != 1 && stream != 2) {
