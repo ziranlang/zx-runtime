@@ -2,9 +2,9 @@
  * pattern syntax, flags, group names and match objects belong to its module. */
 #include "../pcre2.h"
 
-/* Bit 8 says the caller ignores groups of an earlier repetition. PCRE2 reports
+/* Bit 4 says the caller ignores groups of an earlier repetition. PCRE2 reports
  * them; a runner over another matcher may not. */
-enum { PATTERN_CASELESS = 1, PATTERN_CODE_POINTS = 2, PATTERN_UNSET_EMPTY = 4 };
+enum { PATTERN_CASELESS = 1, PATTERN_CODE_POINTS = 2 };
 
 enum { PATTERN_AT_START = 1, PATTERN_FROM_ZERO = 2 };
 
@@ -29,18 +29,26 @@ static int pattern_integer(ZxValue value, double limit) {
 }
 
 static ZxValue pattern_compile(ZxRuntime *r, const ZxValue *args, size_t n) {
-  if (n != 2 || args[0].type != ZX_STRING || !pattern_integer(args[1], 16)) {
+  if (n != 2 || args[0].type != ZX_STRING || !pattern_integer(args[1], 8)) {
     zx_error("PATTERN_COMPILE takes a text and option bits");
   }
   uint32_t given = (uint32_t)args[1].number, options = PCRE2_NEVER_BACKSLASH_C;
   options |= given & PATTERN_CASELESS ? PCRE2_CASELESS : 0;
   options |= given & PATTERN_CODE_POINTS ? PCRE2_UTF : 0;
-  options |= given & PATTERN_UNSET_EMPTY ? PCRE2_MATCH_UNSET_BACKREF : 0;
+  uint32_t extra = 0;
+  if (given & PATTERN_CASELESS && !(given & PATTERN_CODE_POINTS)) {
+    /* Letters outside ASCII have case over code units too. Classes keep
+     * their default meaning. */
+    options |= PCRE2_UCP;
+    extra = PCRE2_EXTRA_ASCII_BSD | PCRE2_EXTRA_ASCII_BSS | PCRE2_EXTRA_ASCII_BSW |
+            PCRE2_EXTRA_ASCII_POSIX;
+  }
   pcre2_compile_context *context = pcre2_compile_context_create(NULL);
   if (!context) {
     zx_error("cannot allocate a pattern");
   }
   pcre2_set_newline(context, PCRE2_NEWLINE_LF);
+  pcre2_set_compile_extra_options(context, extra);
   int error;
   PCRE2_SIZE at;
   pcre2_code *code = pcre2_compile(args[0].heap->text, args[0].heap->length, options,

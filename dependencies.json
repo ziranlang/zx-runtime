@@ -93,12 +93,12 @@
     }
   },
   "zx-spec": {
-    "commit": "bcb144352a02928635d4100ba2aeceee7861eb16",
+    "commit": "8e4fe9a78607704d4223f0d5861577325e6de978",
     "files": {
       "LICENSE": "65f6a112e0ae20e040ec94b1a578c0cffb9aadb4c4b7aad2ceb9c14f3143cab7",
       "Makefile": "7bfce09ceab78a568ab8a499b6192c5d199114d289761348819ef176f76ac02c",
       "docs/image.md": "46f9054e7422fa069cf0925791e2b9c2b1a040c1cae639d1ce79ae8ae05820a4",
-      "src/builtin_ids.h": "1504de7c5043df7acebfb32a8ac47560897abbd729e305aeaddc163dec0a4c22",
+      "src/builtin_ids.h": "28cda529f489b6db3a7ff566eccdd9babc5dbc8058fdb4fae05dc78c047d6300",
       "src/capabilities.h": "6881e56032e2a4ebd8eebdbfa4788efe40b0130d094b7a2e8c8a50f2e0e3cd73",
       "src/descriptors.h": "60cc2dfd44b00834a437ecf24e8ddc4a947a45794ca02a837ef4433d9e2eb785",
       "src/intrinsics01.h": "d6b8b628aa30d7f80b842356464428888492e61d203f5329769e2b9d3afa6712",
