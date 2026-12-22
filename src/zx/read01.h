@@ -518,12 +518,13 @@ static int typed01(Decode01 *d, uint32_t op, uint32_t type, const uint32_t *a,
     out[4] = x;
     return 1;
   }
-  if (type != ZX01_I64 && type != ZX01_F32) {
+  int root = ZX01_FLOAT_UNARY(op);
+  if (type != ZX01_I64 && type != ZX01_F32 && !(root && type == ZX01_F64)) {
     return 0;
   }
-  int unary = op == ZX01_NEG;
-  int ok = type == ZX01_I64 ? unary || (op >= ZX01_ADD && op <= ZX01_ASHR &&
-                                        op != ZX01_DIV && op != ZX01_FREM)
+  int unary = op == ZX01_NEG || root;
+  int ok = type == ZX01_I64 ? op == ZX01_NEG || (op >= ZX01_ADD && op <= ZX01_ASHR &&
+                                                 op != ZX01_DIV && op != ZX01_FREM)
                             : unary || op == ZX01_ADD || op == ZX01_SUB ||
                                   op == ZX01_MUL || op == ZX01_DIV || op == ZX01_FREM;
   require01(in, ok && n == (unary ? 1u : 2u), "invalid typed operation");
@@ -932,6 +933,10 @@ static void decode_op01(Decode01 *d, int last) {
   case ZX01_LSHR:
   case ZX01_ASHR:
   case ZX01_NEG:
+  case ZX01_FLOOR:
+  case ZX01_CEIL:
+  case ZX01_TRUNC:
+  case ZX01_SQRT:
   case ZX01_NOT:
   case ZX01_COMPARE:
   case ZX01_CONVERT: {
