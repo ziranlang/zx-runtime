@@ -304,10 +304,7 @@ static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rece
                      : invoke_with_receiver(r, state.get, receiver, NULL, 0);
         }
       }
-      ZxValue value = v.heap->items[index];
-      if (value.type == ZX_FUNCTION && !equal(v, receiver)) {
-      }
-      return value;
+      return v.heap->items[index];
     }
     if (named(key, "__proto__")) {
       intrinsic_prototype(r, zx_utf8(r, "Object"));

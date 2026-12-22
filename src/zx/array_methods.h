@@ -210,6 +210,45 @@ static size_t array_position(const ZxValue *args, size_t n, size_t index,
   return (size_t)(at < 0 ? fmax(at + (double)length, 0) : fmin(at, (double)length));
 }
 
+/* The position of the Number WANTED in a view, or -1. NANS lets NaN equal itself. */
+static double view_search(NumericView *view, double wanted, double from, int step,
+                          int nans) {
+  const unsigned char *bytes = view_bytes(view);
+  const ptrdiff_t length = (ptrdiff_t)view->length;
+  nans = nans && isnan(wanted);
+
+#define SEARCH(type)                                                                   \
+  for (ptrdiff_t i = (ptrdiff_t)from; i >= 0 && i < length; i += step) {               \
+    type item;                                                                         \
+    memcpy(&item, bytes + (size_t)i * sizeof item, sizeof item);                       \
+    if ((double)item == wanted || (nans && item != item)) {                            \
+      return (double)i;                                                                \
+    }                                                                                  \
+  }                                                                                    \
+  return -1
+
+  switch (view->kind) {
+  case ZX_TA_I8:
+    SEARCH(int8_t);
+  case ZX_TA_U8:
+  case ZX_TA_CLAMPED:
+    SEARCH(uint8_t);
+  case ZX_TA_I16:
+    SEARCH(int16_t);
+  case ZX_TA_U16:
+    SEARCH(uint16_t);
+  case ZX_TA_I32:
+    SEARCH(int32_t);
+  case ZX_TA_U32:
+    SEARCH(uint32_t);
+  case ZX_TA_F32:
+    SEARCH(float);
+  default:
+    SEARCH(double);
+  }
+#undef SEARCH
+}
+
 static ZxValue array_search(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *args,
                             size_t n) {
   size_t length = array_like_length(r, v);
@@ -221,6 +260,12 @@ static ZxValue array_search(ZxRuntime *r, unsigned core, ZxValue v, const ZxValu
         args[1].type != ZX_NUMBER || isnan(args[1].number) ? 0 : trunc(args[1].number);
     from += from < 0 ? (double)length : 0;
     from = last ? fmin(from, (double)length - 1) : fmax(from, 0);
+  }
+  NumericView *view = as_view(v);
+  if (view && wanted.type == ZX_NUMBER && view->length == length && length &&
+      view->kind <= ZX_TA_F64) {
+    from = view_search(view, wanted.number, from, last ? -1 : 1, includes);
+    return includes ? zx_boolean(from >= 0) : zx_number(from);
   }
   for (double i = from; i >= 0 && i < (double)length; i += last ? -1 : 1) {
     if (!includes && !array_like_has(r, v, (size_t)i)) {
