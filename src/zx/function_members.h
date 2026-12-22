@@ -93,7 +93,6 @@ typedef struct {
 } StaticMethod;
 
 static const StaticMethod array_statics[] = {{"from", ZX_BUILTIN_ARRAY_FROM},
-                                             {"fromAsync", ZX_BUILTIN_ARRAY_FROM_ASYNC},
                                              {"isArray", 20},
                                              {"of", ZX_BUILTIN_ARRAY_OF}};
 
@@ -107,16 +106,6 @@ static const StaticMethod number_statics[] = {
     {"isSafeInteger", ZX_BUILTIN_IS_SAFE_INTEGER},
     {"parseFloat", ZX_BUILTIN_PARSE_FLOAT},
     {"parseInt", ZX_BUILTIN_PARSE_INT}};
-
-static const StaticMethod promise_statics[] = {
-    {"all", ZX_BUILTIN_PROMISE_ALL},
-    {"allSettled", ZX_BUILTIN_PROMISE_ALL_SETTLED},
-    {"any", ZX_BUILTIN_PROMISE_ANY},
-    {"race", ZX_BUILTIN_PROMISE_RACE},
-    {"resolve", ZX_BUILTIN_PROMISE_RESOLVE},
-    {"reject", ZX_BUILTIN_PROMISE_REJECT},
-    {"try", ZX_BUILTIN_PROMISE_TRY},
-    {"withResolvers", ZX_BUILTIN_PROMISE_WITH_RESOLVERS}};
 
 static const StaticMethod string_statics[] = {
     {"fromCharCode", 22},
@@ -174,19 +163,7 @@ static void define_species(ZxRuntime *r, ZxValue fields) {
                              .get = zx_native_closure(r, species_getter, NULL, 0)});
 }
 
-#ifndef ZX_NO_ASYNC
-static ZxValue promise_keyed(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-static ZxValue promise_combine(ZxRuntime *, int, ZxValue, ZxValue, int);
-#endif
-
 static ZxValue call_wrapped_function(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-
-/* A detached static method has no constructor receiver. The legacy builtin
- * operation, in contrast, encodes Promise itself as the receiver. */
-static ZxValue promise_static_call(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                   size_t n) {
-  return invoke_with_receiver(r, fn.heap->items[0], zx_void(), args, n);
-}
 
 static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
   ZxHeap *h = fn.heap;
@@ -194,8 +171,7 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
     return *h->function_properties;
   }
   int species = h->builtin == ZX_BUILTIN_ARRAY || h->builtin == ZX_BUILTIN_MAP ||
-                h->builtin == ZX_BUILTIN_SET || h->builtin == ZX_BUILTIN_REGEXP ||
-                h->builtin == ZX_BUILTIN_PROMISE;
+                h->builtin == ZX_BUILTIN_SET || h->builtin == ZX_BUILTIN_REGEXP;
   if (!h->data && (create || species || h->builtin == ZX_BUILTIN_SYMBOL ||
                    h->builtin == ZX_BUILTIN_STRING || h->builtin == ZX_BUILTIN_OBJECT ||
                    h->builtin == ZX_BUILTIN_NUMBER || h->builtin == ZX_BUILTIN_DATE)) {
@@ -279,29 +255,9 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
     } else if (h->builtin == ZX_BUILTIN_ARRAY) {
       methods = array_statics;
       count = sizeof array_statics / sizeof *array_statics;
-    } else if (h->builtin == ZX_BUILTIN_PROMISE) {
-#ifndef ZX_NO_ASYNC
-      const char *names[] = {"allKeyed", "allSettledKeyed"};
-      for (size_t i = 0; i < 2; i++) {
-        ZxValue mode =
-            zx_number(i ? ZX_BUILTIN_PROMISE_ALL_SETTLED : ZX_BUILTIN_PROMISE_ALL);
-        ZxValue fn = zx_native_closure(r, promise_keyed, &mode, 1);
-        ZxValue props = function_fields(r, fn, 1);
-        builtin_field(r, props, "name", zx_utf8(r, names[i]), PROP_CONFIG);
-        builtin_field(r, props, "length", zx_number(1), PROP_CONFIG);
-        builtin_field(r, fields, names[i], fn, PROP_CONFIG | PROP_WRITE);
-      }
-#endif
-      methods = promise_statics;
-      count = sizeof promise_statics / sizeof *promise_statics;
     }
     for (size_t i = 0; i < count; i++) {
       ZxValue method = zx_builtin(r, methods[i].id);
-      if (h->builtin == ZX_BUILTIN_PROMISE) {
-        ZxValue captures[] = {method, function_fields(r, method, 1)};
-        method = zx_native_closure(r, promise_static_call, captures, 2);
-        method.heap->function_properties = method.heap->items + 1;
-      }
       builtin_field(r, fields, methods[i].name, method, PROP_CONFIG | PROP_WRITE);
     }
   }
@@ -320,16 +276,12 @@ static const struct {
                     {ZX_BUILTIN_REGEXP, "RegExp"},
                     {ZX_BUILTIN_BIGINT, "BigInt"},
                     {ZX_BUILTIN_SYMBOL, "Symbol"},
-                    {ZX_BUILTIN_PROMISE, "Promise"},
-
                     {ZX_BUILTIN_MAP, "Map"},
                     {ZX_BUILTIN_SET, "Set"},
                     {ZX_BUILTIN_WEAK_MAP, "WeakMap"},
                     {ZX_BUILTIN_WEAK_SET, "WeakSet"},
                     {ZX_BUILTIN_WEAK_REF, "WeakRef"},
                     {ZX_BUILTIN_FINALIZATION_REGISTRY, "FinalizationRegistry"},
-                    {ZX_BUILTIN_DISPOSABLE_STACK, "DisposableStack"},
-                    {ZX_BUILTIN_ASYNC_DISPOSABLE_STACK, "AsyncDisposableStack"},
 
 #define ERROR_CTOR(id, name) {id, #name},
                     ZX_ERROR_CLASSES(ERROR_CTOR)
@@ -406,16 +358,6 @@ static ZxValue call_wrapped_function(ZxRuntime *r, ZxValue fn, const ZxValue *ar
   return invoke_wrapped(r, fn, zx_void(), args, n, zx_void());
 }
 
-/* Calling the public constructor never enters the legacy implicit-new builtin. */
-static ZxValue promise_constructor(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                   size_t n) {
-  (void)fn;
-  (void)args;
-  (void)n;
-  property_error(r, "Promise requires new");
-  return zx_void();
-}
-
 static ZxValue call_bound_function(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                                    size_t n) {
   ZxValue *saved = fn.heap->items;
@@ -438,48 +380,6 @@ static ZxValue call_bound_function(ZxRuntime *r, ZxValue fn, const ZxValue *args
   r->roots = roots.parent;
   return result;
 }
-
-/* NewPromiseCapability calls the supplied constructor with a fresh executor.
- * Keep the callbacks in traced slots, including across user constructor code. */
-static ZxValue capture_resolvers(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                 size_t n) {
-  ZxValue *pair = fn.heap->items;
-  if (pair[0].type != ZX_VOID || pair[1].type != ZX_VOID) {
-    property_error(r, "promise executor called twice");
-  }
-  if (n) {
-    pair[0] = args[0];
-  }
-  if (n > 1) {
-    pair[1] = args[1];
-  }
-  return zx_void();
-}
-
-static ZxValue promise_capability(ZxRuntime *r, ZxValue ctor) {
-  ZxValue slots[] = {zx_void(), zx_void()};
-  ZxValue live[] = {zx_native_closure(r, capture_resolvers, slots, 2), zx_void()};
-  ZxRoots roots = {r->roots, live, 2};
-  r->roots = &roots;
-  ZxValue args[] = {ctor, zx_array(r, live, 1)};
-  live[1] = construct_value(r, args[0], args[1], args[0]);
-  ZxValue *pair = live[0].heap->items;
-  if (pair[0].type != ZX_FUNCTION || pair[1].type != ZX_FUNCTION) {
-    property_error(r, "promise constructor did not provide resolvers");
-  }
-  ZxValue keys[] = {zx_utf8(r, "promise"), zx_utf8(r, "resolve"), zx_utf8(r, "reject")};
-  ZxValue values[] = {live[1], pair[0], pair[1]};
-  ZxValue result = zx_object(r, keys, values, 3);
-  r->roots = roots.parent;
-  return result;
-}
-
-#ifndef ZX_NO_ASYNC
-static ZxValue promise_method(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-static ZxValue promise_element(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-static ZxValue promise_invoke(ZxRuntime *, ZxValue, ZxValue, const ZxValue *, size_t);
-static ZxValue promise_static(ZxRuntime *, int, ZxValue, const ZxValue *, size_t);
-#endif
 
 static ZxValue numeric_member(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue numeric_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *, size_t);
@@ -552,10 +452,6 @@ static ZxValue collection_create(ZxRuntime *, int, ZxValue, const ZxValue *, siz
 static ZxValue temporal_new(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static int is_constructor(ZxRuntime *, ZxValue);
 static ZxValue argument_list(ZxRuntime *, ZxValue);
-static ZxValue disposal_create(ZxRuntime *, int, ZxValue, ZxValue);
-static ZxValue disposal_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
-                                 size_t);
-static ZxValue disposal_method(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
 /* RECEIVER_FUNCTION: a function that cannot be constructed and passes its
  * call's receiver to callback(context, [receiver, ...arguments]). Its name and
@@ -601,11 +497,6 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   if (new_target.type != ZX_VOID && fn.heap->builtin >= ZX_BUILTIN_MAP &&
       fn.heap->builtin <= ZX_BUILTIN_FINALIZATION_REGISTRY) {
     return collection_create(r, fn.heap->builtin, parent_record(receiver), args, n);
-  }
-  if (new_target.type != ZX_VOID && fn.heap->builtin >= ZX_BUILTIN_DISPOSABLE_STACK &&
-      fn.heap->builtin <= ZX_BUILTIN_ASYNC_DISPOSABLE_STACK) {
-    return disposal_create(r, fn.heap->builtin == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK,
-                           parent_record(receiver), zx_void());
   }
   if (native_function_is(r, fn, temporal_construct) && new_target.type != ZX_VOID) {
     return temporal_new(r, fn, args, n);
@@ -655,34 +546,6 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
     r->roots = roots.parent;
     return result;
   }
-  if (native_function_is(r, fn, promise_static_call)) {
-    fn = fn.heap->items[0];
-  }
-  if (fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_BUILTIN_PROMISE_WITH_RESOLVERS) {
-    return promise_capability(r, receiver);
-  }
-#ifndef ZX_NO_ASYNC
-  if (native_function_is(r, fn, promise_constructor) && new_target.type != ZX_VOID) {
-    return zx_promise_builtin(r, ZX_BUILTIN_PROMISE, args, n);
-  }
-  if (native_function_is(r, fn, promise_keyed)) {
-    return promise_combine(r, (int)fn.heap->items[0].number, receiver,
-                           n ? args[0] : zx_void(), 1);
-  }
-  if (native_function_is(r, fn, promise_method)) {
-    return promise_invoke(r, fn.heap->items[0], receiver, args, n);
-  }
-  if (fn.type == ZX_FUNCTION &&
-      (fn.heap->builtin == ZX_BUILTIN_PROMISE_RESOLVE ||
-       fn.heap->builtin == ZX_BUILTIN_PROMISE_REJECT ||
-       (fn.heap->builtin >= ZX_BUILTIN_PROMISE_ALL &&
-        fn.heap->builtin <= ZX_BUILTIN_PROMISE_TRY)) &&
-      !equal(receiver, zx_builtin(r, ZX_BUILTIN_PROMISE)) &&
-      !(fn.heap->builtin == ZX_BUILTIN_PROMISE_TRY &&
-        zx_intrinsic_promise_constructor(r, receiver))) {
-    return promise_static(r, fn.heap->builtin, receiver, args, n);
-  }
-#endif
   if (is_exotic(fn)) {
     ZxValue params[] = {fn, receiver, zx_array(r, args, n)};
     return exotic_operation(r, ZX_OPERATION_CALL, params, 3);
@@ -692,9 +555,6 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   }
   if (native_function_is(r, fn, collection_method)) {
     return collection_dispatch(r, fn, receiver, args, n);
-  }
-  if (native_function_is(r, fn, disposal_method)) {
-    return disposal_dispatch(r, fn, receiver, args, n);
   }
   if (native_function_is(r, fn, primitive_method)) {
     return primitive_dispatch(r, fn, receiver, args, n);
@@ -888,14 +748,6 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
     if (fn.heap->data) {
       return zx_void();
     }
-#ifndef ZX_NO_ASYNC
-    if (zx_promise_resolver(r, fn) || native_function_is(r, fn, promise_element)) {
-      return named(key, "name") ? zx_utf8(r, "") : zx_number(1);
-    }
-    if (native_function_is(r, fn, capture_resolvers)) {
-      return named(key, "name") ? zx_utf8(r, "") : zx_number(2);
-    }
-#endif
     if (native_function_is(r, fn, receiver_call)) {
       return fn.heap->items[named(key, "name") ? 2 : 3];
     }
@@ -905,13 +757,11 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
     if (fn.heap->builtin == ZX_BUILTIN_IS_ERROR) {
       return named(key, "name") ? zx_utf8(r, "isError") : zx_number(1);
     }
-    const StaticMethod *tables[] = {object_statics,  string_statics, array_statics,
-                                    promise_statics, date_statics,   number_statics,
-                                    global_functions};
+    const StaticMethod *tables[] = {object_statics, string_statics, array_statics,
+                                    date_statics,   number_statics, global_functions};
     size_t counts[] = {sizeof object_statics / sizeof *object_statics,
                        sizeof string_statics / sizeof *string_statics,
                        sizeof array_statics / sizeof *array_statics,
-                       sizeof promise_statics / sizeof *promise_statics,
                        sizeof date_statics / sizeof *date_statics,
                        sizeof number_statics / sizeof *number_statics,
                        sizeof global_functions / sizeof *global_functions};
@@ -931,9 +781,7 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
           int id = fn.heap->builtin;
           return zx_number(id == ZX_BUILTIN_DATE ? 7
                            : (id == ZX_BUILTIN_SYMBOL ||
-                              (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_WEAK_SET) ||
-                              id == ZX_BUILTIN_DISPOSABLE_STACK ||
-                              id == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK)
+                              (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_WEAK_SET))
                                ? 0
                            : id == ZX_BUILTIN_SUPPRESSED_ERROR ? 3
                            : id == ZX_BUILTIN_REGEXP || id == ZX_BUILTIN_AGGREGATE_ERROR

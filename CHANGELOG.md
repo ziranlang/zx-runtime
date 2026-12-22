@@ -4,6 +4,8 @@
 
 - A call that is too deep throws a `RangeError` instead of a string.
 - The handler of `HANDLE_CALL` can make calls after a stack overflow.
+- Promise and disposal rules are gone from the runner; `ziran/javascript` has them. `zx_await` waits for awaitables only.
+- Async bodies or fibers that start each other without end throw a RangeError after 10,000 levels.
 - `BOXED_IS` also answers for big integers and symbols; any other kind is an error.
 - Standalone ZX01 loader, interpreter and host interfaces, with a headless archive build. `portable.mk` lists its sources.
 - An access outside linear memory traps: the program ends with a named error and no handler runs. On 64-bit hosts reserved address space catches it, so compiled code needs no extra check.

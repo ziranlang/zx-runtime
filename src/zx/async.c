@@ -251,20 +251,6 @@ static Waiter *publish(ZxRuntime *r, ZxValue promise, ZxValue value, int ok,
   return next;
 }
 
-static void settle(ZxRuntime *r, ZxValue promise, ZxValue value, int ok);
-
-ZxValue zx_promise_resolve(ZxRuntime *r, ZxValue promise, ZxValue value) {
-  settle(r, promise, value, 1);
-  return promise;
-}
-
-ZxValue zx_promise_reject(ZxRuntime *r, ZxValue promise, ZxValue error) {
-  settle(r, promise, error, 0);
-  return promise;
-}
-
-static ZxValue thenable_job(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-
 /* Settles with exactly this value and makes the waiters runnable. */
 static void settle_exact(ZxRuntime *r, ZxValue promise, ZxValue value, int ok) {
   Waiter *waiters = publish(r, promise, value, ok, NULL);
@@ -283,36 +269,23 @@ static void settle_exact(ZxRuntime *r, ZxValue promise, ZxValue value, int ok) {
   r->roots = roots.parent;
 }
 
-static void settle(ZxRuntime *r, ZxValue promise, ZxValue value, int ok) {
-  Promise *record = promise_record(promise);
+int zx_awaitable_settle(ZxRuntime *r, ZxValue awaitable, ZxValue value, int failed) {
+  Promise *record = promise_record(awaitable);
   if (!record || record->state != PROMISE_PENDING) {
-    return;
+    return 0;
   }
-  if (ok && value.type == ZX_USERDATA && value.heap == promise.heap) {
-    ZxValue message = zx_utf8(r, "a promise cannot settle to itself");
-    value = zx_call(r, zx_builtin(r, ZX_BUILTIN_TYPE_ERROR), &message, 1);
-    ok = 0;
-  }
-  /* Fulfillment with an object first reads its then. Every callable then
-     runs in a later job with fresh resolving functions, including the intrinsic
-     method whose species lookup and construction are observable. */
-  if (ok) {
-    ZxValue live[] = {promise, value, zx_void()};
-    ZxRoots roots = {r->roots, live, 3};
-    r->roots = &roots;
-    int kind = zx_promise_thenable(r, value, &live[2]);
-    if (kind == 1) {
-      zx_async_call(r, zx_native_closure(r, thenable_job, live, 3), NULL, 0);
-      r->roots = roots.parent;
-      return;
-    }
-    r->roots = roots.parent;
-    if (kind < 0) {
-      ok = 0;
-      value = live[2];
-    }
-  }
-  settle_exact(r, promise, value, ok);
+  settle_exact(r, awaitable, value, !failed);
+  return 1;
+}
+
+ZxValue zx_promise_resolve(ZxRuntime *r, ZxValue promise, ZxValue value) {
+  zx_awaitable_settle(r, promise, value, 0);
+  return promise;
+}
+
+ZxValue zx_promise_reject(ZxRuntime *r, ZxValue promise, ZxValue error) {
+  zx_awaitable_settle(r, promise, error, 1);
+  return promise;
 }
 
 int zx_promise_settled(ZxValue promise) {
@@ -347,87 +320,6 @@ void zx_promise_then(ZxRuntime *r, ZxValue promise,
   waiter->next = record->waiters;
   record->waiters = waiter;
   retain(r, promise, record);
-}
-
-/* The two resolving functions share one flag, so only the first call counts. */
-static ZxValue resolve_callback(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                size_t count) {
-  ZxValue *resolved = fn.heap->items[2].heap->items;
-  if (zx_truth(*resolved)) {
-    return zx_void();
-  }
-  *resolved = zx_boolean(1);
-  settle(r, fn.heap->items[0], count ? args[0] : zx_void(),
-         zx_truth(fn.heap->items[1]));
-  return zx_void();
-}
-
-static void resolving_functions(ZxRuntime *r, ZxValue promise,
-                                ZxValue callbacks[2]) {
-  ZxValue resolved = zx_boolean(0);
-  ZxValue captures[] = {promise, zx_boolean(1), zx_array(r, &resolved, 1)};
-  ZxRoots roots = {r->roots, captures, 3};
-  r->roots = &roots;
-  callbacks[0] = zx_native_closure(r, resolve_callback, captures, 3);
-  captures[1] = zx_boolean(0);
-  callbacks[1] = zx_native_closure(r, resolve_callback, captures, 3);
-  r->roots = roots.parent;
-}
-
-static ZxValue call_then(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                         size_t count) {
-  (void)args;
-  (void)count;
-  ZxValue *slots = fn.heap->items;
-  return zx_call_receiver(r, slots[0], slots[1], slots + 2, 2);
-}
-
-/* NewPromiseResolveThenableJob: then(resolve, reject) on the thenable. */
-static ZxValue thenable_job(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                            size_t count) {
-  (void)args;
-  (void)count;
-  ZxValue *saved = fn.heap->items;
-  ZxValue slots[4] = {saved[2], saved[1], zx_void(), zx_void()};
-  ZxRoots roots = {r->roots, slots, 4};
-  r->roots = &roots;
-  resolving_functions(r, saved[0], slots + 2);
-  ZxValue result;
-  if (!zx_protected_call(r, zx_native_closure(r, call_then, slots, 4), NULL, 0,
-                         &result)) {
-    zx_call(r, slots[3], &result, 1);
-  }
-  r->roots = roots.parent;
-  return zx_void();
-}
-
-int zx_promise_resolver(ZxRuntime *r, ZxValue fn) {
-  return fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_HEAP_NATIVE &&
-         fn.heap->function < r->native_count &&
-         r->natives[fn.heap->function].function == resolve_callback;
-}
-
-static ZxValue array_from_async(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                size_t count) {
-  (void)fn;
-  ZxValue source = args[0];
-  if (source.type != ZX_ARRAY) {
-    source = zx_call(r, zx_builtin(r, ZX_BUILTIN_ARRAY_FROM), args, 1);
-  }
-  ZxValue live[] = {source, zx_array(r, NULL, 0), zx_void()};
-  ZxRoots roots = {r->roots, live, 3};
-  r->roots = &roots;
-  for (size_t i = 0; i < source.heap->length; i++) {
-    live[2] = zx_await(r, source.heap->items[i]);
-    ZxValue index = zx_number(i);
-    if (count > 1 && args[1].type != ZX_VOID) {
-      ZxValue call[] = {live[2], index};
-      live[2] = zx_await(r, zx_call(r, args[1], call, 2));
-    }
-    zx_set(r, live[1], index, live[2]);
-  }
-  r->roots = roots.parent;
-  return live[1];
 }
 
 ZxValue zx_async_context(ZxRuntime *r) {
@@ -530,73 +422,19 @@ ZxValue zx_promise_builtin(ZxRuntime *r, int id, const ZxValue *args,
   if (id == ZX_BUILTIN_ASYNC_GET || id == ZX_BUILTIN_ASYNC_RUN) {
     return context_binding(r, id, args, count);
   }
-  if (id == ZX_BUILTIN_ARRAY_FROM_ASYNC && count) {
-    return zx_async_call(r, zx_native_closure(r, array_from_async, NULL, 0),
-                         args, count);
-  }
-  ZxValue input = count ? args[0] : zx_void();
-  if (id >= ZX_BUILTIN_PROMISE_ALL && id <= ZX_BUILTIN_PROMISE_RACE) {
-    return zx_promise_combine(r, id, input);
-  }
-  if (id == ZX_BUILTIN_PROMISE_TRY) {
-    ZxValue result = zx_void();
-    ZxRoots roots = {r->roots, &result, 1};
-    r->roots = &roots;
-    int ok = zx_protected_call(r, input, count ? args + 1 : NULL,
-                               count ? count - 1 : 0, &result);
-    ZxValue promise = zx_promise_builtin(
-        r, ok ? ZX_BUILTIN_PROMISE_RESOLVE : ZX_BUILTIN_PROMISE_REJECT, &result,
-        1);
-    r->roots = roots.parent;
-    return promise;
-  }
-  if (id == ZX_BUILTIN_TASK_PROMISE) {
+  if (id == ZX_BUILTIN_TASK_AWAITABLE) {
     return task_current && task_current->runtime == r ? task_current->promise
                                                       : zx_void();
   }
-  if (id == ZX_BUILTIN_PROMISE_INFO) {
-    if (!promise_record(input)) {
-      return zx_void();
-    }
-    const char *status = !zx_promise_settled(input)   ? "pending"
-                         : zx_promise_rejected(input) ? "rejected"
-                                                      : "fulfilled";
-    ZxValue result[] = {zx_utf8(r, status), promise_value(input)};
-    return zx_array(r, result, 2);
+  ZxValue input = count ? args[0] : zx_void();
+  if (!promise_record(input)) {
+    return zx_void();
   }
-  if (id == ZX_BUILTIN_PROMISE_RESOLVE && promise_record(input) &&
-      zx_intrinsic_promise_constructor(
-          r, zx_get(r, input, zx_utf8(r, "constructor")))) {
-    return input;
-  }
-  ZxValue promise = zx_promise_new(r);
-  if (id == ZX_BUILTIN_PROMISE_RESOLVE || id == ZX_BUILTIN_PROMISE_REJECT) {
-    settle(r, promise, input, id == ZX_BUILTIN_PROMISE_RESOLVE);
-    return promise;
-  }
-  ZxValue callbacks[2];
-  ZxRoots kept = {r->roots, &promise, 1};
-  r->roots = &kept;
-  resolving_functions(r, promise, callbacks);
-  r->roots = kept.parent;
-  if (id == ZX_BUILTIN_PROMISE_WITH_RESOLVERS) {
-    ZxValue keys[] = {zx_utf8(r, "promise"), zx_utf8(r, "resolve"),
-                      zx_utf8(r, "reject")};
-    ZxValue values[] = {promise, callbacks[0], callbacks[1]};
-    return zx_object(r, keys, values, 3);
-  }
-  if (input.type != ZX_FUNCTION || count != 1) {
-    zx_throw_error(r, ZX_BUILTIN_TYPE_ERROR, "Promise needs an executor");
-  }
-  /* The executor runs now and may collect, throw, or retain either callback. */
-  ZxRoots roots = {r->roots, callbacks, 2};
-  r->roots = &roots;
-  ZxValue result;
-  if (!zx_protected_call(r, input, callbacks, 2, &result)) {
-    zx_promise_reject(r, promise, result);
-  }
-  r->roots = roots.parent;
-  return promise;
+  const char *status = !zx_promise_settled(input)   ? "pending"
+                       : zx_promise_rejected(input) ? "rejected"
+                                                    : "fulfilled";
+  ZxValue result[] = {zx_utf8(r, status), promise_value(input)};
+  return zx_array(r, result, 2);
 }
 
 static void resume_task(ZxRuntime *, Task *);
@@ -627,6 +465,9 @@ static Task *add_task(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
 
 static ZxValue create_task(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                            size_t n, int async_body) {
+  if (async_body) {
+    zx_fiber_check_nesting(r);
+  }
   Task *task = add_task(r, fn, args, n);
   ZxValue promise = task->promise = zx_promise_new(r);
   task->async_body = async_body;
@@ -682,7 +523,7 @@ static void task_entry(void) {
         zx_fiber_yield(&task->fiber); /* The resumer continues the trap. */
       }
     } else {
-      settle(task->runtime, task->promise, result, ok);
+      zx_awaitable_settle(task->runtime, task->promise, result, !ok);
     }
     task->state = TASK_DONE;
     zx_fiber_yield(&task->fiber);
@@ -728,7 +569,7 @@ static void resume_task(ZxRuntime *r, Task *task) {
   }
 }
 
-static ZxValue await_value(ZxRuntime *r, ZxValue value, int propagate) {
+static ZxValue await_value(ZxRuntime *r, ZxValue value) {
   if (zx_fiber_value_running()) {
     zx_error("await is not available inside a fiber");
   }
@@ -741,10 +582,7 @@ static ZxValue await_value(ZxRuntime *r, ZxValue value, int propagate) {
     return promise_value(value);
   }
   if (record->state == PROMISE_REJECTED) {
-    if (propagate) {
-      zx_throw(r, promise_value(value));
-    }
-    return promise_value(value);
+    zx_throw(r, promise_value(value));
   }
   Task *task = task_current;
   if (!task || task->runtime != r) {
@@ -761,23 +599,15 @@ static ZxValue await_value(ZxRuntime *r, ZxValue value, int propagate) {
   task->state = TASK_SUSPENDED;
   zx_fiber_yield(&task->fiber);
   task->awaiting = zx_void();
-  if (propagate && record->state == PROMISE_REJECTED) {
+  if (record->state == PROMISE_REJECTED) {
     zx_throw(r, promise_value(value));
   }
   return promise_value(value);
 }
 
-static int plain_awaits(ZxRuntime *);
-
+/* A running body always lets the queue continue first, even for a value that is
+ * there already. */
 ZxValue zx_await(ZxRuntime *r, ZxValue value) {
-  /* Await uses the intrinsic PromiseResolve. This observes a promise's
-   * constructor and assimilates thenables before scheduling the continuation.
-   */
-  if (!plain_awaits(r) &&
-      (value.type == ZX_OBJECT || value.type == ZX_FUNCTION ||
-       value.type == ZX_ARRAY || value.type == ZX_USERDATA)) {
-    value = zx_promise_builtin(r, ZX_BUILTIN_PROMISE_RESOLVE, &value, 1);
-  }
   Task *task = task_current;
   Promise *record = promise_record(value);
   if (task && task->runtime == r && task->async_body &&
@@ -790,28 +620,10 @@ ZxValue zx_await(ZxRuntime *r, ZxValue value) {
     zx_fiber_yield(&task->fiber);
     task->awaiting = zx_void();
   }
-  return await_value(r, value, 1);
+  return await_value(r, value);
 }
 
-/* Host API results can flow through dynamically typed expressions. Their
- * continuations must enter the task queue even for already settled values. */
-static ZxValue promise_reaction(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                size_t count) {
-  (void)fn;
-  (void)count;
-  ZxValue value = await_value(r, args[0], 0);
-  int rejected = zx_promise_rejected(args[0]);
-  ZxValue callback = args[rejected ? 2 : 1];
-  if (callback.type == ZX_FUNCTION) {
-    return zx_call(r, callback, &value, 1);
-  }
-  if (rejected) {
-    zx_throw(r, value);
-  }
-  return value;
-}
-
-/* A .then continuation for a still-pending promise must not occupy the
+/* A reaction to a still-pending promise must not occupy the
  * runnable FIFO before its turn. Register the continuation task as a waiter;
  * publish enqueues it when the promise settles, behind every job queued
  * before settlement. */
@@ -826,32 +638,6 @@ static void defer_task(ZxRuntime *r, Task *task, ZxValue source) {
   waiter->next = record->waiters;
   record->waiters = waiter;
   retain(r, source, record);
-}
-
-ZxValue zx_promise_react(ZxRuntime *r, ZxValue source, ZxValue fulfilled,
-                         ZxValue rejected) {
-  observe_promise(r, source, promise_record(source));
-  Promise *record = promise_record(source);
-  if (record && record->state < PROMISE_FULFILLED) {
-    ZxValue reaction[] = {source, fulfilled, rejected};
-    Task *task = add_task(r, zx_native_closure(r, promise_reaction, NULL, 0),
-                          reaction, 3);
-    task->promise = zx_promise_new(r);
-    defer_task(r, task, source);
-    return task->promise;
-  }
-  ZxValue reaction[] = {source, fulfilled, rejected};
-  return zx_async_call(r, zx_native_closure(r, promise_reaction, NULL, 0),
-                       reaction, 3);
-}
-
-int zx_awaitable_settle(ZxRuntime *r, ZxValue awaitable, ZxValue value,
-                        int failed) {
-  if (zx_promise_settled(awaitable)) {
-    return 0;
-  }
-  settle_exact(r, awaitable, value, !failed);
-  return 1;
 }
 
 /* An error that leaves a reaction belongs to an awaitable nobody has. */
@@ -917,15 +703,6 @@ void zx_awaitable_parent_set(ZxRuntime *r, ZxValue parent) {
   *slot = parent;
 }
 
-/* Code of a module with its own setting brings its own rules for "then". */
-static int plain_awaits(ZxRuntime *r) {
-  Async *async = r->async;
-  ZxValue *slot = async && async->parents.type != ZX_VOID && r->frame
-                      ? parent_slot(r, r->frame)
-                      : NULL;
-  return slot && slot->type != ZX_VOID;
-}
-
 /* A module without its own setting looks where its caller looks, so a helper
  * shows an awaitable to each language as that language sees it. */
 ZxValue zx_awaitable_parent(ZxRuntime *r) {
@@ -967,7 +744,7 @@ int zx_async_pending(ZxRuntime *r) {
   if (async->ready || async->delays || (async->hooks && async->tasks)) {
     return 1;
   }
-  /* A registered .then handler alone cannot make progress or keep the
+  /* A registered reaction alone cannot make progress or keep the
    * process alive. Settlement moves it to the runnable queue as usual. */
   for (Task *task = async->tasks; task; task = task->next) {
     if (task->state != TASK_DEFERRED) {

@@ -4,6 +4,10 @@
 #include "execution_profile.h"
 #endif
 
+/* How many fibers can run inside each other. Every one has a stack of its own,
+   so endless recursion would take memory until none is left. */
+enum { ZX_FIBER_NESTING = 10000 };
+
 #ifndef ZX_FIBER_STACK_BYTES
 #define ZX_FIBER_STACK_BYTES (2u << 20)
 #endif
@@ -56,6 +60,13 @@ static _Thread_local ZxFiber *running;
 
 void zx_call_on_thread_stack(void (*function)(void *), void *argument);
 
+/* Call before starting or resuming a fiber, while nothing has changed yet. */
+void zx_fiber_check_nesting(ZxRuntime *r) {
+  if (running && running->nesting >= ZX_FIBER_NESTING) {
+    zx_depth_error(r);
+  }
+}
+
 void zx_fiber_resume(ZxRuntime *r, ZxFiber *fiber, void (*entry)(void)) {
   if (!fiber->context.saved) {
     zx_context_create(&fiber->context, ZX_FIBER_STACK_BYTES, 1u << 14, entry);
@@ -63,6 +74,7 @@ void zx_fiber_resume(ZxRuntime *r, ZxFiber *fiber, void (*entry)(void)) {
     fiber->memory_bytes = ZX_MEMORY_FIBER_STACK;
   }
   ZxFiber *parent = running;
+  fiber->nesting = parent ? parent->nesting + 1 : 1;
   swap_execution(r, fiber);
   running = fiber;
   zx_context_switch(&fiber->caller, fiber->context.saved);
@@ -220,6 +232,7 @@ ZxValue zx_fiber_value_resume(ZxRuntime *r, ZxValue fiber, ZxValue value) {
   if (f->state != FIBER_SUSPENDED) {
     zx_error("only a suspended fiber can be resumed");
   }
+  zx_fiber_check_nesting(r);
   ValueFiber *resumer = value_current;
   if (resumer) {
     resumer->state = FIBER_NORMAL;

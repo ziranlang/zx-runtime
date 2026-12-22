@@ -32,10 +32,12 @@ typedef struct {
   uint32_t memory_stack, memory_limit, memory_bytes;
   uint32_t profile_span;
   ZxThreadCall *thread_call;
+  unsigned nesting;
 } ZxFiber;
 
 void zx_fiber_resume(ZxRuntime *, ZxFiber *, void (*entry)(void));
 void zx_fiber_yield(ZxFiber *);
+void zx_fiber_check_nesting(ZxRuntime *);
 void zx_fiber_mark(const ZxFiber *, void (*mark)(ZxValue));
 void zx_fiber_dispose(ZxFiber *);
 #endif

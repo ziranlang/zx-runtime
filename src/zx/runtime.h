@@ -81,10 +81,10 @@ static inline unsigned zx_builtin_arity(unsigned id) {
       id == ZX_BUILTIN_MONITOR_BOUNDS || id == ZX_BUILTIN_REQUEST_CLOSE ||
       id == ZX_BUILTIN_CLOSE || id == ZX_BUILTIN_UI_CAPABILITIES ||
       id == ZX_BUILTIN_HOST_LOCALE || id == ZX_BUILTIN_DOCUMENT ||
-      id == ZX_BUILTIN_PROMISE_WITH_RESOLVERS || id == ZX_BUILTIN_TASK_PROMISE ||
-      id == ZX_BUILTIN_RANDOM || id == ZX_BUILTIN_ARRAY_OF ||
-      id == ZX_BUILTIN_DOM_PARSER || id == ZX_BUILTIN_C_CLOCK ||
-      id == ZX_BUILTIN_TEMPORAL || id == ZX_BUILTIN_CREATE_REALM) {
+      id == ZX_BUILTIN_TASK_AWAITABLE || id == ZX_BUILTIN_RANDOM ||
+      id == ZX_BUILTIN_ARRAY_OF || id == ZX_BUILTIN_DOM_PARSER ||
+      id == ZX_BUILTIN_C_CLOCK || id == ZX_BUILTIN_TEMPORAL ||
+      id == ZX_BUILTIN_CREATE_REALM) {
     return 0;
   }
   if (id == ZX_BUILTIN_WINDOW_BOUNDS || id == ZX_BUILTIN_ASYNC_RUN) {
@@ -729,11 +729,6 @@ int zx_context_call(ZxRuntime *, ZxValue context, ZxValue callback,
                     const ZxValue *args, size_t count, ZxValue *result);
 #ifndef ZX_NO_ASYNC
 extern const ZxClass zx_promise_class;
-ZxValue zx_promise_combine(ZxRuntime *, int, ZxValue);
-ZxValue zx_promise_react(ZxRuntime *, ZxValue, ZxValue, ZxValue);
-int zx_intrinsic_promise_constructor(ZxRuntime *, ZxValue);
-int zx_promise_resolver(ZxRuntime *, ZxValue);
-int zx_promise_thenable(ZxRuntime *, ZxValue value, ZxValue *then);
 #endif
 ZxValue zx_call_receiver(ZxRuntime *, ZxValue fn, ZxValue receiver,
                          const ZxValue *, size_t);

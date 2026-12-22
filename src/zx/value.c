@@ -1499,7 +1499,6 @@ static ZxValue reflection_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue object_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue builtin_call(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue mapping_builtin(ZxRuntime *, const ZxValue *, size_t);
-static void disposal_prototype(ZxRuntime *, int, ZxValue);
 #include "date.h"
 
 /* Intrinsics belong to a runtime. GetPrototypeOf and constructor.prototype
@@ -1510,10 +1509,6 @@ static ZxValue intrinsic_prototype(ZxRuntime *r, ZxValue key) {
   }
   ZxValue prototype = raw_field(r, r->prototypes, key);
   if (prototype.type == ZX_VOID) {
-    if (named(key, "PromiseConstructor")) {
-      intrinsic_prototype(r, zx_utf8(r, "Promise"));
-      return raw_field(r, r->prototypes, key);
-    }
     if (named(key, "ShadowRealmConstructor")) {
       return shadow_intrinsic(r);
     }
@@ -1535,9 +1530,6 @@ static ZxValue intrinsic_prototype(ZxRuntime *r, ZxValue key) {
     put_field(r, r->prototypes, key, prototype);
     if (named(key, "Iterator") || named(key, "IteratorConstructor")) {
       prototype = iterator_intrinsic(r, key, prototype);
-    } else if (named(key, "DisposableStack") || named(key, "AsyncDisposableStack")) {
-      initialize_prototype(r, key, prototype);
-      disposal_prototype(r, named(key, "AsyncDisposableStack"), prototype);
     } else {
       initialize_prototype(r, key, prototype);
     }
@@ -1548,8 +1540,6 @@ static ZxValue intrinsic_prototype(ZxRuntime *r, ZxValue key) {
 ZxValue zx_function_constructor(ZxRuntime *r) {
   return intrinsic_prototype(r, zx_utf8(r, "Function")).heap->items[0];
 }
-
-#include "disposal.h"
 
 static ZxValue object_prototype(ZxRuntime *r, ZxValue value) {
   if (value.type == ZX_VOID || value.type == ZX_NULL) {
@@ -2478,9 +2468,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   }
 #ifndef ZX_NO_ASYNC
   if (id == ZX_BUILTIN_ASYNC_GET || id == ZX_BUILTIN_ASYNC_RUN ||
-      id == ZX_BUILTIN_DELAY || id == ZX_BUILTIN_ARRAY_FROM_ASYNC ||
-      (id >= ZX_BUILTIN_PROMISE && id <= ZX_BUILTIN_TASK_PROMISE) ||
-      (id >= ZX_BUILTIN_PROMISE_ALL && id <= ZX_BUILTIN_PROMISE_TRY)) {
+      id == ZX_BUILTIN_DELAY || id == ZX_BUILTIN_AWAITABLE_INFO ||
+      id == ZX_BUILTIN_TASK_AWAITABLE) {
     return zx_promise_builtin(r, id, args, n);
   }
 #endif
@@ -2599,9 +2588,6 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   if (id == ZX_BUILTIN_GLOBAL_NAN || id == ZX_BUILTIN_GLOBAL_FINITE) {
     double x = n ? property_number(r, args[0]) : NAN;
     return zx_boolean(id == ZX_BUILTIN_GLOBAL_NAN ? isnan(x) : isfinite(x));
-  }
-  if (id == ZX_BUILTIN_DISPOSABLE_STACK || id == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK) {
-    property_error(r, "disposable stack constructor requires new");
   }
   if (id == ZX_BUILTIN_FUNCTION_WRAP) {
     if (n != 4 || args[0].type != ZX_FUNCTION ||
@@ -3422,9 +3408,6 @@ ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
 #include "collections.h"
 #include "iterators.h"
 #include "mapping.h"
-#ifndef ZX_NO_ASYNC
-#include "promise_methods.h"
-#endif
 #include "object_ops.h"
 #include "reflection.h"
 #include "realm.h"

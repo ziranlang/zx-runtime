@@ -701,11 +701,11 @@ static int is_constructor(ZxRuntime *r, ZxValue fn) {
     return 1;
   }
 #endif
-  return entry == promise_constructor || entry == construct_numeric ||
-         entry == abstract_typed_array || entry == empty_function ||
-         entry == standalone_function || entry == dynamic_function_constructor ||
-         entry == r->function_constructor || entry == iterator_constructor ||
-         entry == shadow_constructor || entry == temporal_construct ||
+  return entry == construct_numeric || entry == abstract_typed_array ||
+         entry == empty_function || entry == standalone_function ||
+         entry == dynamic_function_constructor || entry == r->function_constructor ||
+         entry == iterator_constructor || entry == shadow_constructor ||
+         entry == temporal_construct ||
          (r->host_constructor && r->host_constructor(entry));
 }
 
@@ -1053,12 +1053,6 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
         target.heap->builtin == ZX_BUILTIN_SYMBOL) {
       property_error(r, "cannot construct a BigInt or Symbol");
     }
-    /* Check the executor before a possibly observable newTarget.prototype read. */
-    int promise = target.heap->builtin == ZX_BUILTIN_PROMISE ||
-                  native_function_is(r, target, promise_constructor);
-    if (promise && (!arg.heap->length || arg.heap->items[0].type != ZX_FUNCTION)) {
-      property_error(r, "Promise needs an executor");
-    }
     /* These argument checks precede GetPrototypeFromConstructor. */
     collection_input(r, target.heap->builtin, arg.heap->items, arg.heap->length);
     /* BoundFunction.[[Construct]] prepends the captured arguments, ignores
@@ -1141,8 +1135,6 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
       ZxValue intrinsics = realm.heap->items[1];
       if (function_ctor) {
         prototype = read_field(r, intrinsics, "Function");
-      } else if (promise) {
-        prototype = read_field(r, intrinsics, "Promise");
       } else if (native_function_is(r, target, iterator_constructor)) {
         prototype = read_field(r, intrinsics, "Iterator");
       } else if (native_function_is(r, target, construct_numeric)) {
@@ -1173,21 +1165,18 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
       r->roots = roots.parent;
       return receiver;
     }
-    ZxValue result =
-        invoke_with_context(r, target, receiver, arg.heap->items,
-                            promise ? 1 : arg.heap->length, constructor, 0);
+    ZxValue result = invoke_with_context(r, target, receiver, arg.heap->items,
+                                         arg.heap->length, constructor, 0);
     if (native_function_is(r, target, construct_numeric) && proxy_object(prototype)) {
       result.heap->items[1] = prototype;
     }
-    if ((promise || !equal(target, constructor)) && proxy_object(prototype) &&
+    if (!equal(target, constructor) && proxy_object(prototype) &&
         proxy_object(result) &&
         (target.heap->builtin == ZX_BUILTIN_ARRAY ||
          (target.heap->builtin >= ZX_BUILTIN_MAP &&
           target.heap->builtin <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
          target.heap->builtin == ZX_BUILTIN_REGEXP ||
-         target.heap->builtin == ZX_BUILTIN_DATE || promise ||
-         target.heap->builtin == ZX_BUILTIN_DISPOSABLE_STACK ||
-         target.heap->builtin == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK ||
+         target.heap->builtin == ZX_BUILTIN_DATE ||
          ZX_ERROR_CONSTRUCTOR(target.heap->builtin) || function_ctor ||
          native_function_is(r, target, temporal_construct))) {
       if (!set_parent(r, result, prototype)) {
@@ -1555,31 +1544,6 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
       save_state(r, proto, tag, (PropertyState){.flags = PROP_CONFIG});
       return;
     }
-  }
-  if (named(name, "Promise")) {
-    /* Keep the binding independent of writes to Promise.prototype.constructor.
-     * Older ZX images still invoke builtin 58 directly to construct a promise. */
-    ZxValue fields = function_fields(r, zx_builtin(r, ZX_BUILTIN_PROMISE), 1);
-    ZxValue ctor = zx_native_closure(r, promise_constructor, &fields, 1);
-    ctor.heap->function_properties = ctor.heap->items;
-    builtin_field(r, fields, "prototype", proto, 0);
-    builtin_field(r, proto, "constructor", ctor, method);
-    put_field(r, r->prototypes, zx_utf8(r, "PromiseConstructor"), ctor);
-#ifndef ZX_NO_ASYNC
-    const char *names[] = {"then", "catch", "finally"};
-    for (size_t i = 0; i < 3; i++) {
-      ZxValue key = zx_utf8(r, names[i]);
-      ZxValue fn = zx_native_closure(r, promise_method, &key, 1);
-      ZxValue fields = function_fields(r, fn, 1);
-      builtin_field(r, fields, "length", zx_number(i ? 1 : 2), PROP_CONFIG);
-      builtin_field(r, fields, "name", key, PROP_CONFIG);
-      builtin_field(r, proto, names[i], fn, method);
-    }
-    ZxValue tag = well_known_key(r, "toStringTag");
-    put_field(r, proto, tag, name);
-    save_state(r, proto, tag, (PropertyState){.flags = PROP_CONFIG});
-#endif
-    return;
   }
   if (named(name, "Error")) {
     builtin_field(r, proto, "toString",
