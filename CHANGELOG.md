@@ -3,10 +3,12 @@
 ## [Unreleased]
 
 - The set operations of `Set`, `Map.groupBy` and `getOrInsert` are gone from the runner; `ziran/javascript/collections` has them.
+- `BOXED_VALUE`, `KEY_DESCRIPTION` and `DIGITS` read a wrapped value, a unique key's description and a big integer's digits. The runner keeps no `Boolean`, `Symbol` or `BigInt` method except `BigInt.prototype.toLocaleString`.
 - `zx_async_stuck` tells a host that nothing in the program can continue its waiting bodies; `zx_async_check_root` ends such a program with an error.
 - A refused image says what to do: update the app or build it again. The exact fault follows.
 - `STATE_SET` can make an object with a parent and a state, much faster than three calls.
 - The rules for Python dictionaries are gone from the runner; `ziran/python/dictionary` has them. `TEXT_HASH` and `TABLE_CHANGES` are new.
+- Run the typed operations `floor`, `ceil`, `trunc` and `sqrt`.
 - `Temporal` is gone from the runner; `ziran/javascript/temporal` supplies it.
 - `Date` is gone from the runner; `ziran/javascript/date` supplies it. `LOCAL_TIME` can give one part, such as the zone.
 - Naming the local time zone no longer leaks memory.

@@ -326,17 +326,3 @@ static ZxValue big_binary(ZxRuntime *r, unsigned op, ZxValue left, ZxValue right
 
 static ZxValue big_locale(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
-static ZxValue big_method(ZxRuntime *r, ZxValue receiver, ZxValue key,
-                          const ZxValue *args, size_t n) {
-  if (named(key, "valueOf")) {
-    return receiver;
-  }
-  if (named(key, "toLocaleString")) {
-    return big_locale(r, receiver, args, n);
-  }
-  double base = !n || args[0].type == ZX_VOID ? 10 : trunc(property_number(r, args[0]));
-  if (!(base >= 2 && base <= 36)) {
-    zx_throw_error(r, ZX_BUILTIN_RANGE_ERROR, "invalid BigInt radix");
-  }
-  return big_text(r, big_data(receiver), (unsigned)base);
-}

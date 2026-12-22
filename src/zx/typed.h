@@ -128,6 +128,14 @@ static inline double zx_float_operation(unsigned type, unsigned op, double x,
       return fmodf(a, b);
     case ZX01_NEG:
       return -a;
+    case ZX01_FLOOR:
+      return floorf(a);
+    case ZX01_CEIL:
+      return ceilf(a);
+    case ZX01_TRUNC:
+      return truncf(a);
+    case ZX01_SQRT:
+      return sqrtf(a);
     }
   } else {
     switch (op) {
@@ -143,6 +151,14 @@ static inline double zx_float_operation(unsigned type, unsigned op, double x,
       return fmod(x, y);
     case ZX01_NEG:
       return -x;
+    case ZX01_FLOOR:
+      return floor(x);
+    case ZX01_CEIL:
+      return ceil(x);
+    case ZX01_TRUNC:
+      return trunc(x);
+    case ZX01_SQRT:
+      return sqrt(x);
     }
   }
   zx_error("invalid float operation");

@@ -1312,10 +1312,10 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
         type = ZX01_I32;
       } else if (type == ZX01_F32 || type == ZX01_F64) {
         if (!(v3 == ZX01_ADD || v3 == ZX01_SUB || v3 == ZX01_MUL || v3 == ZX01_DIV ||
-              v3 == ZX01_FREM || v3 == ZX01_NEG)) {
+              v3 == ZX01_FREM || v3 == ZX01_NEG || ZX01_FLOAT_UNARY(v3))) {
           return 0;
         }
-        unary = v3 == ZX01_NEG;
+        unary = v3 == ZX01_NEG || ZX01_FLOAT_UNARY(v3);
       } else {
         return 0;
       }
