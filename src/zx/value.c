@@ -1047,6 +1047,8 @@ static ZxValue state_get(ZxValue, ZxValue);
 static ZxValue exotic_state(ZxValue);
 static void exotic_revoke(ZxValue);
 static ZxValue intl_namespace(ZxRuntime *);
+static ZxValue pattern_compile(ZxRuntime *, const ZxValue *, size_t);
+static ZxValue pattern_match(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue regexp_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue regexp_call(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue regexp_fields(ZxValue);
@@ -2355,6 +2357,10 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
                             zx_array(r, args[2].heap->items, args[2].heap->length)};
       return zx_native_closure(r, call_bound_function, captures, 3);
     }
+    case ZX_BUILTIN_PATTERN_COMPILE:
+      return pattern_compile(r, args, n);
+    case ZX_BUILTIN_PATTERN_MATCH:
+      return pattern_match(r, args, n);
     case ZX_BUILTIN_METHOD_DEFINE:
       return method_define(r, args, n);
     default:
@@ -3472,6 +3478,7 @@ ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
 #include "shadow_realm.h"
 #include "module_import.h"
 #include "intl.h"
+#include "pattern.h"
 #include "regexp.h"
 #include "locale_number.h"
 
