@@ -87,7 +87,7 @@ static unsigned char parameter01(uint32_t type) {
   case ZX01_NULL_VALUE:
     return ZX_NULL;
   default:
-    zx_error("ZX01 unsupported parameter type %u", type);
+    refuse_image(IMAGE_UNCLEAR, "ZX01 unsupported parameter type %u", type);
   }
   return 255;
 }
@@ -140,7 +140,7 @@ typedef struct {
 static uint32_t vector01(Reader *in, uint32_t width) {
   uint32_t n = word(in);
   if (n > (in->length - in->at) / width) {
-    zx_error("ZX01 truncated vector at byte %zu", in->at - 4);
+    refuse_image(IMAGE_UNCLEAR, "ZX01 truncated vector at byte %zu", in->at - 4);
   }
   return n;
 }
@@ -153,7 +153,16 @@ static int trusted01;
 
 static void require01(Reader *in, int ok, const char *message) {
   if (!ok && !trusted01) {
-    zx_error("ZX01 %s at byte %zu", message, in->at);
+    refuse_image(IMAGE_UNCLEAR, "ZX01 %s at byte %zu", message, in->at);
+  }
+}
+
+/* A number below LIMIT was in use once; its slot is never given away again. */
+static void require_kept01(Reader *in, int ok, uint32_t number, uint32_t limit,
+                           const char *message) {
+  if (!ok && !trusted01) {
+    refuse_image(number < limit ? IMAGE_OLDER : IMAGE_UNCLEAR, "ZX01 %s at byte %zu",
+                 message, in->at);
   }
 }
 
@@ -162,7 +171,8 @@ static void require01(Reader *in, int ok, const char *message) {
 static inline void instruction01(Reader *in, Zx01Instruction *item) {
   size_t span = zx01_decode_instruction(in->data + in->at, in->length - in->at, item);
   if (!span) {
-    zx_error("ZX01 invalid instruction encoding at byte %zu", in->at);
+    refuse_image(IMAGE_UNCLEAR, "ZX01 invalid instruction encoding at byte %zu",
+                 in->at);
   }
   in->at += span;
 }
@@ -171,7 +181,7 @@ static Zx01Block block01(Reader *in) {
   Zx01Block block;
   size_t span = zx01_decode_block(in->data + in->at, in->length - in->at, &block);
   if (!span) {
-    zx_error("ZX01 invalid block encoding at byte %zu", in->at);
+    refuse_image(IMAGE_UNCLEAR, "ZX01 invalid block encoding at byte %zu", in->at);
   }
   in->at += span;
   return block;
@@ -180,7 +190,7 @@ static Zx01Block block01(Reader *in) {
 static void pad01(Reader *in) {
   while (in->at & 3) {
     if (in->at >= in->length || in->data[in->at++] != 0) {
-      zx_error("ZX01 invalid block padding at byte %zu", in->at);
+      refuse_image(IMAGE_UNCLEAR, "ZX01 invalid block padding at byte %zu", in->at);
     }
   }
 }
@@ -190,7 +200,7 @@ static void pad01(Reader *in) {
 static size_t function_limit01(Reader *in, size_t start, uint32_t length) {
   if (length < 24 || (length & 3) || start > in->length ||
       length > in->length - start) {
-    zx_error("ZX01 invalid function length at byte %zu", start - 4);
+    refuse_image(IMAGE_UNCLEAR, "ZX01 invalid function length at byte %zu", start - 4);
   }
   return start + length;
 }
@@ -204,7 +214,7 @@ static Reader resident_body01(const unsigned char *data, size_t size, size_t bod
 
 static void function_end01(Reader *in) {
   if (in->at != in->length) {
-    zx_error("ZX01 function length mismatch at byte %zu", in->at);
+    refuse_image(IMAGE_UNCLEAR, "ZX01 function length mismatch at byte %zu", in->at);
   }
 }
 
@@ -270,7 +280,7 @@ static ZxSsaDominator *dominators01(Decode01 *d) {
   ZxSsaDominator *dom = zx_ssa_dominators(blocks, d->blocks, &error);
   free(blocks);
   if (!dom) {
-    zx_error("ZX01 %s at byte %zu", error, d->in->at);
+    refuse_image(IMAGE_UNCLEAR, "ZX01 %s at byte %zu", error, d->in->at);
   }
   return dom;
 }
@@ -544,7 +554,8 @@ static void primitive01(Decode01 *d, uint32_t *a, uint32_t n, Value01 *v) {
   v->known = zx01_intrinsic_type(op, n > 1 ? a[1] : 0);
   switch (op) {
   case ZX_OP_GUARDED: {
-    require01(in, a[1] == ZX_GUARD_ITER_VALUE, "unknown or retired guard selector");
+    require_kept01(in, a[1] == ZX_GUARD_ITER_VALUE, a[1], ZX_GUARD_RIGHT_SHIFT + 1,
+                   "unknown or retired guard selector");
     require01(in, n == 4, "invalid guarded operation");
     break;
   }
@@ -555,7 +566,8 @@ static void primitive01(Decode01 *d, uint32_t *a, uint32_t n, Value01 *v) {
     require01(in, a[1] <= 3, "invalid unary selector");
     break;
   case ZX_OP_BUILTIN:
-    require01(in, zx_wire_builtin_valid(a[1]), "invalid builtin");
+    require_kept01(in, zx_wire_builtin_valid(a[1]), a[1], ZX_BUILTIN_COUNT,
+                   "invalid builtin");
     break;
   case ZX_OP_OBJECT:
   case ZX_OP_SPREAD_ARRAY:
@@ -999,8 +1011,9 @@ static void decode_op01(Decode01 *d, int last) {
         i++;
       }
       if (set || i == m->export_count) {
-        zx_error("ZX01 private global %u.%u from module %u (write=%d)", a[0], a[1],
-                 d->fn->module, set);
+        refuse_image(IMAGE_UNCLEAR,
+                     "ZX01 private global %u.%u from module %u (write=%d)", a[0], a[1],
+                     d->fn->module, set);
       }
     }
     out = emit01(d, set ? ZX_OP_GLOBAL_SET : ZX_OP_GLOBAL_GET, 3);
@@ -1141,7 +1154,7 @@ static void decode_op01(Decode01 *d, int last) {
     emit01(d, ZX_OP_THROW, 1)[0] = VALUE(0, DYN).slot;
     break;
   default:
-    zx_error("ZX01 unsupported opcode %u at byte %zu", op, in->at);
+    refuse_image(IMAGE_UNCLEAR, "ZX01 unsupported opcode %u at byte %zu", op, in->at);
   }
 #undef SHAPE
 #undef VALUE
@@ -1752,15 +1765,20 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   in->at = 4;
   uint32_t rev = word(in);
   if (rev != ZX_IMAGE_VERSION && rev != ZX_IMAGE_REV_TYPES && !trusted01) {
-    zx_error("ZX01 made by a newer version, or damaged (image revision %u) at byte %zu",
-             (unsigned)rev, in->at);
+    refuse_image(
+        IMAGE_NEWER,
+        "ZX01 made by a newer version, or damaged (image revision %u) at byte %zu",
+        (unsigned)rev, in->at);
   }
   if (layout) {
     layout->version = rev;
   }
   require01(in, word(in) == in->length, "size mismatch");
-  if (word(in) != ZX01_FEATURES) {
-    zx_error("ZX01 unsupported features at byte 12");
+  uint32_t features = word(in);
+  if (features != ZX01_FEATURES) {
+    /* Every feature so far was added to those before it. */
+    refuse_image(features & ~ZX01_FEATURES ? IMAGE_NEWER : IMAGE_OLDER,
+                 "ZX01 unsupported features at byte 12");
   }
   ZxProgram *p = &r->program;
   if (lazy) {
@@ -1796,7 +1814,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
         Zx01Text wire;
         size_t span = zx01_decode_text(in->data + in->at, in->length - in->at, &wire);
         if (!span) {
-          zx_error("ZX01 invalid text encoding at byte %zu", in->at);
+          refuse_image(IMAGE_UNCLEAR, "ZX01 invalid text encoding at byte %zu", in->at);
         }
         wire_texts[i] = wire;
         in->at += span;
@@ -1834,7 +1852,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   if (!descriptors_ok) {
     const char *error = descriptors.error;
     zx_descriptors_dispose(&descriptors);
-    zx_error("ZX01 %s at byte %zu", error, in->at);
+    refuse_image(IMAGE_UNCLEAR, "ZX01 %s at byte %zu", error, in->at);
   }
   p->descriptor_count = descriptors.count;
   p->descriptor_words = descriptors.words;
@@ -1853,7 +1871,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   if (!capabilities_ok) {
     const char *error = capabilities.error;
     zx_capabilities_dispose(&capabilities);
-    zx_error("ZX01 %s at byte %zu", error, in->at);
+    refuse_image(IMAGE_UNCLEAR, "ZX01 %s at byte %zu", error, in->at);
   }
   uint32_t import_count = capabilities.count;
   Binding01 *imports = alloc(import_count, sizeof *imports);

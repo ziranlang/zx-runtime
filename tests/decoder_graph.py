@@ -95,8 +95,8 @@ def main():
                        cwd=ROOT, check=True)
         result = subprocess.run([str(reader), str(rejection), '--resident-decode'],
                                 capture_output=True, timeout=30)
-        assert result.returncode == 1 and result.stderr == (
-            b'ziran: ZX01 unknown or retired guard selector at byte 199\n'), result.stderr
+        assert result.returncode == 1 and result.stderr.endswith(
+            b'(ZX01 unknown or retired guard selector at byte 199)\n'), result.stderr
         print('PASS existing rejection diagnostic unchanged; decoder scratch released')
     finally:
         image.unlink()

@@ -3,7 +3,9 @@
 #include "opcodes.h"
 #include "runtime.h"
 #include <limits.h>
+#include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,9 +25,47 @@ static void *alloc(size_t n, size_t width) {
   return p;
 }
 
+/* What is known about the age of an image that this runner refuses. */
+typedef enum { IMAGE_OLDER, IMAGE_NEWER, IMAGE_UNCLEAR } ImageAge;
+
+/* Says what the person who opens the app can do. The exact fault follows, and the
+ * file is only called older when it uses something that has been retired: any other
+ * fault can mean real damage. */
+static _Noreturn void refuse_image(ImageAge age, const char *format, ...) {
+  static const char *const advice[] = {
+      [IMAGE_OLDER] =
+          "this app was built with an older Ziran. Update the app, or build "
+          "it again with ziran build",
+      [IMAGE_NEWER] = "this app was built with a newer Ziran, or its file is damaged. "
+                      "Update Ziran, or get the app again",
+      [IMAGE_UNCLEAR] =
+          "this app's file is damaged, or it was built with another Ziran. "
+          "Update the app, or build it again with ziran build",
+  };
+  char fault[256];
+  va_list arguments;
+  va_start(arguments, format);
+  vsnprintf(fault, sizeof fault, format, arguments);
+  va_end(arguments);
+  zx_error("%s (%s)", advice[age], fault);
+}
+
+static void check_magic(const unsigned char *bytes, size_t size) {
+  if (zx_image_has_magic(bytes, size)) {
+    return;
+  }
+  if (size < 4 || memcmp(bytes, ZX_IMAGE_MAGIC, 2)) {
+    zx_error("this file is not a Ziran app (expected a ZX01 image)");
+  }
+  if (!memcmp(bytes, ZX_IMAGE_MAGIC, 4)) {
+    refuse_image(IMAGE_UNCLEAR, "truncated ZX image");
+  }
+  refuse_image(IMAGE_UNCLEAR, "expected a ZX01 image, rebuild from source");
+}
+
 static uint32_t word(Reader *r) {
   if (r->length - r->at < 4) {
-    zx_error("truncated ZX image");
+    refuse_image(IMAGE_UNCLEAR, "truncated ZX image");
   }
   const unsigned char *p = r->data + r->at;
   r->at += 4;
@@ -52,9 +92,7 @@ void zx_load_image(ZxRuntime *r, const unsigned char *bytes, size_t size,
   if (layout) {
     *layout = (ZxImageLayout){0};
   }
-  if (!zx_image_has_magic(bytes, size)) {
-    zx_error("expected a ZX01 image, rebuild from source");
-  }
+  check_magic(bytes, size);
   trusted01 = 0;
   load01(r, &in, layout, bindings, 0);
 }
@@ -64,9 +102,7 @@ static void load_resident(ZxRuntime *r, const unsigned char *bytes, size_t size,
   if (r->heap || r->program.modules) {
     zx_error("runtime already has a program");
   }
-  if (!zx_image_has_magic(bytes, size)) {
-    zx_error("expected a ZX01 image, rebuild from source");
-  }
+  check_magic(bytes, size);
   Reader in = {bytes, size, 0};
   trusted01 = trusted;
   load01(r, &in, NULL, bindings, 1);
