@@ -6,16 +6,35 @@
  * them; a runner over another matcher may not. */
 enum { PATTERN_CASELESS = 1, PATTERN_CODE_POINTS = 2 };
 
-enum { PATTERN_AT_START = 1, PATTERN_FROM_ZERO = 2 };
+enum {
+  PATTERN_AT_START = 1,
+  PATTERN_FROM_ZERO = 2,
+  PATTERN_TEXTS = 4,
+  PATTERN_ALL = 8,
+  PATTERN_WHETHER = 16
+};
 
 typedef struct {
   pcre2_code *code;
   pcre2_match_data *match;
+  pcre2_match_context *context; /* Only for a pattern with callouts. */
   uint32_t options, groups;
 } Pattern;
 
+static int pattern_callout(pcre2_callout_block *, void *);
+
+static int pattern_has_callouts(const ZxHeap *text) {
+  for (size_t i = 0; i + 2 < text->length; i++) {
+    if (text->text[i] == '(' && text->text[i + 1] == '?' && text->text[i + 2] == 'C') {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void pattern_free(void *p) {
   Pattern *pattern = p;
+  pcre2_match_context_free(pattern->context);
   pcre2_match_data_free(pattern->match);
   pcre2_code_free(pattern->code);
   free(pattern);
@@ -61,8 +80,12 @@ static ZxValue pattern_compile(ZxRuntime *r, const ZxValue *args, size_t n) {
   }
   Pattern *pattern = allocate(sizeof *pattern);
   *pattern =
-      (Pattern){code, pcre2_match_data_create_from_pattern(code, NULL), given, 0};
-  if (!pattern->match) {
+      (Pattern){code, pcre2_match_data_create_from_pattern(code, NULL), NULL, given, 0};
+  int callouts = pattern_has_callouts(args[0].heap);
+  if (callouts) {
+    pattern->context = pcre2_match_context_create(NULL);
+  }
+  if (!pattern->match || (callouts && !pattern->context)) {
     pattern_free(pattern);
     zx_error("cannot allocate a pattern");
   }
@@ -124,46 +147,126 @@ static int pattern_callout(pcre2_callout_block *block, void *data) {
   return 0;
 }
 
+/* Finds the next match at or after SUBJECT's start in TEXT: 1, 0 without one, or
+ * the engine's error. Its offsets are in the pattern's match data. */
+static int pattern_next(Pattern *pattern, ZxValue text, PatternSubject *subject,
+                        int from_zero) {
+  if (pattern->context) {
+    pcre2_set_callout(pattern->context, pattern_callout, subject);
+  }
+  int found = pcre2_match(pattern->code, text.heap->text, text.heap->length,
+                          from_zero ? 0 : subject->start,
+                          subject->anchored && !from_zero ? PCRE2_ANCHORED : 0,
+                          pattern->match, pattern->context);
+  return found == PCRE2_ERROR_NOMATCH ? 0 : found < 0 ? found : 1;
+}
+
+/* The offsets of every match from SUBJECT's start on, one after the other. */
+static ZxValue pattern_all(ZxRuntime *r, Pattern *pattern, ZxValue text,
+                           PatternSubject *subject, int from_zero) {
+  const PCRE2_SIZE *pairs = pcre2_get_ovector_pointer(pattern->match);
+  const ZxHeap *units = subject->text.heap;
+  size_t count = 2 * ((size_t)pattern->groups + 1), used = 0, capacity = 0;
+  double *offsets = NULL;
+  int found;
+  while ((found = pattern_next(pattern, text, subject, from_zero)) > 0) {
+    if (used + count > capacity) {
+      capacity = capacity ? 2 * capacity : 16 * count;
+      double *more = realloc(offsets, capacity * sizeof *more);
+      if (!more) {
+        free(offsets);
+        zx_error("cannot allocate pattern matches");
+      }
+      offsets = more;
+    }
+    for (size_t i = 0; i < count; i++) {
+      offsets[used++] = pairs[i] == PCRE2_UNSET ? -1 : (double)pairs[i];
+    }
+    subject->start = pairs[1];
+    if (pairs[1] == pairs[0]) {
+      /* After an empty match, go on behind the next character. */
+      int pair = pattern->options & PATTERN_CODE_POINTS &&
+                 zx_text_pair_at(units->text, units->length, pairs[1]);
+      subject->start += pair ? 2 : 1;
+    }
+    if (subject->start > units->length) {
+      found = 0;
+      break;
+    }
+  }
+  if (found < 0) {
+    free(offsets);
+    zx_error("pattern match failed (%d)", found);
+  }
+  ZxValue result = heap(r, ZX_ARRAY, used);
+  for (size_t i = 0; i < used; i++) {
+    result.heap->items[i] = zx_number(offsets[i]);
+  }
+  free(offsets);
+  return result;
+}
+
 static ZxValue pattern_match(ZxRuntime *r, const ZxValue *args, size_t n) {
   Pattern *pattern = n == 4 ? zx_userdata_data(args[0], &pattern_class) : NULL;
   if (!pattern || args[1].type != ZX_STRING ||
-      !pattern_integer(args[2], 9007199254740992.) || !pattern_integer(args[3], 4)) {
+      !pattern_integer(args[2], 9007199254740992.) || !pattern_integer(args[3], 32)) {
     zx_error("PATTERN_MATCH takes a pattern, a text, a start and option bits");
   }
-  ZxValue text = args[1];
-  if (args[2].number > text.heap->length) {
-    return zx_null();
-  }
   unsigned mode = (unsigned)args[3].number;
-  int anchored = mode & PATTERN_AT_START, from_zero = mode & PATTERN_FROM_ZERO;
-  PatternSubject subject = {text, (size_t)args[2].number, anchored};
-  if (pattern->options & PATTERN_CODE_POINTS) {
+  int from_zero = mode & PATTERN_FROM_ZERO, all = mode & PATTERN_ALL;
+  if (args[2].number > args[1].heap->length) {
+    return all                      ? zx_array(r, NULL, 0)
+           : mode & PATTERN_WHETHER ? zx_boolean(0)
+                                    : zx_null();
+  }
+  PatternSubject subject = {args[1], (size_t)args[2].number, mode & PATTERN_AT_START};
+  /* What PCRE2 reads: without lone surrogates for a pattern of code points. */
+  ZxValue held[] = {args[1], zx_void()};
+  int points = pattern->options & PATTERN_CODE_POINTS;
+  if (points) {
     if (subject.start &&
-        zx_text_pair_at(text.heap->text, text.heap->length, subject.start - 1)) {
+        zx_text_pair_at(held[0].heap->text, held[0].heap->length, subject.start - 1)) {
       zx_error("PATTERN_MATCH starts inside a surrogate pair");
     }
-    text = well_formed(r, text, 1);
+    held[0] = well_formed(r, held[0], 1);
   }
-  pcre2_match_context *context = pcre2_match_context_create(NULL);
-  if (!context) {
-    zx_error("cannot allocate a pattern match");
+  ZxRoots roots = {r->roots, held, 2};
+  r->roots = &roots;
+  if (all) {
+    held[1] = pattern_all(r, pattern, held[0], &subject, from_zero);
+    r->roots = roots.parent;
+    return held[1];
   }
-  pcre2_set_callout(context, pattern_callout, &subject);
-  int found = pcre2_match(
-      pattern->code, text.heap->text, text.heap->length, from_zero ? 0 : subject.start,
-      anchored && !from_zero ? PCRE2_ANCHORED : 0, pattern->match, context);
-  pcre2_match_context_free(context);
-  if (found == PCRE2_ERROR_NOMATCH) {
-    return zx_null();
-  }
+  int found = pattern_next(pattern, held[0], &subject, from_zero);
   if (found < 0) {
     zx_error("pattern match failed (%d)", found);
   }
   const PCRE2_SIZE *pairs = pcre2_get_ovector_pointer(pattern->match);
-  size_t count = 2 * ((size_t)pattern->groups + 1);
-  ZxValue offsets = heap(r, ZX_ARRAY, count);
-  for (size_t i = 0; i < count; i++) {
-    offsets.heap->items[i] = zx_number(pairs[i] == PCRE2_UNSET ? -1 : (double)pairs[i]);
+  size_t groups = (size_t)pattern->groups + 1;
+  if (mode & PATTERN_WHETHER) {
+    held[1] = zx_boolean(found);
+  } else if (!found) {
+    held[1] = zx_null();
+  } else if (mode & PATTERN_TEXTS) {
+    held[1] = heap(r, ZX_ARRAY, groups + 1);
+    for (size_t i = 0; i < groups; i++) {
+      held[1].heap->items[i] = zx_void();
+    }
+    held[1].heap->items[groups] = zx_number((double)pairs[0]);
+    for (size_t i = 0; i < groups; i++) {
+      if (pairs[2 * i] != PCRE2_UNSET) {
+        ZxValue part = zx_string(r, subject.text.heap->text + pairs[2 * i],
+                                 pairs[2 * i + 1] - pairs[2 * i]);
+        held[1].heap->items[i] = part;
+      }
+    }
+  } else {
+    held[1] = heap(r, ZX_ARRAY, 2 * groups);
+    for (size_t i = 0; i < 2 * groups; i++) {
+      held[1].heap->items[i] =
+          zx_number(pairs[i] == PCRE2_UNSET ? -1 : (double)pairs[i]);
+    }
   }
-  return offsets;
+  r->roots = roots.parent;
+  return held[1];
 }

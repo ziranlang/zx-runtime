@@ -297,7 +297,8 @@ static ZxValue method_apply(ZxRuntime *r, const ZxMethodEntry *entry, ZxValue re
   } else if (receiver.type == method_types[kind]) {
     if (receiver.type == ZX_STRING
             ? text_core(r, entry->core, receiver, args, n, &out) ||
-                  text_pattern(r, entry->core, receiver, entry->name, args, n, &out)
+                  (!getenv("ZIRAN_REGEXP_MODULE") &&
+                   text_pattern(r, entry->core, receiver, entry->name, args, n, &out))
             : number_core(r, entry->core, receiver.number, args, n, &out)) {
       return out;
     }
