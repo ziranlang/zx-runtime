@@ -593,51 +593,6 @@ static ZxValue object_method_dispatch(ZxRuntime *r, ZxValue target, ZxValue name
     }
     return zx_boolean(0);
   }
-  if (named(name, "__defineGetter__") || named(name, "__defineSetter__")) {
-    if (target.type == ZX_VOID || target.type == ZX_NULL) {
-      property_error(r, "invalid accessor definition receiver");
-    }
-    ZxValue live[] = {reflection_builtin(r, ZX_BUILTIN_OBJECT, &target, 1), zx_void(),
-                      zx_void()};
-    ZxRoots roots = {r->roots, live, 3};
-    r->roots = &roots;
-    ZxValue callback = n > 1 ? args[1] : zx_void();
-    if (callback.type != ZX_FUNCTION) {
-      property_error(r, "accessor must be callable");
-    }
-    live[1] = property_key(r, arg);
-    ZxValue keys[] = {zx_utf8(r, named(name, "__defineGetter__") ? "get" : "set"),
-                      zx_utf8(r, "enumerable"), zx_utf8(r, "configurable")};
-    ZxValue values[] = {callback, zx_boolean(1), zx_boolean(1)};
-    live[2] = zx_object(r, keys, values, 3);
-    live[2].heap->builtin = ZX_NULL_PROTOTYPE;
-    if (!apply_descriptor(r, live[0], live[1], live[2])) {
-      property_error(r, "cannot define accessor");
-    }
-    r->roots = roots.parent;
-    return zx_void();
-  }
-  if (named(name, "__lookupGetter__") || named(name, "__lookupSetter__")) {
-    if (target.type == ZX_NULL || target.type == ZX_VOID) {
-      property_error(r, "invalid accessor lookup receiver");
-    }
-    ZxValue key = property_key(r, arg);
-    ZxRoots roots = {r->roots, &key, 1};
-    r->roots = &roots;
-    ZxValue result = zx_void();
-    while (target.type != ZX_NULL) {
-      ZxValue desc = get_descriptor(r, target, key);
-      if (desc.type != ZX_VOID) {
-        result = raw_field(r, desc,
-                           zx_utf8(r, named(name, "__lookupGetter__") ? "get" : "set"));
-        break;
-      }
-      target = proxy_object(target) ? object_operation(r, METHOD_PROTOTYPE, &target, 1)
-                                    : object_prototype(r, target);
-    }
-    r->roots = roots.parent;
-    return result;
-  }
   if (named(name, "hasOwnProperty") || named(name, "propertyIsEnumerable")) {
     ZxValue key = property_key(r, arg), desc = get_descriptor(r, target, key);
     return zx_boolean(
@@ -664,9 +619,7 @@ static ZxValue object_method_dispatch(ZxRuntime *r, ZxValue target, ZxValue name
 }
 
 static int object_method_name(ZxValue key) {
-  return named(key, "__defineGetter__") || named(key, "__defineSetter__") ||
-         named(key, "__lookupGetter__") || named(key, "__lookupSetter__") ||
-         named(key, "hasOwnProperty") || named(key, "propertyIsEnumerable") ||
+  return named(key, "hasOwnProperty") || named(key, "propertyIsEnumerable") ||
          named(key, "isPrototypeOf") || named(key, "valueOf") ||
          named(key, "toString") || named(key, "toLocaleString");
 }
@@ -1594,16 +1547,11 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
     save_state(r, proto, key,
                (PropertyState){PROP_CONFIG | PROP_ACCESSOR, prototype_method(r, 0),
                                prototype_method(r, 1)});
-    const PrototypeMethod methods[] = {{"__defineGetter__", 2},
-                                       {"__defineSetter__", 2},
-                                       {"__lookupGetter__", 1},
-                                       {"__lookupSetter__", 1},
-                                       {"hasOwnProperty", 1},
-                                       {"isPrototypeOf", 1},
-                                       {"propertyIsEnumerable", 1},
-                                       {"toLocaleString", 0},
-                                       {"toString", 0},
-                                       {"valueOf", 0}};
+    const PrototypeMethod methods[] = {
+        {"hasOwnProperty", 1}, {"isPrototypeOf", 1}, {"propertyIsEnumerable", 1},
+        {"toLocaleString", 0}, // Receiver formatter.
+        {"toString", 0},       // Object tag.
+        {"valueOf", 0}};
     for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
       ZxValue captured[] = {zx_void(), zx_utf8(r, methods[i].name)};
       define_prototype_method(r, proto, methods[i],
