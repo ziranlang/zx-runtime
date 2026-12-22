@@ -49,6 +49,7 @@ check: build/reader build/frontend build/conversions build/plain-slots build/pen
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/trusted_bodies.py
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/refused_images.py
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/result_types.py
+	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/value_tree.py
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/decoder_graph.py
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/numeric_api.py
 

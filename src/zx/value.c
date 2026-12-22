@@ -254,9 +254,33 @@ ZxValue zx_string(ZxRuntime *r, const uint16_t *p, size_t n) {
   return v;
 }
 
+/* The ASCII bytes S starts with, but for up to seven, widened to P if given. */
+static inline size_t widen_ascii(const char *s, size_t n, uint16_t *p) {
+  size_t at = 0;
+  for (uint64_t eight; n - at >= 8; at += 8) {
+    memcpy(&eight, s + at, 8);
+    if (eight & UINT64_C(0x8080808080808080)) {
+      break;
+    }
+    for (size_t half = 0; p && half < 8; half += 4, eight >>= 32) {
+      uint64_t four = (uint32_t)eight;
+      four = (four | four << 16) & UINT64_C(0x0000ffff0000ffff);
+      four = (four | four << 8) & UINT64_C(0x00ff00ff00ff00ff);
+      memcpy(p + at + half, &four, 8);
+    }
+  }
+  return at;
+}
+
 static size_t decode_utf8(const char *s, size_t n, uint16_t *p) {
   size_t used = 0;
   for (size_t i = 0; i < n;) {
+    size_t plain = widen_ascii(s + i, n - i, p ? p + used : NULL);
+    used += plain;
+    i += plain;
+    if (i == n) {
+      break;
+    }
     unsigned c = (unsigned char)s[i++];
     if (c >= 0x80) {
       unsigned lead = c, count = c >= 0xc2 && c <= 0xdf   ? 1
@@ -311,7 +335,7 @@ static ZxValue string_span(ZxRuntime *r, const uint16_t *text, size_t length) {
 
 ZxValue zx_utf8_bytes(ZxRuntime *r, const char *s, size_t n) {
   /* Count only the multibyte suffix so long translations need no scratch copy. */
-  size_t prefix = 0;
+  size_t prefix = widen_ascii(s, n, NULL);
   while (prefix < n && (unsigned char)s[prefix] < 128) {
     prefix++;
   }
@@ -330,7 +354,7 @@ ZxValue zx_utf8_bytes(ZxRuntime *r, const char *s, size_t n) {
     length += decode_utf8(s + prefix, n - prefix, NULL);
   }
   ZxValue v = heap(r, ZX_STRING, length);
-  for (size_t i = 0; i < prefix; i++) {
+  for (size_t i = widen_ascii(s, prefix, v.heap->text); i < prefix; i++) {
     v.heap->text[i] = (unsigned char)s[i];
   }
   if (prefix < n) {
@@ -3399,6 +3423,7 @@ ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
 #include "iterators.h"
 #include "object_ops.h"
 #include "reflection.h"
+#include "value_tree.h"
 #include "realm.h"
 #include "shadow_realm.h"
 #include "module_import.h"

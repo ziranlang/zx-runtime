@@ -512,6 +512,21 @@ static inline ZxValue zx_typed_memory(ZxRuntime *r, unsigned op, ZxValue x, ZxVa
     }
     return zx_typed_value(ZX01_I32, (uint32_t)length);
   }
+  case ZX_MEMORY_TREE_DATA: {
+    uint32_t address = zx_typed_address(x), capacity = zx_typed_address(z);
+    if (capacity) {
+      zx_memory_check(m, address, capacity);
+    }
+    return zx_typed_value(ZX01_I32,
+                          (uint32_t)zx_tree_write(r, y, m->base + address, capacity));
+  }
+  case ZX_MEMORY_TREE: {
+    uint32_t address = zx_typed_address(x), count = zx_typed_address(y);
+    if (count) {
+      zx_memory_check(m, address, count);
+    }
+    return zx_tree_read(r, m->base + address, count);
+  }
   case ZX_MEMORY_DATA: {
     uint32_t a = zx_typed_address(x);
     if (y.type != ZX_STRING) {

@@ -531,6 +531,9 @@ ZxValue zx_text_case(ZxRuntime *, ZxValue text, int upper);
 ZxValue zx_import_request(ZxRuntime *, ZxValue, ZxValue, int *);
 int zx_is_symbol(ZxValue);
 ZxValue zx_array(ZxRuntime *, const ZxValue *, size_t);
+/* A plain value as tree bytes, and back (value_tree.h). */
+int32_t zx_tree_write(ZxRuntime *, ZxValue, unsigned char *, size_t);
+ZxValue zx_tree_read(ZxRuntime *, const unsigned char *, size_t);
 void zx_array_push(ZxRuntime *, ZxValue array, ZxValue item);
 /* The texts of an array's items with SEPARATOR between them. */
 ZxValue zx_array_join(ZxRuntime *, ZxValue array, ZxValue separator);
