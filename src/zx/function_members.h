@@ -512,9 +512,6 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   if (native_function_is(r, fn, species_getter)) {
     return receiver;
   }
-  if (native_function_is(r, fn, object_method_call)) {
-    return object_method_dispatch(r, receiver, fn.heap->items[1], args, n);
-  }
   if (native_function_is(r, fn, iterator_call)) {
     return iterator_dispatch(r, receiver, fn.heap->items[0]);
   }
@@ -594,14 +591,6 @@ static size_t lambda_marker(ZxValue name) {
 static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
   if (named(key, "constructor")) {
     return zx_get(r, object_prototype(r, fn), key);
-  }
-  if (object_method_name(key)) {
-    /* What Function.prototype has itself comes before Object's members. */
-    ZxValue parent = intrinsic_prototype(r, zx_utf8(r, "Function"));
-    if (parent.type == ZX_FUNCTION && own_field(r, function_fields(r, parent, 0), key)) {
-      return zx_void();
-    }
-    return object_member(r, fn, key);
   }
   if (named(key, "name") || named(key, "length")) {
     if (fn.heap->data) {

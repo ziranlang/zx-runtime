@@ -58,13 +58,9 @@ static ZxValue array_parent(ZxRuntime *, ZxValue);
 static ZxValue array_get_as(ZxRuntime *, ZxValue, ZxValue, ZxValue);
 static int write_exotic_receiver(ZxRuntime *, ZxValue, ZxValue, ZxValue);
 static ZxValue object_member(ZxRuntime *, ZxValue, ZxValue);
-static ZxValue object_method_call(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-static ZxValue object_method_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
-                                      size_t);
 static int array_write(ZxRuntime *, ZxValue, ZxValue, ZxValue);
 static int array_own_index(ZxRuntime *, ZxValue, size_t);
 static int store_array_index(ZxRuntime *, ZxValue, size_t, ZxValue);
-static int object_method_name(ZxValue);
 static int same_value(ZxValue, ZxValue);
 static ZxValue property_key(ZxRuntime *, ZxValue);
 
@@ -318,9 +314,6 @@ static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rece
           }
           return sequence_member(r, (int)value.heap->items[2].number, receiver,
                                  value.heap->items[1]);
-        }
-        if (native_function_is(r, value, object_method_call)) {
-          return object_member(r, receiver, value.heap->items[1]);
         }
       }
       return value;

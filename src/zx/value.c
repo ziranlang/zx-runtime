@@ -1044,6 +1044,7 @@ static int is_array_object(ZxRuntime *, ZxValue);
 static ZxValue exotic_new(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue state_set(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue state_get(ZxValue, ZxValue);
+static ZxValue state_name(ZxRuntime *, ZxValue);
 static ZxValue exotic_state(ZxValue);
 static void exotic_revoke(ZxValue);
 static ZxValue pattern_compile(ZxRuntime *, const ZxValue *, size_t);
@@ -1322,7 +1323,7 @@ int zx_has(ZxRuntime *r, ZxValue v, ZxValue key) {
         return 0;
       }
       if (parent.type == ZX_VOID) {
-        return named(key, "constructor") || object_method_name(key);
+        return named(key, "constructor");
       }
       if (parent.type != ZX_OBJECT) {
         return zx_has(r, parent, key);
@@ -1347,7 +1348,7 @@ int zx_has(ZxRuntime *r, ZxValue v, ZxValue key) {
       return 1;
     }
     ZxValue parent = array_parent(r, v);
-    return parent.type == ZX_VOID ? named(key, "constructor") || object_method_name(key)
+    return parent.type == ZX_VOID ? named(key, "constructor")
                                   : proxy_object(parent) && zx_has(r, parent, key);
   }
   if (v.type == ZX_USERDATA) {
@@ -2278,6 +2279,12 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
         zx_error("a hidden state takes a value and a key");
       }
       return state_get(args[0], args[1]);
+    case ZX_BUILTIN_STATE_NAME: {
+      if (n != 1) {
+        zx_error("STATE_NAME takes one value");
+      }
+      return state_name(r, args[0]);
+    }
     case ZX_BUILTIN_EXOTIC_REVOKE:
       if (n != 1) {
         zx_error("revoking a delegating object takes one value");
@@ -3529,8 +3536,7 @@ static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
     return view_intrinsic(r, v, name, args, n);
   }
   if (v.type == ZX_ARRAY) {
-    if (v.heap->data || v.heap->array_prototype || r->prototypes.type == ZX_OBJECT ||
-        object_method_name(name)) {
+    if (v.heap->data || v.heap->array_prototype || r->prototypes.type == ZX_OBJECT) {
       ZxValue method = zx_get(r, v, name);
       if (!array_intrinsic(r, method, name)) {
         return invoke_with_receiver(r, method, v, args, n);
@@ -3541,7 +3547,9 @@ static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
   if (named(name, "toString") && !n) {
     return zx_text(r, v);
   }
-  if (object_method_name(name) && !sequence_method_name(r, v.type, name)) {
+  /* A method on Object.prototype, which a language module defines. */
+  ZxValue root = sequence_method_name(r, v.type, name) ? zx_void() : known_prototype(r, "Object");
+  if (root.type == ZX_OBJECT && own_field(r, root, name)) {
     ZxValue method = zx_get(r, v, name);
     if (method.type != ZX_FUNCTION) {
       property_error(r, "object method must be callable");
