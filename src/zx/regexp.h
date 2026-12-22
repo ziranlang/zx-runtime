@@ -1851,9 +1851,8 @@ static ZxValue regexp_string(ZxRuntime *r, ZxValue input, ZxValue name,
     live[3] = zx_get(r, pattern, key);
   }
   if (live[3].type == ZX_VOID || live[3].type == ZX_NULL) {
-    live[0] =
-        regexp_new(r, pattern.type == ZX_VOID ? zx_utf8(r, "") : zx_text(r, pattern),
-                   zx_utf8(r, all ? "g" : ""));
+    live[0] = pattern.type == ZX_VOID ? zx_utf8(r, "") : zx_text(r, pattern);
+    live[0] = regexp_new(r, live[0], zx_utf8(r, all ? "g" : ""));
     live[3] = zx_get(r, live[0], key);
   }
   if (live[3].type != ZX_FUNCTION) {

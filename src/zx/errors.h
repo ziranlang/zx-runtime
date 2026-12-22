@@ -10,10 +10,16 @@ static int error_kind(ZxValue value) {
 }
 
 static ZxValue error_text(ZxRuntime *r, ZxValue error) {
-  ZxValue name = zx_get(r, error, zx_utf8(r, "name"));
-  ZxValue message = zx_get(r, error, zx_utf8(r, "message"));
-  name = name.type == ZX_VOID ? zx_utf8(r, "Error") : zx_text(r, name);
-  message = message.type == ZX_VOID ? zx_utf8(r, "") : zx_text(r, message);
+  /* Getters and text conversions run guest code. */
+  ZxValue live[] = {error, zx_void(), zx_void()};
+  ZxRoots roots = {r->roots, live, 3};
+  r->roots = &roots;
+  live[1] = zx_get(r, error, zx_utf8(r, "name"));
+  live[2] = zx_get(r, error, zx_utf8(r, "message"));
+  live[1] = live[1].type == ZX_VOID ? zx_utf8(r, "Error") : zx_text(r, live[1]);
+  live[2] = live[2].type == ZX_VOID ? zx_utf8(r, "") : zx_text(r, live[2]);
+  r->roots = roots.parent;
+  ZxValue name = live[1], message = live[2];
   if (!name.heap->length) {
     return message;
   }
@@ -60,12 +66,14 @@ static ZxValue error_new(ZxRuntime *r, int id, const ZxValue *args, size_t count
   size_t index = id == ZX_BUILTIN_AGGREGATE_ERROR    ? 1
                  : id == ZX_BUILTIN_SUPPRESSED_ERROR ? 2
                                                      : 0;
-  ZxValue errors = zx_void();
+  ZxValue live[] = {zx_void(), zx_void()};
+  ZxRoots roots = {r->roots, live, 2};
+  r->roots = &roots;
   if (id == ZX_BUILTIN_AGGREGATE_ERROR) {
     ZxValue iterable = count ? args[0] : zx_void();
-    errors = zx_call(r, zx_builtin(r, ZX_BUILTIN_ARRAY_FROM), &iterable, 1);
+    live[1] = zx_call(r, zx_builtin(r, ZX_BUILTIN_ARRAY_FROM), &iterable, 1);
   }
-  ZxValue result = zx_object(r, NULL, NULL, 0);
+  ZxValue result = live[0] = zx_object(r, NULL, NULL, 0);
   result.heap->builtin = id;
   if (count > index && args[index].type != ZX_VOID) {
     error_field(r, result, "message", zx_text(r, args[index]));
@@ -74,14 +82,14 @@ static ZxValue error_new(ZxRuntime *r, int id, const ZxValue *args, size_t count
     error_field(r, result, "error", count ? args[0] : zx_void());
     error_field(r, result, "suppressed", count > 1 ? args[1] : zx_void());
   } else if (count > index + 1 && proxy_object(args[index + 1])) {
-    ZxValue key = zx_utf8(r, "cause");
-    if (zx_has(r, args[index + 1], key)) {
-      error_field(r, result, "cause", zx_get(r, args[index + 1], key));
+    if (zx_has(r, args[index + 1], zx_utf8(r, "cause"))) {
+      error_field(r, result, "cause", zx_get(r, args[index + 1], zx_utf8(r, "cause")));
     }
   }
   if (id == ZX_BUILTIN_AGGREGATE_ERROR) {
-    error_field(r, result, "errors", errors);
+    error_field(r, result, "errors", live[1]);
   }
   error_field(r, result, "stack", error_stack(r, result));
+  r->roots = roots.parent;
   return result;
 }

@@ -820,7 +820,7 @@ static ZxValue function_dispatch(ZxRuntime *r, ZxValue fn, ZxValue key,
     return live[0];
   }
   if (named(key, "toString")) {
-    ZxValue name = zx_get(r, fn, zx_utf8(r, "name"));
+    ZxValue name = zx_text(r, zx_get(r, fn, zx_utf8(r, "name")));
     return zx_binary(r, 0, zx_binary(r, 0, zx_utf8(r, "function "), name),
                      zx_utf8(r, "() { [native code] }"));
   }

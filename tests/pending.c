@@ -1,5 +1,6 @@
 /* Native code holds values while guest code runs and collects. */
 #include "zx/heap.h"
+#include "zx/numeric_views.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -87,12 +88,69 @@ static void pending(ZxRuntime *r) {
   assert(outcome(r, fail, rethrow, late, 0, 1, "late!"));
 }
 
+/* Captures: the primitive a method returns after it has collected. */
+static ZxValue convert(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
+  (void)args;
+  (void)n;
+  churn(r);
+  ZxValue value = fn.heap->items[0];
+  return value.type == ZX_STRING ? zx_join_strings(r, value, text(r, "!")) : value;
+}
+
+/* An object whose conversion to VALUE runs guest code. */
+static ZxValue guest(ZxRuntime *r, ZxValue value) {
+  ZxValue method = zx_native_closure(r, convert, &value, 1);
+  ZxValue key = text(r, value.type == ZX_STRING ? "toString" : "valueOf");
+  return keep(r, zx_object(r, &key, &method, 1));
+}
+
+/* A callback that returns twice its Number as such an object. */
+static ZxValue doubled(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
+  (void)fn;
+  assert(n);
+  return guest(r, zx_number(args[0].number * 2));
+}
+
+static ZxValue method(ZxRuntime *r, ZxValue value, const char *name,
+                      const ZxValue *args, size_t n) {
+  return zx_method(r, value, keep(r, text(r, name)), args, n);
+}
+
+/* Native methods that convert or call back while they hold a new value. */
+static void natives(ZxRuntime *r) {
+  ZxValue message = guest(r, text(r, "message"));
+  ZxValue error = zx_call(r, zx_builtin(r, ZX_BUILTIN_ERROR), &message, 1);
+  assert(is(r, zx_get(r, error, text(r, "message")), "message!"));
+
+  ZxValue names[] = {text(r, "name"), text(r, "message")};
+  ZxValue texts[] = {guest(r, text(r, "Name")), message};
+  error = keep(r, zx_call(r, zx_builtin(r, ZX_BUILTIN_ERROR), NULL, 0));
+  zx_set(r, error, names[0], texts[0]);
+  zx_set(r, error, names[1], texts[1]);
+  assert(is(r, method(r, error, "toString", NULL, 0), "Name!: message!"));
+
+  ZxValue items[] = {guest(r, zx_number(1)), guest(r, zx_number(2))};
+  ZxValue make_view[] = {zx_number(ZX_TA_F64), zx_number(ZX_TA_NEW),
+                         keep(r, zx_array(r, items, 2))};
+  ZxValue view = zx_call(r, zx_builtin(r, ZX_BUILTIN_NUMERIC_ARRAY), make_view, 3);
+  keep(r, view);
+  assert(zx_get(r, view, zx_number(0)).number == 1);
+  assert(zx_get(r, view, zx_number(1)).number == 2);
+  ZxValue search[] = {zx_number(2), items[0]};
+  assert(method(r, view, "indexOf", search, 2).number == 1);
+  ZxValue callback = keep(r, zx_native_closure(r, doubled, NULL, 0));
+  view = keep(r, method(r, view, "map", &callback, 1));
+  assert(zx_get(r, view, zx_number(0)).number == 2);
+  assert(zx_get(r, view, zx_number(1)).number == 4);
+}
+
 int main(void) {
   ZxRuntime r = {0};
   held[0] = zx_array(&r, NULL, 0);
   ZxRoots roots = {r.roots, held, 1};
   r.roots = &roots;
   pending(&r);
+  natives(&r);
   r.roots = roots.parent;
   zx_dispose(&r);
   puts("PASS values pending in native code across collections");

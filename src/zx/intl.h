@@ -338,8 +338,11 @@ static ZxValue intl_containing(ZxRuntime *r, ZxValue fn, const ZxValue *args,
 
 static ZxValue intl_compare(ZxRuntime *r, const char *locale, ZxValue options,
                             const ZxValue *args, size_t n, UErrorCode *error) {
-  ZxValue left = zx_text(r, n ? args[0] : zx_void()),
-          right = zx_text(r, n > 1 ? args[1] : zx_void());
+  ZxValue left = zx_text(r, n ? args[0] : zx_void());
+  ZxRoots roots = {r->roots, &left, 1};
+  r->roots = &roots;
+  ZxValue right = zx_text(r, n > 1 ? args[1] : zx_void());
+  r->roots = roots.parent;
   UCollator *collator = ICU(ucol_open)(locale, error);
   if (U_FAILURE(*error)) {
     return zx_void();
@@ -473,6 +476,10 @@ static ZxValue intl_construct(ZxRuntime *r, ZxValue ctor, const ZxValue *args,
                               size_t n) {
   ZxValue family = ctor.heap->items[0], input = n ? args[0] : zx_void();
   ZxValue options = zx_object(r, NULL, NULL, 0), object = zx_object(r, NULL, NULL, 0);
+  /* Option getters and locale conversions run guest code. */
+  ZxValue live[] = {options, object};
+  ZxRoots roots = {r->roots, live, 2};
+  r->roots = &roots;
   object_info(r, object)->prototype = ctor.heap->items[1];
   if (n > 1 && args[1].type == ZX_OBJECT) {
     for (size_t i = 0; i < args[1].heap->length; i++) {
@@ -483,10 +490,12 @@ static ZxValue intl_construct(ZxRuntime *r, ZxValue ctor, const ZxValue *args,
   if (named(family, "Locale")) {
     char id[512];
     intl_locale_id(r, input, options, id);
+    r->roots = roots.parent;
     intl_locale_fields(r, object, ctor, id, intl_tag(r, id));
     return object;
   }
   ZxValue locales = intl_locales(r, input, 1);
+  r->roots = roots.parent;
   ZxValue tag = locales.heap->length ? locales.heap->items[0]
                                      : intl_tag(r, ICU(uloc_getDefault)());
   const char *methods[5] = {"resolvedOptions", NULL, NULL, NULL, NULL};

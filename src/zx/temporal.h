@@ -223,7 +223,10 @@ static IsoTime temporal_bag(ZxRuntime *r, int kind, ZxValue value, ZxValue optio
   }
   ZxValue year = date ? temporal_number_field(r, value, "year", 0) : zx_void();
   ZxValue mode = kind == T_ZONED ? temporal_zone_options(r, options) : zx_void();
+  ZxRoots roots = {r->roots, &mode, 1};
+  r->roots = &roots;
   int reject = temporal_reject(r, options);
+  r->roots = roots.parent;
   if (date) {
     supplied |= day.type != ZX_VOID || month.type != ZX_VOID || code.type != ZX_VOID ||
                 year.type != ZX_VOID;
@@ -526,7 +529,8 @@ static ZxValue temporal_string(ZxRuntime *r, ZxValue value, ZxValue options) {
   ZxValue calendar = kind == T_TIME || kind == T_INSTANT || kind == T_DURATION
                          ? zx_void()
                          : temporal_option(r, options, "calendarName");
-  int show_calendar = named(calendar, "always") || named(calendar, "critical");
+  int critical = named(calendar, "critical");
+  int show_calendar = critical || named(calendar, "always");
   if (!show_calendar && calendar.type != ZX_VOID && !named(calendar, "auto") &&
       !named(calendar, "never")) {
     temporal_range(r, "invalid calendarName");
@@ -536,10 +540,13 @@ static ZxValue temporal_string(ZxRuntime *r, ZxValue value, ZxValue options) {
     int precision = temporal_fraction_digits(
         r, temporal_option(r, options, "fractionalSecondDigits"));
     ZxValue mode = temporal_option(r, options, "roundingMode");
+    ZxRoots roots = {r->roots, &mode, 1};
+    r->roots = &roots;
     ZxValue unit = temporal_option(r, options, "smallestUnit");
     int64_t step = 1;
-    if (unit.type != ZX_VOID) {
-      int index = temporal_unit(r, unit);
+    int index = unit.type == ZX_VOID ? -1 : temporal_unit(r, unit);
+    r->roots = roots.parent;
+    if (index >= 0) {
       if (index < 5 || (index == 5 && kind == T_DURATION)) {
         temporal_range(r, "invalid smallestUnit for toString");
       }
@@ -568,9 +575,9 @@ static ZxValue temporal_string(ZxRuntime *r, ZxValue value, ZxValue options) {
   }
   char out[112] = {0};
   size_t len = 0;
-  const char *suffix = !show_calendar                ? ""
-                       : named(calendar, "critical") ? "[!u-ca=iso8601]"
-                                                     : "[u-ca=iso8601]";
+  const char *suffix = !show_calendar ? ""
+                       : critical     ? "[!u-ca=iso8601]"
+                                      : "[u-ca=iso8601]";
   if (kind != T_TIME) {
     if (kind != T_MONTH_DAY || show_calendar) {
       int y = t.date.year;
@@ -693,10 +700,15 @@ static ZxValue temporal_difference(ZxRuntime *r, int kind, IsoTime start, IsoTim
                 : kind == T_YEAR_MONTH                 ? 0
                 : kind == T_DATE || kind == T_DATETIME ? 3
                                                        : 4;
-  ZxValue unit = temporal_option(r, options, "largestUnit");
-  ZxValue increment = temporal_option(r, options, "roundingIncrement");
-  ZxValue mode = temporal_option(r, options, "roundingMode");
-  ZxValue small = temporal_option(r, options, "smallestUnit");
+  /* Reading and converting each option can run guest code. */
+  ZxValue live[5] = {temporal_option(r, options, "largestUnit"), zx_void(), zx_void(),
+                     zx_void(), zx_void()};
+  ZxRoots roots = {r->roots, live, 5};
+  r->roots = &roots;
+  ZxValue unit = live[0];
+  ZxValue increment = live[1] = temporal_option(r, options, "roundingIncrement");
+  ZxValue mode = live[2] = temporal_option(r, options, "roundingMode");
+  ZxValue small = live[3] = temporal_option(r, options, "smallestUnit");
   if (small.type != ZX_VOID) {
     smallest = temporal_unit(r, small);
   }
@@ -743,6 +755,7 @@ static ZxValue temporal_difference(ZxRuntime *r, int kind, IsoTime start, IsoTim
     months = -months;
     ns = big_binary(r, 1, zx_bigint_i64(r, 0), ns);
   }
+  live[4] = ns;
   if (smallest >= 3) {
     int64_t step = temporal_round_step(r, smallest, increment);
     ns = duration_round_ns(r, ns, step,
@@ -757,6 +770,7 @@ static ZxValue temporal_difference(ZxRuntime *r, int kind, IsoTime start, IsoTim
   } else {
     temporal_range(r, "unsupported calendar rounding");
   }
+  r->roots = roots.parent;
   TemporalDuration d = duration_balance(r, ns, largest < 2 ? 3 : largest);
   if (largest == 0) {
     d.fields[0] = months / 12;
@@ -785,9 +799,12 @@ static ZxValue temporal_duration_method(ZxRuntime *r, const TemporalDuration *d,
     }
     ZxValue options = direct ? zx_void() : arg;
     ZxValue large = temporal_string_option(r, options, "largestUnit");
+    ZxValue live[] = {large, zx_void(), zx_void(), zx_void()};
+    ZxRoots roots = {r->roots, live, 4};
+    r->roots = &roots;
     DurationRelative relative = duration_relative(r, options);
-    ZxValue increment = temporal_option(r, options, "roundingIncrement");
-    ZxValue mode = temporal_string_option(r, options, "roundingMode");
+    ZxValue increment = live[1] = temporal_option(r, options, "roundingIncrement");
+    ZxValue mode = live[2] = temporal_string_option(r, options, "roundingMode");
     ZxValue small = direct ? arg : temporal_string_option(r, options, "smallestUnit");
     if (small.type == ZX_VOID && large.type == ZX_VOID) {
       temporal_range(r, "a rounding unit is required");
@@ -803,11 +820,11 @@ static ZxValue temporal_duration_method(ZxRuntime *r, const TemporalDuration *d,
       temporal_range(r, "invalid rounding units");
     }
     ZxValue ns = duration_relative_ns(r, d, relative, largest);
-    if (mode.type == ZX_VOID) {
-      mode = zx_utf8(r, "halfExpand");
-    }
+    live[3] = ns;
     int64_t step = temporal_round_step(r, smallest, increment);
-    ns = duration_round_ns(r, ns, step, mode);
+    r->roots = roots.parent;
+    ns = duration_round_ns(r, ns, step,
+                           mode.type == ZX_VOID ? zx_utf8(r, "halfExpand") : mode);
     if (largest < 2) {
       /* Find the last whole month from the original anchor. Adding each
        * month in turn would drift for dates at the end of the month. */
@@ -890,10 +907,13 @@ static ZxValue temporal_method(ZxRuntime *r, ZxValue fn, const ZxValue *args,
     ZxValue zone = arg;
     if (kind == T_DATE && proxy_object(arg) && temporal_kind(arg) != T_ZONED) {
       zone = read_field(r, arg, "timeZone");
+      ZxRoots roots = {r->roots, &zone, 1};
+      r->roots = &roots;
       ZxValue clock = read_field(r, arg, "plainTime");
       if (clock.type != ZX_VOID) {
         t.time = temporal_from_iso(r, T_TIME, clock).time;
       }
+      r->roots = roots.parent;
     }
     iso_set_zone(r, &t, zone);
     if (kind == T_DATETIME) {

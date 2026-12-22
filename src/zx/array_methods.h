@@ -1185,7 +1185,12 @@ static ZxValue typed_method(ZxRuntime *r, ZxValue value, ZxValue name,
   if (n && n <= 2 &&
       (named(name, "includes") || named(name, "indexOf") ||
        named(name, "lastIndexOf"))) {
-    return array_method(r, view_snapshot(r, view), name, args, n);
+    ZxValue snapshot = view_snapshot(r, view);
+    ZxRoots roots = {r->roots, &snapshot, 1};
+    r->roots = &roots;
+    ZxValue found = array_method(r, snapshot, name, args, n);
+    r->roots = roots.parent;
+    return found;
   }
   if ((n == 1 && (named(name, "map") || named(name, "filter") || named(name, "some") ||
                   named(name, "every") || named(name, "forEach") ||
@@ -1194,9 +1199,13 @@ static ZxValue typed_method(ZxRuntime *r, ZxValue value, ZxValue name,
       (n && n <= 2 && (named(name, "reduce") || named(name, "reduceRight")))) {
     ZxValue result = visit_array(r, value, name, args, n);
     if (named(name, "filter") || named(name, "map")) {
-      ZxValue out = allocate_view(r, view->kind, result.heap->length);
-      set_view(r, as_view(out), 0, result);
-      return out;
+      /* Converting the results can run guest code. */
+      ZxValue live[] = {result, allocate_view(r, view->kind, result.heap->length)};
+      ZxRoots roots = {r->roots, live, 2};
+      r->roots = &roots;
+      set_view(r, as_view(live[1]), 0, result);
+      r->roots = roots.parent;
+      return live[1];
     }
     return result;
   }

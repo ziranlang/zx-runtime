@@ -900,6 +900,9 @@ static ZxValue numeric_constructor(ZxRuntime *r, const ZxValue *args, size_t cou
   }
   size_t length = sequence_length(source);
   ZxValue result = allocate_view(r, kind, length);
+  ZxRoots roots = {r->roots, &result, 1};
+  r->roots = &roots;
   set_view(r, as_view(result), 0, source);
+  r->roots = roots.parent;
   return result;
 }

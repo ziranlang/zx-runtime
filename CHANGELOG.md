@@ -16,3 +16,4 @@
 - Errors thrown from native methods no longer leak memory, and protected calls restore the caller's error context.
 - Fixed: a rare wrong result when memory was cleaned up during `finally`.
 - An error thrown in `finally` replaces the error or result before it.
+- Fixed: rare wrong results when memory was cleaned up while creating errors or reading typed array, `match`, `Intl` and `Temporal` arguments.
