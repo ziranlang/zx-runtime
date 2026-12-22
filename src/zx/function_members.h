@@ -92,12 +92,8 @@ typedef struct {
   int id;
 } StaticMethod;
 
-static const StaticMethod array_statics[] = {{"from", ZX_BUILTIN_ARRAY_FROM},
-                                             {"isArray", 20},
-                                             {"of", ZX_BUILTIN_ARRAY_OF}};
-
-static const StaticMethod date_statics[] = {
-    {"now", 18}, {"parse", ZX_BUILTIN_DATE_PARSE}, {"UTC", ZX_BUILTIN_DATE_UTC}};
+static const StaticMethod array_statics[] = {
+    {"from", ZX_BUILTIN_ARRAY_FROM}, {"isArray", 20}, {"of", ZX_BUILTIN_ARRAY_OF}};
 
 static const StaticMethod number_statics[] = {
     {"isFinite", ZX_BUILTIN_IS_FINITE},
@@ -174,7 +170,7 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
                 h->builtin == ZX_BUILTIN_SET || h->builtin == ZX_BUILTIN_REGEXP;
   if (!h->data && (create || species || h->builtin == ZX_BUILTIN_SYMBOL ||
                    h->builtin == ZX_BUILTIN_STRING || h->builtin == ZX_BUILTIN_OBJECT ||
-                   h->builtin == ZX_BUILTIN_NUMBER || h->builtin == ZX_BUILTIN_DATE)) {
+                   h->builtin == ZX_BUILTIN_NUMBER)) {
     ZxValue fields = zx_object(r, NULL, NULL, 0);
     /* Materialize the lazy signature once, in property creation order.
      * From here on the record is authoritative, including after deletion. */
@@ -234,11 +230,6 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
                     PROP_WRITE | PROP_CONFIG);
       builtin_field(r, fields, "keyFor", zx_builtin(r, ZX_BUILTIN_SYMBOL_KEY_FOR),
                     PROP_WRITE | PROP_CONFIG);
-    } else if (h->builtin == ZX_BUILTIN_DATE) {
-      builtin_field(r, fields, "prototype", intrinsic_prototype(r, zx_utf8(r, "Date")),
-                    0);
-      methods = date_statics;
-      count = sizeof date_statics / sizeof *date_statics;
     } else if (h->builtin == ZX_BUILTIN_NUMBER) {
       builtin_field(r, fields, "prototype",
                     intrinsic_prototype(r, zx_utf8(r, "Number")), 0);
@@ -272,7 +263,6 @@ static const struct {
                     {ZX_BUILTIN_NUMBER, "Number"},
                     {2, "String"},
                     {ZX_BUILTIN_ARRAY, "Array"},
-                    {ZX_BUILTIN_DATE, "Date"},
                     {ZX_BUILTIN_REGEXP, "RegExp"},
                     {ZX_BUILTIN_BIGINT, "BigInt"},
                     {ZX_BUILTIN_SYMBOL, "Symbol"},
@@ -388,8 +378,6 @@ static ZxValue typed_create(ZxRuntime *, int, int, ZxValue, const ZxValue *, siz
 static ZxValue collection_method(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue collection_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
                                    size_t);
-static ZxValue date_method(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-static ZxValue date_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *, size_t);
 
 /* The intrinsic Function prototype is itself callable with an empty body.
  * Its own properties and parent live in the usual function field record. */
@@ -449,7 +437,6 @@ static ZxValue function_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
                                  size_t);
 
 static ZxValue collection_create(ZxRuntime *, int, ZxValue, const ZxValue *, size_t);
-static ZxValue temporal_new(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static int is_constructor(ZxRuntime *, ZxValue);
 static ZxValue argument_list(ZxRuntime *, ZxValue);
 
@@ -498,9 +485,6 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
       fn.heap->builtin <= ZX_BUILTIN_FINALIZATION_REGISTRY) {
     return collection_create(r, fn.heap->builtin, parent_record(receiver), args, n);
   }
-  if (native_function_is(r, fn, temporal_construct) && new_target.type != ZX_VOID) {
-    return temporal_new(r, fn, args, n);
-  }
   if (native_function_is(r, fn, shadow_constructor) && new_target.type != ZX_VOID) {
     return shadow_construct(r, receiver);
   }
@@ -518,10 +502,6 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   }
   if (native_function_is(r, fn, function_method)) {
     return function_dispatch(r, receiver, fn.heap->items[1], args, n);
-  }
-  if (fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_BUILTIN_DATE &&
-      new_target.type == ZX_VOID) {
-    return zx_call(r, zx_builtin(r, ZX_BUILTIN_DATE_STRING), args, n);
   }
   if (fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_BUILTIN_REGEXP &&
       new_target.type != ZX_VOID) {
@@ -587,22 +567,9 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
     }
     return call_sequence_method(r, fn, receiver, args, n);
   }
-  if (native_function_is(r, fn, temporal_unbound)) {
-    if (temporal_kind(receiver) != (int)fn.heap->items[0].number) {
-      property_error(r, "incompatible Temporal receiver");
-    }
-    if (zx_truth(fn.heap->items[2])) {
-      return temporal_field(r, receiver, fn.heap->items[1]);
-    }
-    ZxValue captured[] = {receiver, fn.heap->items[1]};
-    return zx_call(r, zx_native_closure(r, temporal_method, captured, 2), args, n);
-  }
   if (native_function_is(r, fn, regexp_call)) {
     ZxValue captured[] = {receiver, fn.heap->items[1]};
     return zx_call(r, zx_native_closure(r, regexp_call, captured, 2), args, n);
-  }
-  if (native_function_is(r, fn, date_method)) {
-    return date_dispatch(r, receiver, fn.heap->items[0], args, n);
   }
   if (native_function_is(r, fn, call_wrapped_function)) {
     return invoke_wrapped(r, fn, receiver, args, n, new_target);
@@ -701,8 +668,6 @@ static unsigned static_method_length(int id) {
   case ZX_BUILTIN_OBJECT_GROUP_BY:
   case ZX_BUILTIN_OBJECT_SET_PROTOTYPE:
     return 2;
-  case ZX_BUILTIN_DATE_UTC:
-    return 7;
   default:
     return zx_builtin_arity(id);
   }
@@ -754,11 +719,10 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
       return named(key, "name") ? zx_utf8(r, "isError") : zx_number(1);
     }
     const StaticMethod *tables[] = {object_statics, string_statics, array_statics,
-                                    date_statics,   number_statics, global_functions};
+                                    number_statics, global_functions};
     size_t counts[] = {sizeof object_statics / sizeof *object_statics,
                        sizeof string_statics / sizeof *string_statics,
                        sizeof array_statics / sizeof *array_statics,
-                       sizeof date_statics / sizeof *date_statics,
                        sizeof number_statics / sizeof *number_statics,
                        sizeof global_functions / sizeof *global_functions};
     for (size_t t = 0; t < sizeof tables / sizeof *tables; t++) {
@@ -775,9 +739,8 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
       if (fn.heap->builtin == constructors[i].id) {
         if (named(key, "length")) {
           int id = fn.heap->builtin;
-          return zx_number(id == ZX_BUILTIN_DATE ? 7
-                           : (id == ZX_BUILTIN_SYMBOL ||
-                              (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_WEAK_SET))
+          return zx_number((id == ZX_BUILTIN_SYMBOL ||
+                            (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_WEAK_SET))
                                ? 0
                            : id == ZX_BUILTIN_SUPPRESSED_ERROR ? 3
                            : id == ZX_BUILTIN_REGEXP || id == ZX_BUILTIN_AGGREGATE_ERROR

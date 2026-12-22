@@ -4,7 +4,6 @@
 enum {
   REALM_PROTOTYPES = ZX_BUILTIN_COUNT,
   REALM_INTL,
-  REALM_TEMPORAL,
   REALM_ATOMICS,
   REALM_GLOBAL,
   REALM_SCRIPTS,
@@ -19,13 +18,11 @@ static void switch_realm(ZxRuntime *r, ZxValue next) {
   memcpy(from, r->builtins, sizeof r->builtins);
   from[REALM_PROTOTYPES] = r->prototypes;
   from[REALM_INTL] = r->intl;
-  from[REALM_TEMPORAL] = r->temporal;
   from[REALM_ATOMICS] = r->atomics;
   r->active_realm = next;
   memcpy(r->builtins, to, sizeof r->builtins);
   r->prototypes = to[REALM_PROTOTYPES];
   r->intl = to[REALM_INTL];
-  r->temporal = to[REALM_TEMPORAL];
   r->atomics = to[REALM_ATOMICS];
 }
 

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `Temporal` is gone from the runner; `ziran/javascript/temporal` supplies it.
+- `Date` is gone from the runner; `ziran/javascript/date` supplies it. `LOCAL_TIME` can give one part, such as the zone.
+- Naming the local time zone no longer leaks memory.
 - Iterator helpers, `Iterator.from` and disposal of iterators are gone from the runner; `ziran/javascript` has them.
 - A program can read standard input again after an earlier end of input.
 - `STATE_SET` and `STATE_GET` give an object a hidden state that only one module can read.

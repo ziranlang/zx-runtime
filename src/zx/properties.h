@@ -319,11 +319,6 @@ static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rece
           return sequence_member(r, (int)value.heap->items[2].number, receiver,
                                  value.heap->items[1]);
         }
-        if (native_function_is(r, value, temporal_unbound) &&
-            temporal_kind(receiver) == (int)value.heap->items[0].number) {
-          ZxValue capture[] = {receiver, value.heap->items[1]};
-          return zx_native_closure(r, temporal_method, capture, 2);
-        }
         if (native_function_is(r, value, object_method_call)) {
           return object_member(r, receiver, value.heap->items[1]);
         }

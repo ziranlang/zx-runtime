@@ -354,13 +354,6 @@ static ZxValue ordinary_primitive(ZxRuntime *, ZxValue, int);
 static double property_number(ZxRuntime *, ZxValue);
 static _Noreturn void property_error(ZxRuntime *, const char *);
 static _Noreturn void numeric_range_error(ZxRuntime *, const char *);
-static ZxValue temporal_namespace(ZxRuntime *);
-static ZxValue temporal_unbound(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-static ZxValue temporal_method(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-static ZxValue temporal_field(ZxRuntime *, ZxValue, ZxValue);
-static ZxValue temporal_construct(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-static int temporal_kind(ZxValue);
-static ZxValue temporal_string(ZxRuntime *, ZxValue, ZxValue);
 
 _Noreturn void zx_throw_error(ZxRuntime *r, int constructor, const char *message) {
   ZxValue text = zx_utf8(r, message);
@@ -368,9 +361,6 @@ _Noreturn void zx_throw_error(ZxRuntime *r, int constructor, const char *message
 }
 
 ZxValue zx_text(ZxRuntime *r, ZxValue v) {
-  if (v.type == ZX_USERDATA && temporal_kind(v) >= 0) {
-    return temporal_string(r, v, zx_void());
-  }
   char buf[128];
   if (big_data(v)) {
     return big_text(r, big_data(v), 10);
@@ -1515,7 +1505,8 @@ static ZxValue reflection_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue object_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue builtin_call(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue mapping_builtin(ZxRuntime *, const ZxValue *, size_t);
-#include "date.h"
+static ZxValue first_locale(ZxRuntime *, ZxValue);
+#include "zone_name.h"
 
 /* Intrinsics belong to a runtime. GetPrototypeOf and constructor.prototype
  * must share identities, including when a constructor is read repeatedly. */
@@ -2356,9 +2347,6 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   if (id == ZX_BUILTIN_CREATE_REALM) {
     return create_realm(r);
   }
-  if (id == ZX_BUILTIN_TEMPORAL) {
-    return temporal_namespace(r);
-  }
   if (id == ZX_BUILTIN_INTL) {
     return intl_namespace(r);
   }
@@ -2412,9 +2400,6 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       }
     }
     return zx_void();
-  }
-  if (id >= ZX_BUILTIN_DATE && id <= ZX_BUILTIN_DATE_STRING) {
-    return date_builtin(r, id, args, n);
   }
   if (id == ZX_BUILTIN_GET_PROTOTYPE_OF) {
     ZxValue target = n ? args[0] : zx_void();
@@ -2851,25 +2836,40 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return result;
   }
   if (id == ZX_BUILTIN_LOCAL_TIME) {
-    if (n != 1 || args[0].type != ZX_NUMBER) {
+    if (!n || n > 2 || args[0].type != ZX_NUMBER) {
       zx_error("localTime requires a valid epoch timestamp in seconds");
     }
     struct tm local;
     zx_local_time(args[0].number, &local);
-    const char *names[] = {"year",   "month",  "day",   "hour",
-                           "minute", "second", "offset"};
-    ZxValue keys[7],
-        values[7] = {zx_number(local.tm_year + 1900),
-                     zx_number(local.tm_mon + 1),
-                     zx_number(local.tm_mday),
-                     zx_number(local.tm_hour),
-                     zx_number(local.tm_min),
-                     zx_number(local.tm_sec),
-                     zx_number(-(double)local_offset(args[0].number, &local) / 60)};
-    for (int i = 0; i < 7; i++) {
-      keys[i] = zx_utf8(r, names[i]);
+    static const char *const names[] = {"year",   "month",  "day",   "hour",
+                                        "minute", "second", "offset"};
+
+    enum { OFFSET = 6, PARTS };
+
+    double parts[PARTS] = {local.tm_year + 1900, local.tm_mon + 1, local.tm_mday,
+                           local.tm_hour,        local.tm_min,     local.tm_sec};
+    if (n == 2 && args[1].type != ZX_VOID) {
+      if (named(args[1], "zone")) {
+        char zone[64] = {0};
+        zone_label(args[0].number * 1000, &local, zone, sizeof zone);
+        return zx_utf8(r, zone);
+      }
+      for (int i = 0; i < PARTS; i++) {
+        if (named(args[1], names[i])) {
+          return zx_number(i == OFFSET
+                               ? -(double)local_offset(args[0].number, &local) / 60
+                               : parts[i]);
+        }
+      }
+      zx_error("localTime has no part of that name");
     }
-    return zx_object(r, keys, values, 7);
+    parts[OFFSET] = -(double)local_offset(args[0].number, &local) / 60;
+    ZxValue keys[PARTS], values[PARTS];
+    for (int i = 0; i < PARTS; i++) {
+      keys[i] = zx_utf8(r, names[i]);
+      values[i] = zx_number(parts[i]);
+    }
+    return zx_object(r, keys, values, PARTS);
   }
   if (id == ZX_BUILTIN_RANDOM_ID) {
     if (n) {
@@ -3432,7 +3432,6 @@ ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
 #include "realm.h"
 #include "shadow_realm.h"
 #include "module_import.h"
-#include "temporal.h"
 #include "intl.h"
 #include "regexp.h"
 #include "locale_number.h"
@@ -3685,7 +3684,6 @@ void zx_collect(ZxRuntime *r) {
   mark(r->symbol_registry);
   mark(r->well_known_symbols);
   mark(r->intl);
-  mark(r->temporal);
 #ifndef ZX_NO_ASYNC
   zx_fiber_values_mark(mark);
 #endif

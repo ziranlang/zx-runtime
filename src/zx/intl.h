@@ -13,7 +13,7 @@ static ZxValue first_locale(ZxRuntime *r, ZxValue locale) {
 }
 
 /* ICU supplies locale data and Unicode algorithms. Resolve its versioned C
- * entry points on Linux as for Date's time zone names. A runtime owns the
+ * entry points on Linux as for the local zone names. A runtime owns the
  * intrinsic objects. No mutable locale settings are process-wide. */
 #if defined(ZX_ICU_ZONE) && U_ICU_VERSION_MAJOR_NUM >= 74
 #include <pthread.h>

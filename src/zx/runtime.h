@@ -83,8 +83,7 @@ static inline unsigned zx_builtin_arity(unsigned id) {
       id == ZX_BUILTIN_HOST_LOCALE || id == ZX_BUILTIN_DOCUMENT ||
       id == ZX_BUILTIN_TASK_AWAITABLE || id == ZX_BUILTIN_RANDOM ||
       id == ZX_BUILTIN_ARRAY_OF || id == ZX_BUILTIN_DOM_PARSER ||
-      id == ZX_BUILTIN_C_CLOCK || id == ZX_BUILTIN_TEMPORAL ||
-      id == ZX_BUILTIN_CREATE_REALM) {
+      id == ZX_BUILTIN_C_CLOCK || id == ZX_BUILTIN_CREATE_REALM) {
     return 0;
   }
   if (id == ZX_BUILTIN_WINDOW_BOUNDS || id == ZX_BUILTIN_ASYNC_RUN) {
@@ -385,7 +384,7 @@ struct ZxRuntime {
   ZxValue root, retained, styles, builtins[ZX_BUILTIN_COUNT];
   ZxValue prototypes, symbol_registry, well_known_symbols, intl;
   ZxValue active_realm;
-  ZxValue atomics, atomic_waiters, temporal;
+  ZxValue atomics, atomic_waiters;
   ZxNative function_constructor;
   int (*host_constructor)(ZxNative);
   /* Object operations (ZX_OPERATION_*) of host objects with their own
@@ -518,6 +517,8 @@ ZxValue zx_import_request(ZxRuntime *, ZxValue, ZxValue, int *);
 int zx_is_symbol(ZxValue);
 ZxValue zx_array(ZxRuntime *, const ZxValue *, size_t);
 int zx_collection_kind(ZxValue);
+/* The object carries a STATE_SET value of some module. */
+int zx_copy_state(ZxRuntime *, ZxValue source, ZxValue copy);
 ZxValue zx_collection_new(ZxRuntime *, int);
 void zx_collection_insert(ZxValue, ZxValue, ZxValue);
 int zx_collection_next(ZxValue, size_t *, ZxValue *, ZxValue *);

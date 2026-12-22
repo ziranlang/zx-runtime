@@ -131,10 +131,6 @@ static ZxValue big_text(ZxRuntime *r, const BigInt *a, unsigned base) {
   return result;
 }
 
-static int big_magnitude(const BigInt *a, const BigInt *b) {
-  return ziran_bigint_magnitude(a, b);
-}
-
 static int big_compare(const BigInt *a, const BigInt *b) {
   return ziran_bigint_compare(a, b);
 }

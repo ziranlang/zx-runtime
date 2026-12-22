@@ -153,14 +153,6 @@ static ZxValue property_storage(ZxRuntime *r, ZxValue target, int create) {
     }
     return *fields;
   }
-  if (zx_userdata_data(target, &date_class)) {
-    ZxValue *fields = target.heap->items[0].heap->items;
-    if (fields->type == ZX_VOID && create) {
-      *fields = zx_object(r, NULL, NULL, 0);
-      object_info(r, *fields)->prototype = intrinsic_prototype(r, zx_utf8(r, "Date"));
-    }
-    return *fields;
-  }
   if (zx_collection_kind(target) || as_view(target)) {
     ZxValue *fields = &target.heap->items[2];
     if (fields->type == ZX_VOID && create) {
@@ -269,11 +261,9 @@ static ZxValue convert_descriptor(ZxRuntime *r, ZxValue spec) {
   ZxRoots roots = {r->roots, live, 3};
   r->roots = &roots;
   int accessor = 0, data = 0;
-  ZxValue fields =
-      zx_userdata_data(spec, &date_class) ? property_storage(r, spec, 1) : spec;
   for (int i = 0; i < 6; i++) {
     live[2] = zx_utf8(r, names[i]);
-    if (!zx_has(r, fields, live[2])) {
+    if (!zx_has(r, spec, live[2])) {
       continue;
     }
     ZxValue value = zx_get(r, spec, live[2]);
@@ -516,6 +506,25 @@ static ZxValue *object_state(ZxValue value) {
   return info && info->state.type == ZX_ARRAY ? info->state.heap->items : NULL;
 }
 
+/* Give COPY the state of SOURCE and its parent, whose methods read the state.
+ * A state that is not a plain value belongs to its module: the result is 0. */
+int zx_copy_state(ZxRuntime *r, ZxValue source, ZxValue copy) {
+  const ZxValue *state = object_state(source);
+  if (!state) {
+    return 1;
+  }
+  int type = state[STATE_VALUE].type;
+  if (type != ZX_NUMBER && type != ZX_STRING && type != ZX_BOOLEAN && type != ZX_NULL &&
+      type != ZX_VOID) {
+    return 0;
+  }
+  ZxValue fresh = zx_array(r, state, STATE_LENGTH);
+  ObjectIndex *info = object_info(r, copy);
+  info->state = fresh;
+  info->prototype = parent_record(source);
+  return 1;
+}
+
 /* STATE_SET (object, key, name, value). The key is compared by identity, so
  * only the module that made it can read or replace the state. */
 static ZxValue state_set(ZxRuntime *r, const ZxValue *args, size_t n) {
@@ -558,7 +567,6 @@ static ZxValue object_tag(ZxRuntime *r, ZxValue target) {
                     : primitive.type == ZX_BOOLEAN          ? "Boolean"
                     : primitive.type == ZX_NUMBER           ? "Number"
                     : error_kind(target)                    ? "Error"
-                    : zx_userdata_data(target, &date_class) ? "Date"
                                                             : "Object";
   ZxValue obj = proxy_object(target) ? target : object_prototype(r, target);
   ZxValue custom = zx_get(r, obj, well_known_key(r, "toStringTag"));
@@ -693,7 +701,7 @@ static int is_constructor(ZxRuntime *r, ZxValue fn) {
   return entry == construct_numeric || entry == abstract_typed_array ||
          entry == empty_function || entry == standalone_function ||
          entry == dynamic_function_constructor || entry == r->function_constructor ||
-         entry == shadow_constructor || entry == temporal_construct ||
+         entry == shadow_constructor ||
          (r->host_constructor && r->host_constructor(entry));
 }
 
@@ -1162,9 +1170,7 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
          (target.heap->builtin >= ZX_BUILTIN_MAP &&
           target.heap->builtin <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
          target.heap->builtin == ZX_BUILTIN_REGEXP ||
-         target.heap->builtin == ZX_BUILTIN_DATE ||
-         ZX_ERROR_CONSTRUCTOR(target.heap->builtin) || function_ctor ||
-         native_function_is(r, target, temporal_construct))) {
+         ZX_ERROR_CONSTRUCTOR(target.heap->builtin) || function_ctor)) {
       if (!set_parent(r, result, prototype)) {
         property_error(r, "cannot initialize constructed prototype");
       }
@@ -1557,8 +1563,6 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
       define_prototype_method(r, proto, methods[i],
                               zx_native_closure(r, object_method_call, captured, 2));
     }
-  } else if (named(name, "Date")) {
-    initialize_date_prototype(r, proto);
   } else if (named(name, "Number") || named(name, "String")) {
     const char *const numbers[] = {"toString",    "toLocaleString", "toFixed",
                                    "toPrecision", "toExponential",  "valueOf"};

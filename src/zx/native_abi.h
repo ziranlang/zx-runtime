@@ -139,7 +139,6 @@ static const uint32_t zx_native_layout[] = {
     FIELD(ZxRuntime, active_realm),
     FIELD(ZxRuntime, atomics),
     FIELD(ZxRuntime, atomic_waiters),
-    FIELD(ZxRuntime, temporal),
     FIELD(ZxRuntime, function_constructor),
     FIELD(ZxRuntime, host_constructor),
     FIELD(ZxRuntime, promise_rejection),
