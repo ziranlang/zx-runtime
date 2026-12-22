@@ -504,6 +504,8 @@ ZxValue zx_byte_string(ZxRuntime *, const char *bytes, size_t length);
 /* The code units of LEFT followed by those of RIGHT; both must be strings.
    Two byte strings join to a byte string. No value converts. */
 ZxValue zx_join_strings(ZxRuntime *, ZxValue left, ZxValue right);
+/* Below, equal to or above zero, by the code units of two strings. */
+int zx_string_order(ZxValue left, ZxValue right);
 /* Tagged storage equality: unlike tags differ, NaN differs from itself,
    zero signs compare equal, strings compare their code units, and other
    values compare identity. */
