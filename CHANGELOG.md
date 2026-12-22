@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Implement RESULT_TYPE. Native call contexts start with their frame, string
+  constants and modules, so compiled code reads them in place. Entering a
+  function stores its frame fields one by one and clears its registers inline.
+
 - Implement HANDLE_CALL. The handler runs before the failing frames unwind
   and receives the unchanged exception through the ordinary value call, so
   the frontend hook table no longer has a handler entry. Root the body,

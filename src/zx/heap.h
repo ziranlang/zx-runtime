@@ -64,6 +64,15 @@ static inline ZxValue *zx_frame_capture(ZxFrame *frame, uint32_t index) {
   return closure->items[index].heap->items;
 }
 
+/* The start of every native call context. Emitted bodies read constants,
+   module slots, captures and the source line through these fields in place,
+   so the emitter mirrors this layout and asserts it. */
+typedef struct {
+  ZxFrame frame;
+  const ZxValue *strings;
+  const ZxModule *modules;
+} ZxNativeContext;
+
 static inline ZxValue *zx_module_slot(ZxRuntime *r, uint32_t module, uint32_t slot) {
   if (module >= r->program.module_count || slot >= r->program.modules[module].slots) {
     zx_error("bad global");
@@ -198,6 +207,25 @@ static inline int zx_untyped_signature(const ZxFunction *f) {
   return 1;
 }
 
+/* Compiled code stores a value's tag and payload separately. Read them the
+   same way: one wide load over two recent narrower stores stalls. */
+static inline ZxValue zx_read_value(const ZxValue *value) {
+  ZxValue copy;
+  copy.type = value->type;
+  copy.word = value->word;
+  return copy;
+}
+
+/* Four slots at a time keep each clear a fixed size the compiler can inline. */
+static inline void zx_clear_values(ZxValue *values, size_t count) {
+  for (; count >= 4; count -= 4, values += 4) {
+    memset(values, 0, 4 * sizeof *values);
+  }
+  for (; count; count--, values++) {
+    memset(values, 0, sizeof *values);
+  }
+}
+
 /* A verified untyped signature needs no parameter checks. The compiler passes
    its compact register count here, while direct execution uses the full set.
    A frame that needs a new chunk or a diagnostic goes through the checked
@@ -206,31 +234,46 @@ static inline void zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closur
                                     const ZxValue *args, size_t argc,
                                     uint32_t registers, uint32_t locals,
                                     uint32_t arity) {
-  ZxStackChunk *stack = r->stack;
-  size_t slots = (size_t)registers + locals;
-  if (!stack || slots > stack->capacity - stack->used || r->depth >= 512 ||
-      argc < arity) {
+  ZxStackChunk *caller = r->stack, *stack = caller;
+  size_t slots = (size_t)registers + locals, used = stack ? stack->used : 0;
+  size_t start = used;
+  if (stack && slots > stack->capacity - used) {
+    /* A call that crosses into the retained next chunk costs no more than one
+       that does not. Only a missing or undersized chunk needs an allocation. */
+    stack = stack->next;
+    start = 0;
+  }
+  if (!stack || slots > stack->capacity || r->depth >= 512 || argc < arity) {
     *frame = zx_native_frame(r, closure, args, argc, registers);
     return;
   }
   r->depth++;
   zx_raise_runtime(r);
-  ZxValue *values = stack->values + stack->used;
-  *frame = (ZxFrame){.parent = r->frame,
-                     .closure = closure,
-                     .registers = values,
-                     .locals = values + registers,
-                     .nregisters = registers,
-                     .nlocals = locals,
-                     .stack = stack,
-                     .stack_used = stack->used};
-  stack->used += slots;
+  ZxValue *values = stack->values + start;
+  /* Store each field. A compound literal zeroes the whole record first, and
+     compilers do that with a slow block clear. zx_debug_enter sets the rest. */
+  frame->parent = r->frame;
+  frame->closure = closure;
+  frame->registers = values;
+  frame->locals = values + registers;
+  frame->nregisters = registers;
+  frame->nlocals = locals;
+  frame->line = 0;
+  frame->stack = caller;
+  frame->stack_used = used;
+  frame->native = 0;
+  stack->used = start + slots;
+  r->stack = stack;
+  /* Locals follow the registers. Frames are small, so copy and clear them
+     in place instead of calling the C library on every entry. */
   if (arity) {
-    memcpy(frame->locals, args, arity * sizeof *args);
-    memset(values, 0, registers * sizeof *values);
-    memset(frame->locals + arity, 0, (locals - arity) * sizeof *values);
+    for (uint32_t i = 0; i < arity; i++) {
+      frame->locals[i] = zx_read_value(args + i);
+    }
+    zx_clear_values(values, registers);
+    zx_clear_values(frame->locals + arity, locals - arity);
   } else {
-    memset(values, 0, slots * sizeof *values);
+    zx_clear_values(values, slots);
   }
   zx_debug_enter(r, frame, &r->program.functions[closure.heap->function]);
 }

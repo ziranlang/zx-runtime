@@ -2002,6 +2002,14 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       }
       return zx_number(f->parameters[index]);
     }
+    case ZX_BUILTIN_RESULT_TYPE:
+      if (n != 1) {
+        zx_error("a result type requires one value");
+      }
+      return zx_number(args[0].type == ZX_FUNCTION &&
+                               args[0].heap->builtin == ZX_HEAP_CLOSURE
+                           ? r->program.functions[args[0].heap->function].result
+                           : -1);
     case ZX_BUILTIN_VALUE_TYPE:
       return zx_number(n ? (double)args[0].type : 0.0);
 
