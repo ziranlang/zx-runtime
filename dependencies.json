@@ -93,12 +93,12 @@
     }
   },
   "zx-spec": {
-    "commit": "d9c674a911ffe724efeecdc80099ae798b3b0576",
+    "commit": "f428e318823fa7d3ed6452b3a12104ffa0dc8e34",
     "files": {
       "LICENSE": "65f6a112e0ae20e040ec94b1a578c0cffb9aadb4c4b7aad2ceb9c14f3143cab7",
       "Makefile": "7bfce09ceab78a568ab8a499b6192c5d199114d289761348819ef176f76ac02c",
       "docs/image.md": "319272a61297b2c4df12b5ec381f7871c2d127c4d4c669832714578b6dcca30c",
-      "src/builtin_ids.h": "cf142daba9fcc3e37ee5885f72545589f67fa658949c76480acecafc50e53dcb",
+      "src/builtin_ids.h": "a0993ea82c142142c10ad77ba04b266243f355f0ba2c20224337bd485e34b8a6",
       "src/capabilities.h": "6881e56032e2a4ebd8eebdbfa4788efe40b0130d094b7a2e8c8a50f2e0e3cd73",
       "src/descriptors.h": "60cc2dfd44b00834a437ecf24e8ddc4a947a45794ca02a837ef4433d9e2eb785",
       "src/intrinsics01.h": "d6b8b628aa30d7f80b842356464428888492e61d203f5329769e2b9d3afa6712",
@@ -108,11 +108,11 @@
       "tests/capability_fixtures.py": "0aa4e8cb15c9d8355ad68d881c106a06687219b3e81cbf21f0a7118d9f0613b1",
       "tests/conformance.py": "e4455027a341f14bcbecb79ae37d3714d6202b32053332d44423adeb7e52ffdf",
       "tests/descriptor_fixtures.py": "43f98118397b1f4592b8b78ed0fb4c4866b23da415823db2abd162cc024d855a",
-      "tests/intrinsic_fixtures.py": "d89f836a7f79b30d84db424dd4d591c881db5caffe3e6ee2f3fd99c12cd9a057",
+      "tests/intrinsic_fixtures.py": "d32aa3965c64dfbb99fcbb6d62ee3e6abe24e1c549b961e953cd421cd6b0d9e3",
       "tests/memory_operand_fixtures.py": "a63f08b6ad9e926cf3c79e15c4b511373d2986ae540379f4bab6938b3697af44",
       "tests/metadata_fixtures.py": "f4d6dc9a19a1c6aa9b780e34fb302d6118dca3c9d39ee59b93a77d39254e413e",
       "tests/run.py": "56753ca28a55af6a3e117dd74cf8cbd4ae86f1a201b49b63fbc76102183bc3c8",
-      "tests/run_programs.py": "8922db33aa7a0c512cf09dde43e8d7f01785d19095763cb9784f5367f2288390",
+      "tests/run_programs.py": "d0e4a586c7724a5f15c7a5056db9ee697d61291f545d2c8cca80f3de14309323",
       "tests/signature_fixtures.py": "cf3878e1459b6dd56a3fbb4263dbe219a0b5d44094fcf2fa9a9558061b5395fc",
       "tests/ssa.c": "42bed640db37a68c919ab39a2d468693db77676642f95cd47b0199804489e6c7",
       "tests/ssa_fixtures.py": "5674601d860838e9a4f515de57cec46a64bc8b701f1dd7f2132d8feea22db212",

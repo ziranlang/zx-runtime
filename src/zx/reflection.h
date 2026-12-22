@@ -740,8 +740,7 @@ static int is_constructor(ZxRuntime *r, ZxValue fn) {
   return entry == construct_numeric || entry == abstract_typed_array ||
          entry == empty_function || entry == standalone_function ||
          entry == dynamic_function_constructor || entry == r->function_constructor ||
-         entry == iterator_constructor || entry == shadow_constructor ||
-         entry == temporal_construct ||
+         entry == shadow_constructor || entry == temporal_construct ||
          (r->host_constructor && r->host_constructor(entry));
 }
 
@@ -1171,8 +1170,6 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
       ZxValue intrinsics = realm.heap->items[1];
       if (function_ctor) {
         prototype = read_field(r, intrinsics, "Function");
-      } else if (native_function_is(r, target, iterator_constructor)) {
-        prototype = read_field(r, intrinsics, "Iterator");
       } else if (native_function_is(r, target, construct_numeric)) {
         prototype =
             read_field(r, intrinsics, zx_view_names[(int)target.heap->items[0].number]);

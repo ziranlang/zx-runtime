@@ -1033,13 +1033,9 @@ static bool template_array(ZxValue v) {
 }
 
 static ZxValue array_from_constructor(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-static ZxValue iterator_from(ZxRuntime *, ZxValue);
-static int iterator_instance(ZxRuntime *, ZxValue);
-static ZxValue iterator_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
-                                 size_t);
-static ZxValue iterator_constructor(ZxRuntime *, ZxValue, const ZxValue *, size_t);
+static ZxValue iterator_dispatch(ZxRuntime *, ZxValue, ZxValue);
+static ZxValue iterator_open(ZxRuntime *, ZxValue, int);
 static ZxValue iterator_call(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-static ZxValue iterator_intrinsic(ZxRuntime *, ZxValue, ZxValue);
 
 #include "properties.h"
 static bool typed_number_element(ZxValue, ZxValue, ZxValue *, bool);
@@ -1548,11 +1544,7 @@ static ZxValue intrinsic_prototype(ZxRuntime *r, ZxValue key) {
       }
     }
     put_field(r, r->prototypes, key, prototype);
-    if (named(key, "Iterator") || named(key, "IteratorConstructor")) {
-      prototype = iterator_intrinsic(r, key, prototype);
-    } else {
-      initialize_prototype(r, key, prototype);
-    }
+    initialize_prototype(r, key, prototype);
   }
   return prototype;
 }
@@ -2378,11 +2370,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       id == ZX_BUILTIN_OBJECT_GROUP_BY || id == ZX_BUILTIN_OBJECT_ASSIGN) {
     return object_builtin(r, id, args, n);
   }
-  if (id == ZX_BUILTIN_ITERATOR_FROM) {
-    return iterator_from(r, n ? args[0] : zx_void());
-  }
-  if (id == ZX_BUILTIN_IS_ITERATOR) {
-    return zx_boolean(n && iterator_instance(r, args[0]));
+  if (id == ZX_BUILTIN_ITERATOR_OPEN) {
+    return iterator_open(r, n ? args[0] : zx_void(), 0).heap->items[0];
   }
   if (id == ZX_BUILTIN_JSX_BINDING) {
     if (n != 2 || args[0].type != ZX_FUNCTION) {

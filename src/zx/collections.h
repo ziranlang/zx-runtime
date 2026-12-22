@@ -333,7 +333,6 @@ static ZxValue collection_iterator(ZxRuntime *r, ZxValue source, ZxValue mode) {
 }
 
 static ZxValue read_field(ZxRuntime *, ZxValue, const char *);
-static ZxValue iterator_open(ZxRuntime *, ZxValue, int);
 static ZxValue iterator_direct(ZxRuntime *, ZxValue);
 static int iterator_read(ZxRuntime *, ZxValue, ZxValue *);
 static ZxValue iterator_close(ZxRuntime *, ZxValue);
@@ -823,7 +822,7 @@ static ZxValue collection_create(ZxRuntime *r, int id, ZxValue prototype,
   ZxValue kind = zx_number(id), result;
   ZxValue fill = zx_native_closure(r, collection_fill, &kind, 1);
   if (!zx_protected_call(r, fill, live, 3, &result)) {
-    close_records(r, zx_void(), live[2], 1, result);
+    close_and_throw(r, live[2], result);
   }
   r->roots = roots.parent;
   return result;

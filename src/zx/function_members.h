@@ -579,11 +579,7 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
     return object_method_dispatch(r, receiver, fn.heap->items[1], args, n);
   }
   if (native_function_is(r, fn, iterator_call)) {
-    return iterator_dispatch(r, receiver, fn.heap->items[0], args, n);
-  }
-  if (native_function_is(r, fn, iterator_constructor) && new_target.type != ZX_VOID &&
-      !equal(fn, new_target)) {
-    return receiver;
+    return iterator_dispatch(r, receiver, fn.heap->items[0]);
   }
   if (native_function_is(r, fn, bound_sequence_call)) {
     if (new_target.type != ZX_VOID) {

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Iterator helpers, `Iterator.from` and disposal of iterators are gone from the runner; `ziran/javascript` has them.
 - A program can read standard input again after an earlier end of input.
 - `STATE_SET` and `STATE_GET` give an object a hidden state that only one module can read.
 - A call that is too deep throws a `RangeError` instead of a string.

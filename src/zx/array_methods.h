@@ -517,15 +517,7 @@ static ZxValue array_splice(ZxRuntime *r, ZxValue v, size_t first, size_t remove
   return result;
 }
 
-enum IteratorKind {
-  ITER_ARRAY = 1,
-  ITER_STRING,
-  ITER_MAP,
-  ITER_SET,
-  ITER_REGEXP,
-  ITER_WRAPPER,
-  ITER_HELPER
-};
+enum IteratorKind { ITER_ARRAY = 1, ITER_STRING, ITER_MAP, ITER_SET, ITER_REGEXP };
 
 static ZxValue iterator_object(ZxRuntime *, enum IteratorKind, ZxValue);
 static ZxValue iterator_step(ZxRuntime *, int, ZxValue);
@@ -564,7 +556,7 @@ static ZxValue iterator_direct(ZxRuntime *, ZxValue);
 static int copy_array_values(ZxRuntime *, ZxValue, ZxValue);
 static ZxValue iterator_invoke(ZxRuntime *, ZxValue, ZxValue);
 static int iterator_read(ZxRuntime *, ZxValue, ZxValue *);
-static void close_records(ZxRuntime *, ZxValue, ZxValue, int, ZxValue);
+static void close_and_throw(ZxRuntime *, ZxValue, ZxValue);
 
 /* Read the iterator method before construction, and open it afterwards.
  * The result constructor receives a length only for array-like input. */
@@ -649,7 +641,7 @@ static ZxValue array_from_constructor(ZxRuntime *r, ZxValue constructor,
   ZxRoots roots = {r->roots, &fill, 1};
   r->roots = &roots;
   if (!zx_protected_call(r, fill, args, n, &result)) {
-    close_records(r, zx_void(), fill.heap->items[3], 1, result);
+    close_and_throw(r, fill.heap->items[3], result);
   }
   r->roots = roots.parent;
   return result;
