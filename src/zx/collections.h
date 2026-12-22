@@ -150,9 +150,30 @@ static void collection_delete(Collection *c, CollectionEntry *e) {
   c->size--;
 }
 
+/* Weak collections have no iterators, so the slots of collected keys can go.
+   Without this every collection would visit all keys the table ever had. */
+static int collection_compact(Collection *c) {
+  if (c->kind < ZX_BUILTIN_WEAK_MAP || c->size > c->used / 2) {
+    return 0;
+  }
+  size_t used = 0;
+  for (size_t i = 0; i < c->used; i++) {
+    if (c->entries[i].live) {
+      c->entries[used++] = c->entries[i];
+    }
+  }
+  c->used = used;
+  free(c->buckets);
+  c->buckets = NULL;
+  return 1;
+}
+
 static void collection_append(Collection *c, ZxValue key, ZxValue value,
                               ZxValue token) {
   int grow = c->used == c->capacity;
+  if (grow && c->capacity && collection_compact(c)) {
+    grow = 0;
+  }
   if (grow) {
     if (c->capacity > SIZE_MAX / 2 / sizeof(CollectionEntry)) {
       zx_error("collection too large");
