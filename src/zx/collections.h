@@ -534,22 +534,19 @@ static ZxValue table_fill(ZxRuntime *r, ZxValue out, ZxValue source, ZxValue rec
 static ZxValue table_collect(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
   (void)fn;
   (void)n;
-  ZxValue out = args[0], record = args[1], item = zx_void();
+  ZxValue out = args[0], record = args[1], live[2] = {zx_void(), zx_void()};
   int kind = zx_collection_kind(out);
   int pairs = kind == ZX_BUILTIN_MAP || kind == ZX_BUILTIN_WEAK_MAP;
-  ZxRoots roots = {r->roots, &item, 1};
+  ZxRoots roots = {r->roots, live, 2};
   r->roots = &roots;
-  while (iterator_read(r, record, &item)) {
+  while (iterator_read(r, record, live)) {
     if (!pairs) {
-      table_put(r, out, item, zx_void());
-    } else if (dense_array(r, item)) {
-      ZxValue pair[2] = {zx_void(), zx_void()};
-      for (size_t i = 0; i < 2 && i < item.heap->length; i++) {
-        pair[i] = zx_get(r, item, zx_number((double)i));
-      }
-      table_put(r, out, pair[0], pair[1]);
+      table_put(r, out, live[0], zx_void());
+    } else if (live[0].type == ZX_ARRAY) {
+      live[1] = zx_get(r, live[0], zx_number(0));
+      table_put(r, out, live[1], zx_get(r, live[0], zx_number(1)));
     } else {
-      table_fill(r, out, zx_void(), record, item);
+      table_fill(r, out, zx_void(), record, live[0]);
       break;
     }
   }
