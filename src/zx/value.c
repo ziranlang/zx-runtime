@@ -2613,14 +2613,23 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_native_closure(r, call_wrapped_function, args, n);
   }
   if (id == ZX_BUILTIN_BOXED_IS) {
-    if (n != 2 || args[0].type != ZX_OBJECT || !args[0].heap->data) {
+    double kind = n == 2 && args[1].type == ZX_NUMBER ? args[1].number : 0;
+    if (kind != 2 && kind != ZX_BUILTIN_NUMBER && kind != ZX_BUILTIN_BIGINT &&
+        kind != ZX_BUILTIN_SYMBOL && kind != ZX_BUILTIN_BOOLEAN) {
+      zx_error("a boxed test takes a value and the kind of a plain value");
+    }
+    if (args[0].type != ZX_OBJECT || !args[0].heap->data) {
       return zx_boolean(0);
     }
-    ObjectIndex *info = args[0].heap->data;
-    int kind = args[1].number == 2                   ? ZX_STRING
-               : args[1].number == ZX_BUILTIN_NUMBER ? ZX_NUMBER
-                                                     : ZX_BOOLEAN;
-    return zx_boolean(info->boxed.type == kind);
+    ZxValue boxed = ((ObjectIndex *)args[0].heap->data)->boxed;
+    if (boxed.type == ZX_USERDATA) {
+      return zx_boolean(kind ==
+                        (zx_is_symbol(boxed) ? ZX_BUILTIN_SYMBOL : ZX_BUILTIN_BIGINT));
+    }
+    return zx_boolean(boxed.type == (kind == 2                    ? ZX_STRING
+                                     : kind == ZX_BUILTIN_NUMBER  ? ZX_NUMBER
+                                     : kind == ZX_BUILTIN_BOOLEAN ? ZX_BOOLEAN
+                                                                  : ZX_USERDATA));
   }
   if (id == 2) {
     if (!n) {

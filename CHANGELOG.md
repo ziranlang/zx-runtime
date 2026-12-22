@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `BOXED_IS` also answers for big integers and symbols; any other kind is an error.
 - Standalone ZX01 loader, interpreter and host interfaces, with a headless archive build. `portable.mk` lists its sources.
 - The built-in Lua runtime is gone; Lua support belongs in `ziran/lua`. Missing native bindings report `CompatibilityModuleUnavailable`.
 - New builtins: `RESULT_TYPE`, `HANDLE_CALL`, `FIBER_*`, `GC_*`, frame and function reflection, and `ITEMS_*`, `UNITS_*` and `OWN_KEYS`.
