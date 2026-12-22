@@ -47,6 +47,22 @@ static inline const char *zx01_roles(uint32_t op) {
   return zx_wire_intrinsic(op, &schema) ? schema.roles : NULL;
 }
 
+/* The operand that names a function of the image, or NULL. */
+static inline uint32_t *zx_function_operand(uint32_t op, uint32_t *args,
+                                            uint32_t count) {
+  switch (op) {
+  case ZX_OP_CLOSURE:
+  case ZX_OP_DIRECT:
+    return count > 1 ? args + 1 : NULL;
+  case ZX_OP_ARITH:
+    return count > 4 ? args + 4 : NULL;
+  case ZX_OP_UNARY:
+    return count > 3 ? args + 3 : NULL;
+  default:
+    return NULL;
+  }
+}
+
 static inline int zx01_setter(uint32_t op) {
   return op == ZX_OP_SET;
 }

@@ -1527,7 +1527,7 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
       break;
     }
     case ZX_OP_GUARDED:
-    case ZX_OP_BINARY: {
+    case ZX_OP_ARITH: {
       int guard = ins->op == ZX_OP_GUARDED;
       op = a[1];
       if (guard) {
@@ -1561,8 +1561,8 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
       }
       /* Increment and decrement branch on typeof before ToNumeric. A
          proven Number can never take the BigInt edge or call valueOf. */
-      if (ins->op == ZX_OP_BINARY && (op == 6 || op == 7) &&
-          path[a[2]] == TYPE_NUMBER && path[a[3]] >= STRING_AT) {
+      if (ins->op == ZX_OP_ARITH && (op == 6 || op == 7) && path[a[2]] == TYPE_NUMBER &&
+          path[a[3]] >= STRING_AT) {
         static const uint16_t number[] = {'n', 'u', 'm', 'b', 'e', 'r'};
         ZxValue key = program->strings[f->code[top + path[a[3]] - STRING_AT].args[1]];
         int equal = key.type == ZX_STRING && key.heap->length == 6 &&
@@ -1578,7 +1578,7 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
       }
       /* A successful numeric pull cannot equal the undefined miss marker.
          The ordinary IteratorStep handles the first rejected pull. */
-      if (ins->op == ZX_OP_BINARY && op == ZX_GUARD_EQ && left >= ZX_TRACE_REGS &&
+      if (ins->op == ZX_OP_ARITH && op == ZX_GUARD_EQ && left >= ZX_TRACE_REGS &&
           left < ZX_TRACE_FIRST_LIST &&
           t->steps[left - ZX_TRACE_REGS].op == ZX_TRACE_NEXT && t->alias[a[3]] < regs &&
           !t->missing) {
@@ -1634,7 +1634,7 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
         if (zx_guard_comparison(op)) {
           kind = ZX_BOOLEAN;
         }
-        if (ins->op == ZX_OP_BINARY && op == 4) {
+        if (ins->op == ZX_OP_ARITH && op == 4) {
           /* The ordinary numeric remainder truncates toward zero. It must
              not acquire the guarded floor semantics. */
           op = ZX_TRACE_REMAINDER;
@@ -1787,7 +1787,7 @@ static inline ZxTraceSources zx_trace_sources(const ZxInstruction *ins) {
   case ZX_OP_NULL:
     src.first = ins->count;
     break;
-  case ZX_OP_BINARY:
+  case ZX_OP_ARITH:
     src = (ZxTraceSources){2, ZX_SOURCE_PAIR};
     break;
   case ZX_OP_UNARY:

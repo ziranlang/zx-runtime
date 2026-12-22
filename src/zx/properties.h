@@ -412,47 +412,6 @@ static ZxValue ordinary_primitive(ZxRuntime *r, ZxValue value, int prefer_string
 
 ZxValue zx_builtin_number(ZxRuntime *, const ZxValue *, size_t);
 
-/* ECMAScript IsLooselyEqual. Objects only coerce when compared with a
- * primitive. Never round a BigInt operand to a double for comparison. */
-static int loose_equal(ZxRuntime *r, ZxValue a, ZxValue b) {
-  if (a.type == ZX_NULL || a.type == ZX_VOID || b.type == ZX_NULL ||
-      b.type == ZX_VOID) {
-    return (a.type == ZX_NULL || a.type == ZX_VOID) &&
-           (b.type == ZX_NULL || b.type == ZX_VOID);
-  }
-  if (proxy_object(a) && proxy_object(b)) {
-    return equal(a, b);
-  }
-  if (proxy_object(a)) {
-    return loose_equal(r, ordinary_primitive(r, a, -1), b);
-  }
-  if (proxy_object(b)) {
-    return loose_equal(r, a, ordinary_primitive(r, b, -1));
-  }
-  if (a.type == b.type) {
-    return equal(a, b);
-  }
-  if (zx_is_symbol(a) || zx_is_symbol(b)) {
-    return 0;
-  }
-  if (big_data(b)) {
-    return loose_equal(r, b, a);
-  }
-  if (big_data(a)) {
-    if (b.type == ZX_STRING) {
-      BigInt *parsed = big_parse(b);
-      int same = parsed && !big_compare(big_data(a), parsed);
-      free(parsed);
-      return same;
-    }
-    if (b.type == ZX_NUMBER && (!isfinite(b.number) || trunc(b.number) != b.number)) {
-      return 0;
-    }
-    return equal(a, big_convert(r, b));
-  }
-  return zx_builtin_number(r, &a, 1).number == zx_builtin_number(r, &b, 1).number;
-}
-
 static double property_number(ZxRuntime *r, ZxValue value) {
   /* A Number is already primitive and cannot run a conversion hook. Preserve
      its bits, including signed zero and NaN, without invoking Number(). */

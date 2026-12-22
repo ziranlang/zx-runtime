@@ -18,8 +18,6 @@ ZX_INSTRUCTION(GLOBAL_GET, 9, 3, R(a[0]) = *zx_module_slot(r, a[1], a[2]);)
 ZX_INSTRUCTION(GLOBAL_SET, 10, 3, *zx_module_slot(r, a[0], a[1]) = R(a[2]);)
 ZX_INSTRUCTION(CAPTURE_GET, 11, 2, R(a[0]) = *zx_frame_capture(&frame, a[1]);)
 ZX_INSTRUCTION(CAPTURE_SET, 12, 2, *zx_frame_capture(&frame, a[0]) = R(a[1]);)
-ZX_INSTRUCTION(BINARY, 13, 4, R(a[0]) = zx_eval_binary(r, a[1], R(a[2]), R(a[3]));)
-ZX_INSTRUCTION(UNARY, 14, 3, R(a[0]) = zx_unary(r, a[1], R(a[2]));)
 #if !defined(ZX_COMPILED_OPS) && !defined(ZX_STRAIGHT_OPS)
 ZX_INSTRUCTION(JUMP, 15, 1, pc = a[0] - 1; continue;)
 ZX_INSTRUCTION(
@@ -120,6 +118,38 @@ ZX_INSTRUCTION(DIRECT, 75, -2, {
 ZX_INSTRUCTION(I32, 76, 5, R(a[0]) = zx_i32(a[1], a[2], R(a[3]), R(a[4]));)
 ZX_INSTRUCTION(I32_ARGUMENT, 77, 2,
                R(a[0]) = zx_i32_argument(a[1] < argc ? args[a[1]] : zx_void());)
+/* Numbers are computed here. For anything else the image names a function after
+   the inputs. It gets the inputs and all further operands. */
+ZX_INSTRUCTION(ARITH, 78, -4, {
+  if (count == 4 || zx_arith_direct(a[1], R(a[2]), R(a[3]))) {
+    R(a[0]) = zx_eval_binary(r, a[1], R(a[2]), R(a[3]));
+  } else {
+    ZxValue inputs[ZX01_ARITH_WORDS];
+    size_t n = 0;
+    for (uint32_t k = 2; k < count; k++) {
+      if (k != 4) {
+        inputs[n++] = R(a[k]);
+      }
+    }
+    ZxValue result = zx_call_direct(r, a[4], inputs, n);
+    R(a[0]) = result;
+  }
+})
+ZX_INSTRUCTION(UNARY, 79, -3, {
+  if (count == 3 || !a[1] || R(a[2]).type == ZX_NUMBER) {
+    R(a[0]) = zx_unary(r, a[1], R(a[2]));
+  } else {
+    ZxValue inputs[ZX01_ARITH_WORDS];
+    size_t n = 0;
+    for (uint32_t k = 2; k < count; k++) {
+      if (k != 3) {
+        inputs[n++] = R(a[k]);
+      }
+    }
+    ZxValue result = zx_call_direct(r, a[3], inputs, n);
+    R(a[0]) = result;
+  }
+})
 /* Typed scalar operations on registers of a statically known portable type.
    a[1] names the type, except for conversions, whose a[1..3] are the mode,
    the operand type and the result type. */
