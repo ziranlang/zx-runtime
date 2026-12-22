@@ -658,9 +658,6 @@ static ZxValue object_member(ZxRuntime *r, ZxValue obj, ZxValue key) {
 
 static ZxValue dynamic_function_constructor(ZxRuntime *, ZxValue, const ZxValue *,
                                             size_t);
-#if defined(ZX_ICU_ZONE) && U_ICU_VERSION_MAJOR_NUM >= 74
-static ZxValue intl_construct(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-#endif
 #include "exotic.h"
 
 /* GetFunctionRealm follows bound targets only when the prototype is not an
@@ -706,11 +703,6 @@ static int is_constructor(ZxRuntime *r, ZxValue fn) {
     return 0;
   }
   ZxNative entry = r->natives[fn.heap->function].function;
-#if defined(ZX_ICU_ZONE) && U_ICU_VERSION_MAJOR_NUM >= 74
-  if (entry == intl_construct) {
-    return 1;
-  }
-#endif
   return entry == construct_numeric || entry == abstract_typed_array ||
          entry == empty_function || entry == standalone_function ||
          entry == dynamic_function_constructor || entry == r->function_constructor ||
@@ -1319,16 +1311,6 @@ static ZxValue prototype_method(ZxRuntime *r, int setter) {
   return fn;
 }
 
-static ZxValue primitive_function(ZxRuntime *r, ZxValue kind, const char *name,
-                                  int arity) {
-  ZxValue pair[] = {kind, zx_utf8(r, name)};
-  ZxValue fn = zx_native_closure(r, primitive_method, pair, 2);
-  ZxValue fields = function_fields(r, fn, 1);
-  builtin_field(r, fields, "name", pair[1], PROP_CONFIG);
-  builtin_field(r, fields, "length", zx_number(arity), PROP_CONFIG);
-  return fn;
-}
-
 typedef struct {
   const char *name;
   unsigned arity;
@@ -1579,9 +1561,6 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
       builtin_field(r, proto, "length", zx_number(0), 0);
     }
     if (number) {
-      builtin_field(r, proto, "toLocaleString",
-                    sequence_member(r, ZX_NUMBER, zx_void(), zx_utf8(r, "toLocaleString")),
-                    method);
       methods_publish(r, CORE_NUMBER / CORE_KIND, proto);
       return;
     }
@@ -1592,9 +1571,6 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
     }
   } else if (named(name, "Boolean")) {
     object_info(r, proto)->boxed = zx_boolean(0);
-  } else if (named(name, "BigInt")) {
-    builtin_field(r, proto, "toLocaleString",
-                  primitive_function(r, name, "toLocaleString", 0), method);
   } else if (named(name, "RegExp")) {
     initialize_regexp_prototype(r, proto);
   }

@@ -274,7 +274,8 @@ _Noreturn void zx_trap_continue(ZxRuntime *r) {
 
 _Noreturn void zx_memory_trap(ZxMemory *memory) {
   ZxRuntime *r = (ZxRuntime *)(void *)((char *)memory - offsetof(ZxRuntime, memory));
-  zx_trap(r, "trap: memory access out of range");
+  zx_trap(r, memory->refused ? "trap: the system refused the address space of C memory"
+                             : "trap: memory access out of range");
 }
 
 _Noreturn void zx_depth_error(ZxRuntime *r) {

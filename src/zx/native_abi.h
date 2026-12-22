@@ -135,7 +135,6 @@ static const uint32_t zx_native_layout[] = {
     FIELD(ZxRuntime, prototypes),
     FIELD(ZxRuntime, symbol_registry),
     FIELD(ZxRuntime, well_known_symbols),
-    FIELD(ZxRuntime, intl),
     FIELD(ZxRuntime, active_realm),
     FIELD(ZxRuntime, atomics),
     FIELD(ZxRuntime, atomic_waiters),

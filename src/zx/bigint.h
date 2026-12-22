@@ -323,6 +323,3 @@ static ZxValue big_binary(ZxRuntime *r, unsigned op, ZxValue left, ZxValue right
     zx_error("unsupported BigInt operation");
   }
 }
-
-static ZxValue big_locale(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-

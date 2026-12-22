@@ -1008,7 +1008,7 @@ static const char *const array_method_names[] = {
 
 static int sequence_method_name(const ZxRuntime *r, int type, ZxValue key) {
   if (type == ZX_NUMBER) {
-    return named(key, "toLocaleString") || method_find(r, CORE_NUMBER / CORE_KIND, key);
+    return method_find(r, CORE_NUMBER / CORE_KIND, key) != NULL;
   }
   if (type == ZX_STRING) {
     for (size_t i = 0; i < sizeof zx_string_api / sizeof *zx_string_api; i++) {
@@ -1046,9 +1046,9 @@ static ZxValue state_set(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue state_get(ZxValue, ZxValue);
 static ZxValue exotic_state(ZxValue);
 static void exotic_revoke(ZxValue);
-static ZxValue intl_namespace(ZxRuntime *);
 static ZxValue pattern_compile(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue pattern_match(ZxRuntime *, const ZxValue *, size_t);
+static ZxValue locale_call(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue regexp_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue regexp_call(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue regexp_fields(ZxValue);
@@ -2341,6 +2341,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
         zx_error("KEY_DESCRIPTION takes a unique key");
       }
       return symbol_data(args[0])->description;
+    case ZX_BUILTIN_LOCALE:
+      return locale_call(r, args, n);
     case ZX_BUILTIN_DIGITS: {
       double radix = n == 2 && args[1].type == ZX_NUMBER ? args[1].number : 0;
       if (n != 2 || !big_data(args[0]) || radix != trunc(radix) || radix < 2 ||
@@ -2392,9 +2394,6 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
 #endif
   if (id == ZX_BUILTIN_CREATE_REALM) {
     return create_realm(r);
-  }
-  if (id == ZX_BUILTIN_INTL) {
-    return intl_namespace(r);
   }
   if (id >= ZX_BUILTIN_OBJECT && id <= ZX_BUILTIN_DELETE) {
     return reflection_builtin(r, id, args, n);
@@ -3477,15 +3476,18 @@ ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
 #include "realm.h"
 #include "shadow_realm.h"
 #include "module_import.h"
-#include "intl.h"
+
+/* The first locale of a list, as text. */
+static ZxValue first_locale(ZxRuntime *r, ZxValue locale) {
+  if (locale.type == ZX_ARRAY) {
+    locale = locale.heap->length ? locale.heap->items[0] : zx_void();
+  }
+  return locale.type == ZX_OBJECT ? ordinary_primitive(r, locale, 1) : locale;
+}
+
+#include "locale.h"
 #include "pattern.h"
 #include "regexp.h"
-#include "locale_number.h"
-
-static ZxValue big_locale(ZxRuntime *r, ZxValue value, const ZxValue *args, size_t n) {
-  DecimalFormat format = decimal_format(r, args, n);
-  return localized_bigint(r, value, &format);
-}
 
 ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
                   size_t n) {
@@ -3516,18 +3518,8 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
 static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
                                    const ZxValue *args, size_t n) {
   if (v.type == ZX_STRING &&
-      (named(name, "normalize") || named(name, "localeCompare"))) {
-    return intl_string(r, v, name, args, n);
-  }
-  if (v.type == ZX_STRING &&
       (named(name, "match") || named(name, "matchAll") || named(name, "search"))) {
     return regexp_string(r, v, name, args, n);
-  }
-  if (v.type == ZX_NUMBER) {
-    if (named(name, "toLocaleString")) {
-      DecimalFormat format = decimal_format(r, args, n);
-      return decimal_number(r, v.number, &format);
-    }
   }
   if (as_view(v)) {
     ZxValue member;
@@ -3725,7 +3717,6 @@ void zx_collect(ZxRuntime *r) {
   mark(r->active_realm);
   mark(r->symbol_registry);
   mark(r->well_known_symbols);
-  mark(r->intl);
 #ifndef ZX_NO_ASYNC
   zx_fiber_values_mark(mark);
 #endif

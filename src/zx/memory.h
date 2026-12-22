@@ -79,6 +79,7 @@ static inline int zx_memory_grow(ZxMemory *m, uint64_t needed) {
   m->ref_pages = pages;
 #ifdef ZX_MEMORY_GUARDED
   if (!zx_memory_commit(m, (uint32_t)size)) {
+    m->refused = !m->size;
     return 0;
   }
 #else

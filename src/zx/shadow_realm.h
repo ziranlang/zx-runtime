@@ -3,7 +3,6 @@
  * Symbols and the symbol registry belong to the agent and are never swapped. */
 enum {
   REALM_PROTOTYPES = ZX_BUILTIN_COUNT,
-  REALM_INTL,
   REALM_ATOMICS,
   REALM_GLOBAL,
   REALM_SCRIPTS,
@@ -17,12 +16,10 @@ static void switch_realm(ZxRuntime *r, ZxValue next) {
   ZxValue *from = r->active_realm.heap->items, *to = next.heap->items;
   memcpy(from, r->builtins, sizeof r->builtins);
   from[REALM_PROTOTYPES] = r->prototypes;
-  from[REALM_INTL] = r->intl;
   from[REALM_ATOMICS] = r->atomics;
   r->active_realm = next;
   memcpy(r->builtins, to, sizeof r->builtins);
   r->prototypes = to[REALM_PROTOTYPES];
-  r->intl = to[REALM_INTL];
   r->atomics = to[REALM_ATOMICS];
 }
 

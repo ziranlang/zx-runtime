@@ -45,31 +45,6 @@ static void error_field(ZxRuntime *r, ZxValue obj, const char *key, ZxValue valu
   builtin_field(r, obj, key, value, PROP_CONFIG | PROP_WRITE);
 }
 
-/* BigInt.prototype.toLocaleString is the one wrapper method left here; it
- * formats with the engine's locale data. The language module defines the
- * others. Check the receiver's own value on each call so borrowed methods
- * work across realms. */
-static ZxValue primitive_method(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                size_t n) {
-  (void)fn;
-  (void)args;
-  (void)n;
-  property_error(r, "missing primitive method receiver");
-  return zx_void();
-}
-
-static ZxValue primitive_dispatch(ZxRuntime *r, ZxValue fn, ZxValue receiver,
-                                  const ZxValue *args, size_t n) {
-  (void)fn;
-  if (receiver.type == ZX_OBJECT && receiver.heap->data) {
-    receiver = ((ObjectIndex *)receiver.heap->data)->boxed;
-  }
-  if (!big_data(receiver)) {
-    property_error(r, "incompatible primitive method receiver");
-  }
-  return big_locale(r, receiver, args, n);
-}
-
 static ZxValue error_stack_getter(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                                   size_t n) {
   (void)r;
@@ -520,9 +495,6 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   }
   if (native_function_is(r, fn, collection_method)) {
     return collection_dispatch(r, fn, receiver, args, n);
-  }
-  if (native_function_is(r, fn, primitive_method)) {
-    return primitive_dispatch(r, fn, receiver, args, n);
   }
   if (native_function_is(r, fn, error_stack_getter)) {
     return error_kind(receiver) ? raw_field(r, receiver, zx_utf8(r, "stack"))

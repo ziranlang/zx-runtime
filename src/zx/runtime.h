@@ -35,7 +35,8 @@ static inline unsigned zx_builtin_arity(unsigned id) {
   if (id >= ZX_BUILTIN_SAME_VALUE && id < ZX_BUILTIN_COUNT) {
     if (id == ZX_BUILTIN_FIBER_RESUME || id == ZX_BUILTIN_HANDLE_CALL ||
         id == ZX_BUILTIN_JOB_ENQUEUE || id == ZX_BUILTIN_DIGITS ||
-        id == ZX_BUILTIN_PATTERN_COMPILE) {
+        id == ZX_BUILTIN_PATTERN_COMPILE ||
+        id == ZX_BUILTIN_LOCALE) {
       return 2;
     }
     if (id == ZX_BUILTIN_AWAITABLE_SETTLE) {
@@ -369,6 +370,7 @@ typedef struct {
   unsigned char *ref_pages;
   ZxMemoryRef *refs;
   uint32_t ref_count, ref_capacity;
+  int refused; /* The host had no room for the first page. */
 } ZxMemory;
 
 struct ZxRuntime {
@@ -385,7 +387,7 @@ struct ZxRuntime {
   ZxRoots *roots;
   size_t heap_count, next_collection, allocation_bytes, next_collection_bytes;
   ZxValue root, retained, styles, builtins[ZX_BUILTIN_COUNT];
-  ZxValue prototypes, symbol_registry, well_known_symbols, intl;
+  ZxValue prototypes, symbol_registry, well_known_symbols;
   /* The methods of plain values that this image has registered. */
   ZxMethodEntry *methods;
   size_t method_count, method_capacity;
