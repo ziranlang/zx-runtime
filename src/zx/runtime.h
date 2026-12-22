@@ -462,6 +462,10 @@ struct ZxRuntime {
   struct ZxStepTable *steps;
 };
 
+/* Ends the process. A host with threads of its own sets zx_before_exit to stop
+   them, because exit() unloads libraries that those threads may still use. */
+extern void (*zx_before_exit)(int status);
+_Noreturn void zx_exit(int status);
 _Noreturn void zx_error(const char *, ...);
 /* Ends the program that R runs. No guest handler, finalizer or fiber sees a
    trap: it unwinds to the host's outermost protected call, which reports a

@@ -24,6 +24,17 @@ _Thread_local ZxHeapProfile *zx_heap_profile;
 #include <string.h>
 #include <time.h>
 
+void (*zx_before_exit)(int status);
+
+_Noreturn void zx_exit(int status) {
+  void (*before)(int) = zx_before_exit;
+  zx_before_exit = NULL;
+  if (before) {
+    before(status);
+  }
+  exit(status);
+}
+
 _Noreturn void zx_error(const char *fmt, ...) {
   char message[1024];
   va_list ap;
@@ -32,7 +43,7 @@ _Noreturn void zx_error(const char *fmt, ...) {
   va_end(ap);
   zx_raise_message(message);
   zx_report_error(message);
-  exit(1);
+  zx_exit(1);
 }
 
 static void *allocate(size_t n) {
@@ -2506,7 +2517,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     if (args[1].number == 1) {
       _Exit((int)args[0].number);
     }
-    exit((int)args[0].number);
+    zx_exit((int)args[0].number);
 #endif
   }
   if (id == ZX_BUILTIN_C_ENVIRONMENT || id == ZX_BUILTIN_C_SYSTEM) {

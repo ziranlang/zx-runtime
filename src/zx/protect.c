@@ -45,7 +45,7 @@ static const char *pending_message(void) {
   if (!pending.message) {
     fputs("ziran: RuntimeErrorStateUnavailable: no pending exception diagnostic\n",
           stderr);
-    exit(1);
+    zx_exit(1);
   }
   return pending.message;
 }
@@ -98,7 +98,7 @@ void zx_raise_message(const char *message) {
   if (!pending.message) {
     fputs("ziran: RuntimeErrorStorageUnavailable: cannot store exception diagnostic\n",
           stderr);
-    exit(1);
+    zx_exit(1);
   }
   memcpy(pending.message, located, length);
   pending.has_value = 0;
@@ -222,7 +222,7 @@ _Noreturn void zx_throw(ZxRuntime *r, ZxValue error) {
   if (!protection) {
     current = r;
     report_uncaught(r, error);
-    exit(1);
+    zx_exit(1);
   }
   if (protection->handler.type == ZX_FUNCTION) {
     current = r;
@@ -243,7 +243,7 @@ static void keep_message(const char *located) {
   if (!copy) {
     fputs("ziran: RuntimeErrorStorageUnavailable: cannot store exception diagnostic\n",
           stderr);
-    exit(1);
+    zx_exit(1);
   }
   memcpy(copy, located, length);
   free(pending.message);
@@ -267,7 +267,7 @@ _Noreturn void zx_trap_continue(ZxRuntime *r) {
   }
   if (!protection) {
     report(pending.message, 0);
-    exit(1);
+    zx_exit(1);
   }
   longjmp(protection->jump, 1);
 }
@@ -491,7 +491,7 @@ void zx_reraise(void) {
   const char *message = pending_message();
   if (!protection) {
     zx_report_error(message);
-    exit(1);
+    zx_exit(1);
   }
   zx_raise_message(message);
 }
