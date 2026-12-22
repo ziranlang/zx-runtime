@@ -423,14 +423,10 @@ static ZxValue function_has_instance(ZxRuntime *r, ZxValue receiver,
   return zx_boolean(equal(live[0], prototype));
 }
 
-static ZxValue function_method(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue get_descriptor(ZxRuntime *, ZxValue, ZxValue);
-static ZxValue function_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
-                                 size_t);
 
 static ZxValue collection_create(ZxRuntime *, int, ZxValue, const ZxValue *, size_t);
 static int is_constructor(ZxRuntime *, ZxValue);
-static ZxValue argument_list(ZxRuntime *, ZxValue);
 
 /* RECEIVER_FUNCTION: a function that cannot be constructed and passes its
  * call's receiver to callback(context, [receiver, ...arguments]). Its name and
@@ -491,9 +487,6 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   }
   if (native_function_is(r, fn, function_has_instance)) {
     return function_has_instance(r, receiver, args, n);
-  }
-  if (native_function_is(r, fn, function_method)) {
-    return function_dispatch(r, receiver, fn.heap->items[1], args, n);
   }
   if (fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_BUILTIN_REGEXP &&
       new_target.type != ZX_VOID) {
@@ -589,65 +582,6 @@ static ZxValue invoke_with_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   return invoke_with_context(r, fn, receiver, args, n, zx_void(), 0);
 }
 
-static ZxValue function_method(ZxRuntime *r, ZxValue method, const ZxValue *args,
-                               size_t n) {
-  return function_dispatch(r, method.heap->items[0], method.heap->items[1], args, n);
-}
-
-static ZxValue function_dispatch(ZxRuntime *r, ZxValue fn, ZxValue key,
-                                 const ZxValue *args, size_t n) {
-  if (fn.type != ZX_FUNCTION) {
-    property_error(r, "Function method requires a callable receiver");
-  }
-  ZxValue receiver = n ? args[0] : zx_void();
-  const ZxValue *params = n ? args + 1 : NULL;
-  size_t count = n ? n - 1 : 0;
-  if (named(key, "bind")) {
-    ZxValue captures[] = {fn, receiver, zx_array(r, params, count)};
-    ZxValue live[] = {zx_native_closure(r, call_bound_function, captures, 3),
-                      zx_utf8(r, "length")};
-    ZxRoots roots = {r->roots, live, 2};
-    r->roots = &roots;
-    /* Bind snapshots the target's own length, then reads its name. Both
-     * operations can invoke guest accessors and terminate abruptly. */
-    double arity = 0;
-    if (get_descriptor(r, fn, live[1]).type != ZX_VOID) {
-      ZxValue value = zx_get(r, fn, live[1]);
-      if (value.type == ZX_NUMBER) {
-        arity = fmax(0, trunc(value.number) - count);
-      }
-    }
-    ZxValue name = zx_get(r, fn, zx_utf8(r, "name"));
-    if (name.type != ZX_STRING) {
-      name = zx_utf8(r, "");
-    }
-    ZxValue fields = function_fields(r, live[0], 1);
-    builtin_field(r, fields, "length", zx_number(arity), PROP_CONFIG);
-    builtin_field(r, fields, "name", zx_join_strings(r, zx_utf8(r, "bound "), name),
-                  PROP_CONFIG);
-    r->roots = roots.parent;
-    return live[0];
-  }
-  if (named(key, "toString")) {
-    ZxValue name = zx_text(r, zx_get(r, fn, zx_utf8(r, "name")));
-    return zx_join_strings(r, zx_join_strings(r, zx_utf8(r, "function "), name),
-                           zx_utf8(r, "() { [native code] }"));
-  }
-  if (named(key, "call")) {
-    return invoke_with_receiver(r, fn, receiver, params, count);
-  }
-  if (!count || params[0].type == ZX_NULL || params[0].type == ZX_VOID) {
-    return invoke_with_receiver(r, fn, receiver, NULL, 0);
-  }
-  ZxValue values = argument_list(r, params[0]);
-  ZxRoots roots = {r->roots, &values, 1};
-  r->roots = &roots;
-  ZxValue result =
-      invoke_with_receiver(r, fn, receiver, values.heap->items, values.heap->length);
-  r->roots = roots.parent;
-  return result;
-}
-
 /* Public method lengths are independent of the runtime's callback ABI. */
 static unsigned static_method_length(int id) {
   switch (id) {
@@ -686,15 +620,15 @@ static size_t lambda_marker(ZxValue name) {
 }
 
 static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
-  if (named(key, "apply") || named(key, "call") || named(key, "bind") ||
-      named(key, "toString")) {
-    /* Resolve inherited methods through Function.prototype. */
-    return zx_void();
-  }
   if (named(key, "constructor")) {
     return zx_get(r, object_prototype(r, fn), key);
   }
   if (object_method_name(key)) {
+    /* What Function.prototype has itself comes before Object's members. */
+    ZxValue parent = intrinsic_prototype(r, zx_utf8(r, "Function"));
+    if (parent.type == ZX_FUNCTION && own_field(r, function_fields(r, parent, 0), key)) {
+      return zx_void();
+    }
     return object_member(r, fn, key);
   }
   if (named(key, "name") || named(key, "length")) {

@@ -718,31 +718,6 @@ static int is_constructor(ZxRuntime *r, ZxValue fn) {
          (r->host_constructor && r->host_constructor(entry));
 }
 
-/* CreateListFromArrayLike snapshots the length once and performs Get for
- * every index. Even a real array may have holes, accessors or inherited data. */
-static ZxValue argument_list(ZxRuntime *r, ZxValue source) {
-  if (!proxy_object(source)) {
-    property_error(r, "expected an array-like argument list");
-  }
-  size_t length = array_like_length(r, source);
-  /* Bound scratch space for sparse and synthetic lists. Read the prefix
-   * before reporting overflow so a throwing getter wins. Dense input already
-   * has storage for every argument and need not be artificially shortened. */
-  size_t limit =
-      source.type == ZX_ARRAY && source.heap->length == length ? length : 128 * 1024;
-  ZxValue values = heap(r, ZX_ARRAY, length < limit ? length : limit);
-  ZxRoots roots = {r->roots, &values, 1};
-  r->roots = &roots;
-  for (size_t i = 0; i < values.heap->length; i++) {
-    values.heap->items[i] = array_like_item(r, source, i);
-  }
-  if (length > limit) {
-    numeric_range_error(r, "too many applied arguments");
-  }
-  r->roots = roots.parent;
-  return values;
-}
-
 /* [[Construct]] with an explicit new target over a dense argument array. */
 static ZxValue construct_value(ZxRuntime *r, ZxValue target, ZxValue list,
                                ZxValue new_target) {
@@ -1423,13 +1398,6 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
       builtin_field(r, members, "constructor", ctor, method);
     }
     proto.heap->items[0] = raw_field(r, members, zx_utf8(r, "constructor"));
-    const PrototypeMethod methods[] = {
-        {"call", 1}, {"apply", 2}, {"bind", 1}, {"toString", 0}};
-    for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
-      ZxValue capture[] = {proto, zx_utf8(r, methods[i].name)};
-      define_prototype_method(r, members, methods[i],
-                              zx_native_closure(r, function_method, capture, 2));
-    }
     ZxValue key = well_known_key(r, "hasInstance");
     ZxValue check = zx_native_closure(r, function_has_instance, NULL, 0);
     ZxValue fields = function_fields(r, check, 1);

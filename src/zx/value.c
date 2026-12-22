@@ -2341,6 +2341,14 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       }
       return big_text(r, big_data(args[0]), (unsigned)radix);
     }
+    case ZX_BUILTIN_BIND: {
+      if (n != 3 || args[0].type != ZX_FUNCTION || args[2].type != ZX_ARRAY) {
+        zx_error("BIND takes a function, a receiver and an array");
+      }
+      ZxValue captures[] = {args[0], args[1],
+                            zx_array(r, args[2].heap->items, args[2].heap->length)};
+      return zx_native_closure(r, call_bound_function, captures, 3);
+    }
     default:
       zx_error("invalid value builtin");
     }

@@ -63,7 +63,7 @@ static inline unsigned zx_builtin_arity(unsigned id) {
     }
     if (id == ZX_BUILTIN_CALL_WITH_RECEIVER || id == ZX_BUILTIN_PROPERTY_GET ||
         id == ZX_BUILTIN_PROPERTY_DEFINE || id == ZX_BUILTIN_CALL_THIS ||
-        id == ZX_BUILTIN_CONSTRUCT) {
+        id == ZX_BUILTIN_CONSTRUCT || id == ZX_BUILTIN_BIND) {
       return 3;
     }
     if (id == ZX_BUILTIN_PROPERTY_HAS || id == ZX_BUILTIN_PROPERTY_DELETE ||
