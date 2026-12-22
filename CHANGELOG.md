@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - `zx_async_stuck` tells a host that nothing in the program can continue its waiting bodies; `zx_async_check_root` ends such a program with an error.
+- `STATE_SET` can make an object with a parent and a state, much faster than three calls.
 - The rules for Python dictionaries are gone from the runner; `ziran/python/dictionary` has them. `TEXT_HASH` and `TABLE_CHANGES` are new.
 - `Temporal` is gone from the runner; `ziran/javascript/temporal` supplies it.
 - `Date` is gone from the runner; `ziran/javascript/date` supplies it. `LOCAL_TIME` can give one part, such as the zone.
