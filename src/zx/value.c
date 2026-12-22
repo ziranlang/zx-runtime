@@ -976,7 +976,6 @@ void zx_reserve_values(ZxRuntime *r, ZxHeap *heap, size_t needed) {
   r->allocation_bytes += (move ? capacity : capacity - old) * width;
 }
 
-
 /* An expression typed as any obtains its member with GET before CALL. Keep
  * the actual receiver here so these calls use the normal ZX method dispatch. */
 static ZxValue call_sequence_method(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
@@ -3502,7 +3501,8 @@ static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
     return zx_text(r, v);
   }
   /* A method on Object.prototype, which a language module defines. */
-  ZxValue root = sequence_method_name(r, v.type, name) ? zx_void() : known_prototype(r, "Object");
+  ZxValue root =
+      sequence_method_name(r, v.type, name) ? zx_void() : known_prototype(r, "Object");
   if (root.type == ZX_OBJECT && own_field(r, root, name)) {
     ZxValue method = zx_get(r, v, name);
     if (method.type != ZX_FUNCTION) {
