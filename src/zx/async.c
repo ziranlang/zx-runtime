@@ -666,14 +666,21 @@ static void task_entry(void) {
                                 task->count, &result)
             : zx_protected_body_call(task->runtime, task->function,
                                      task->arguments, task->count, &result);
+    if (task->runtime->trapped) {
+      zx_fiber_yield(&task->fiber); /* The resumer continues the trap. */
+    }
     if (ok && task->finish.type == ZX_FUNCTION) {
       ZxValue args[] = {task->promise, result};
       ZxRoots roots = {task->runtime->roots, args, 2};
       task->runtime->roots = &roots;
-      if (!zx_protected_call(task->runtime, task->finish, args, 2, &result)) {
+      if (!zx_protected_call(task->runtime, task->finish, args, 2, &result) &&
+          !task->runtime->trapped) {
         zx_awaitable_settle(task->runtime, task->promise, result, 1);
       }
       task->runtime->roots = roots.parent;
+      if (task->runtime->trapped) {
+        zx_fiber_yield(&task->fiber); /* The resumer continues the trap. */
+      }
     } else {
       settle(task->runtime, task->promise, result, ok);
     }
@@ -700,6 +707,9 @@ static void resume_task(ZxRuntime *r, Task *task) {
   async->context = caller;
   r->roots = roots.parent;
   task_current = previous;
+  if (r->trapped) {
+    zx_trap_continue(r);
+  }
   if (task->state == TASK_DONE) {
     if (task->previous) {
       task->previous->next = task->next;
@@ -951,7 +961,7 @@ unsigned zx_async_wait_us(ZxRuntime *r) {
 
 int zx_async_pending(ZxRuntime *r) {
   Async *async = r->async;
-  if (!async) {
+  if (!async || r->trapped) {
     return 0;
   }
   if (async->ready || async->delays || (async->hooks && async->tasks)) {

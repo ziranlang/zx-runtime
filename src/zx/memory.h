@@ -8,7 +8,8 @@
 
 /* Raw C memory: one linear byte array owned by each runtime, like a Wasm
    memory. An address is a 32-bit byte offset and the first 16 bytes stay
-   reserved, so zero is the null pointer. Like C, accesses are not checked.
+   reserved, so zero is the null pointer. Like C, bounds and lifetimes inside
+   the array are the program's business. An access outside the array traps.
 
    Allocations use power-of-two size classes. Each chunk has an eight-byte
    header holding its class and, while free, the next free chunk.
@@ -24,26 +25,63 @@ enum {
   ZX_MEMORY_FIBER_STACK = 1u << 16
 };
 
+/* The array stops 64 KiB short of the 32-bit address space. */
+#define ZX_MEMORY_LIMIT (UINT64_C(0x100000000) - 65536)
+
 struct ZxMemoryRef {
   uint32_t address;
   ZxValue value;
 };
 
+/* Ends the program that owns this memory after an access outside it. */
+_Noreturn void zx_memory_trap(ZxMemory *);
+
+/* A 64-bit host reserves every address a program can form, so growing
+   never moves the array and compiled code needs no check: a load or store
+   outside the array faults, and the port turns the fault into a trap. Other
+   hosts move the array as it grows. */
+#if UINTPTR_MAX > UINT32_MAX && !defined(__EMSCRIPTEN__) &&                            \
+    (!defined(_WIN32) || defined(__x86_64__))
+#define ZX_MEMORY_GUARDED 1
+int zx_memory_reserve(ZxMemory *);
+int zx_memory_commit(ZxMemory *, uint32_t size);
+void zx_memory_release(ZxMemory *);
+#endif
+
+/* The interpreter and the bulk operations check their ranges on every host. */
+static inline void zx_memory_check(const ZxMemory *m, uint32_t address,
+                                   uint64_t bytes) {
+  if (bytes > m->size || address > m->size - bytes) {
+    zx_memory_trap((ZxMemory *)m);
+  }
+}
+
 static inline uint32_t zx_memory_marker(uint32_t address) {
   return address ^ UINT32_C(0x9e3779b9);
 }
 
-static inline void zx_memory_grow(ZxMemory *m, uint64_t needed) {
-  if (needed > UINT32_MAX - ZX_MEMORY_PAGE) {
-    zx_error("out of memory");
+/* 0 when the host has no room; the memory is then unchanged. */
+static inline int zx_memory_grow(ZxMemory *m, uint64_t needed) {
+  if (needed > ZX_MEMORY_LIMIT) {
+    return 0;
   }
   uint64_t size = m->size ? m->size : 65536;
   while (size < needed) {
     size *= 2;
   }
-  if (size > UINT32_MAX - ZX_MEMORY_PAGE) {
-    size = UINT32_MAX - ZX_MEMORY_PAGE;
+  if (size > ZX_MEMORY_LIMIT) {
+    size = ZX_MEMORY_LIMIT;
   }
+  unsigned char *pages = realloc(m->ref_pages, (size_t)(size / ZX_MEMORY_PAGE));
+  if (!pages) {
+    return 0;
+  }
+  m->ref_pages = pages;
+#ifdef ZX_MEMORY_GUARDED
+  if (!zx_memory_commit(m, (uint32_t)size)) {
+    return 0;
+  }
+#else
   /* The shadow stack reserves far more than most programs touch. Take such a
      jump as new zeroed storage, whose pages cost nothing until they are used,
      and extend storage that is already mostly in use in place. */
@@ -51,7 +89,7 @@ static inline void zx_memory_grow(ZxMemory *m, uint64_t needed) {
   unsigned char *base =
       fresh ? calloc(1, (size_t)size) : realloc(m->base, (size_t)size);
   if (!base) {
-    zx_error("out of memory");
+    return 0;
   }
   if (!fresh) {
     memset(base + m->size, 0, (size_t)(size - m->size));
@@ -60,17 +98,14 @@ static inline void zx_memory_grow(ZxMemory *m, uint64_t needed) {
     free(m->base);
   }
   m->base = base;
-  unsigned char *pages = realloc(m->ref_pages, (size_t)(size / ZX_MEMORY_PAGE));
-  if (!pages) {
-    zx_error("out of memory");
-  }
+#endif
   memset(pages + m->size / ZX_MEMORY_PAGE, 0,
          (size_t)((size - m->size) / ZX_MEMORY_PAGE));
-  m->ref_pages = pages;
   m->size = (uint32_t)size;
   if (!m->top) {
     m->top = ZX_MEMORY_RESERVED;
   }
+  return 1;
 }
 
 static inline uint32_t zx_memory_class(uint32_t bytes) {
@@ -83,11 +118,13 @@ static inline uint32_t zx_memory_class(uint32_t bytes) {
 
 static inline uint32_t zx_memory_word(const ZxMemory *m, uint32_t address) {
   uint32_t word;
+  zx_memory_check(m, address, sizeof word);
   memcpy(&word, m->base + address, sizeof word);
   return word;
 }
 
 static inline void zx_memory_set_word(ZxMemory *m, uint32_t address, uint32_t word) {
+  zx_memory_check(m, address, sizeof word);
   memcpy(m->base + address, &word, sizeof word);
 }
 
@@ -96,16 +133,16 @@ static inline uint32_t zx_memory_alloc(ZxMemory *m, uint32_t bytes) {
   if (bytes > UINT32_C(1) << 31) {
     return 0;
   }
-  if (!m->base) {
-    zx_memory_grow(m, 65536);
+  if (!m->size && !zx_memory_grow(m, 65536)) {
+    return 0;
   }
   uint32_t address = m->bins[c];
   if (address) {
     m->bins[c] = zx_memory_word(m, address - 4);
   } else {
     uint64_t end = (uint64_t)m->top + 8 + (UINT64_C(1) << c);
-    if (end > m->size) {
-      zx_memory_grow(m, end);
+    if (end > m->size && !zx_memory_grow(m, end)) {
+      return 0;
     }
     address = m->top + 8;
     m->top = (uint32_t)end;
@@ -126,6 +163,7 @@ static inline void zx_memory_free(ZxMemory *m, uint32_t address) {
     return;
   }
   uint32_t c = zx_memory_word(m, address - 8) & 31;
+  zx_memory_check(m, address, UINT64_C(1) << c);
   zx_memory_drop_refs(m, address, address + (UINT32_C(1) << c));
   zx_memory_set_word(m, address - 4, m->bins[c]);
   m->bins[c] = address;
@@ -155,7 +193,10 @@ static inline uint32_t zx_memory_zeroed(ZxMemory *m, uint32_t count, uint32_t si
     return 0;
   }
   uint32_t address = zx_memory_alloc(m, (uint32_t)bytes);
-  memset(m->base + address, 0, (size_t)bytes);
+  if (address && bytes) {
+    zx_memory_check(m, address, bytes);
+    memset(m->base + address, 0, (size_t)bytes);
+  }
   return address;
 }
 
@@ -166,6 +207,9 @@ static inline uint32_t zx_memory_stack_enter(ZxMemory *m, uint32_t bytes) {
   if (!m->stack_limit) {
     uint32_t size = m->stack_bytes ? m->stack_bytes : ZX_MEMORY_STACK;
     m->stack_limit = zx_memory_alloc(m, size);
+    if (!m->stack_limit) {
+      zx_error("out of memory");
+    }
     m->stack = m->stack_limit + size;
   }
   uint32_t frame = (bytes + 15) & ~UINT32_C(15);
@@ -173,6 +217,7 @@ static inline uint32_t zx_memory_stack_enter(ZxMemory *m, uint32_t bytes) {
     zx_error("stack overflow (C frames exceed the shadow stack)");
   }
   m->stack -= frame;
+  zx_memory_check(m, m->stack, bytes);
   memset(m->base + m->stack, 0, bytes);
   return m->stack;
 }
@@ -223,6 +268,7 @@ static inline void zx_memory_put(ZxMemory *m, uint32_t address, ZxValue value) {
 }
 
 static inline void zx_memory_store_value(ZxMemory *m, uint32_t address, ZxValue value) {
+  zx_memory_check(m, address, 4);
   zx_memory_put(m, address, value);
   zx_memory_set_word(m, address, zx_memory_marker(address));
 }
@@ -230,7 +276,7 @@ static inline void zx_memory_store_value(ZxMemory *m, uint32_t address, ZxValue 
 /* Memory never given a dynamic value reads as the Number 0, the C null. */
 static inline ZxValue zx_memory_load_value(const ZxMemory *m, uint32_t address) {
   ZxValue zero = {ZX_NUMBER, .number = 0};
-  if (!m->ref_count || zx_memory_word(m, address) != zx_memory_marker(address)) {
+  if (zx_memory_word(m, address) != zx_memory_marker(address) || !m->ref_count) {
     return zero;
   }
   const ZxMemoryRef *ref = &m->refs[zx_memory_slot(m, address)];
@@ -368,6 +414,8 @@ static void zx_memory_copy(ZxMemory *m, uint32_t to, uint32_t from, uint32_t byt
   if (!bytes) {
     return;
   }
+  zx_memory_check(m, from, bytes);
+  zx_memory_check(m, to, bytes);
   int refs = zx_memory_range_has_refs(m, from, from + bytes);
   ZxMemoryRef *moved = NULL;
   uint32_t count = 0;
@@ -408,6 +456,17 @@ static void zx_memory_copy(ZxMemory *m, uint32_t to, uint32_t from, uint32_t byt
   free(moved);
 }
 
+/* The bytes before the first zero byte at ADDRESS, which the array must hold. */
+static inline uint32_t zx_memory_length(ZxMemory *m, uint32_t address) {
+  zx_memory_check(m, address, 1);
+  const unsigned char *text = m->base + address;
+  const unsigned char *end = memchr(text, 0, m->size - address);
+  if (!end) {
+    zx_memory_trap(m);
+  }
+  return (uint32_t)(end - text);
+}
+
 /* The operations on addresses and sizes alone, shared with native code. */
 static inline uint32_t zx_memory_operation(ZxMemory *m, uint32_t op, uint32_t a,
                                            uint32_t b, uint32_t c) {
@@ -423,10 +482,18 @@ static inline uint32_t zx_memory_operation(ZxMemory *m, uint32_t op, uint32_t a,
     zx_memory_copy(m, a, b, c);
     return 0;
   case ZX_MEMORY_FILL:
-    memset(m->base + a, (int)(b & 255), c);
+    if (c) {
+      zx_memory_check(m, a, c);
+      memset(m->base + a, (int)(b & 255), c);
+    }
     return 0;
   case ZX_MEMORY_COMPARE: {
-    int order = c ? memcmp(m->base + a, m->base + b, c) : 0;
+    if (!c) {
+      return 0;
+    }
+    zx_memory_check(m, a, c);
+    zx_memory_check(m, b, c);
+    int order = memcmp(m->base + a, m->base + b, c);
     return (uint32_t)(order < 0 ? -1 : order > 0);
   }
   case ZX_MEMORY_ZEROED:
@@ -437,14 +504,18 @@ static inline uint32_t zx_memory_operation(ZxMemory *m, uint32_t op, uint32_t a,
     zx_memory_stack_leave(m, a);
     return 0;
   case ZX_MEMORY_LENGTH:
-    return (uint32_t)strlen((const char *)m->base + a);
+    return zx_memory_length(m, a);
   default:
     zx_error("invalid memory operation");
   }
 }
 
 static inline void zx_memory_dispose(ZxMemory *m) {
+#ifdef ZX_MEMORY_GUARDED
+  zx_memory_release(m);
+#else
   free(m->base);
+#endif
   free(m->ref_pages);
   free(m->refs);
   memset(m, 0, sizeof *m);

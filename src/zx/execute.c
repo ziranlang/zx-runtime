@@ -925,10 +925,13 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
       }
       NEXT()
     }
-    case STEP_LOAD_U8:
+    case STEP_LOAD_U8: {
       SEEN()
-      NUMBER(s->a, r->memory.base[(uint32_t)regs[s->b].number]);
+      uint32_t address = (uint32_t)regs[s->b].number;
+      zx_memory_check(&r->memory, address, 1);
+      NUMBER(s->a, r->memory.base[address]);
       NEXT()
+    }
     case STEP_LOAD_WORD: {
       SEEN()
       NUMBER(s->a, zx_memory_word(&r->memory, (uint32_t)regs[s->b].number));
@@ -938,11 +941,13 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
       SEEN()
       regs[s->a] = zx_typed_load(r, s->c, regs[s->b]);
       NEXT()
-    case STEP_STORE_I8:
+    case STEP_STORE_I8: {
       SEEN()
-      r->memory.base[(uint32_t)regs[s->a].number] =
-          (unsigned char)(uint32_t)regs[s->b].number;
+      uint32_t address = (uint32_t)regs[s->a].number;
+      zx_memory_check(&r->memory, address, 1);
+      r->memory.base[address] = (unsigned char)(uint32_t)regs[s->b].number;
       NEXT()
+    }
     case STEP_STORE_WORD:
       SEEN()
       zx_memory_set_word(&r->memory, (uint32_t)regs[s->a].number,

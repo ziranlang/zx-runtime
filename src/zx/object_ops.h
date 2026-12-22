@@ -180,7 +180,7 @@ static ZxValue object_list(ZxRuntime *r, ZxValue source, int id) {
       continue;
     }
     live[2] = key;
-    if (id != 21) {
+    if (id != ZX_BUILTIN_OBJECT_KEYS) {
       size_t index;
       ZxValue value =
           zx_get(r, source,
@@ -303,7 +303,7 @@ static ZxValue object_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t 
   case ZX_BUILTIN_FOR_IN_KEYS:
     return n > 1 && zx_truth(args[1]) ? for_in_iterator(r, source)
                                       : for_in_keys(r, source);
-  case 21: /* Object.keys */
+  case ZX_BUILTIN_OBJECT_KEYS:
   case ZX_BUILTIN_OBJECT_VALUES:
   case ZX_BUILTIN_OBJECT_NAMES:
   case ZX_BUILTIN_OBJECT_ENTRIES:

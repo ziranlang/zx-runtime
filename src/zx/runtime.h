@@ -76,29 +76,28 @@ static inline unsigned zx_builtin_arity(unsigned id) {
     }
     return 1;
   }
-  if (id == 3 || id == 18 || id == 26 || id == 27 || id == ZX_BUILTIN_DROPPED ||
+  if (id == ZX_BUILTIN_TODAY || id == ZX_BUILTIN_NOW || id == ZX_BUILTIN_RANDOM_ID ||
+      id == ZX_BUILTIN_VIEWPORT || id == ZX_BUILTIN_DROPPED ||
       id == ZX_BUILTIN_MONITOR_BOUNDS || id == ZX_BUILTIN_REQUEST_CLOSE ||
       id == ZX_BUILTIN_CLOSE || id == ZX_BUILTIN_UI_CAPABILITIES ||
       id == ZX_BUILTIN_HOST_LOCALE || id == ZX_BUILTIN_DOCUMENT ||
-      id == ZX_BUILTIN_PROMISE_WITH_RESOLVERS ||
-      id == ZX_BUILTIN_TASK_PROMISE || id == ZX_BUILTIN_RANDOM ||
-      id == ZX_BUILTIN_ARRAY_OF || id == ZX_BUILTIN_DOM_PARSER ||
-      id == ZX_BUILTIN_C_CLOCK || id == ZX_BUILTIN_TEMPORAL ||
-      id == ZX_BUILTIN_CREATE_REALM) {
+      id == ZX_BUILTIN_PROMISE_WITH_RESOLVERS || id == ZX_BUILTIN_TASK_PROMISE ||
+      id == ZX_BUILTIN_RANDOM || id == ZX_BUILTIN_ARRAY_OF ||
+      id == ZX_BUILTIN_DOM_PARSER || id == ZX_BUILTIN_C_CLOCK ||
+      id == ZX_BUILTIN_TEMPORAL || id == ZX_BUILTIN_CREATE_REALM) {
     return 0;
   }
   if (id == ZX_BUILTIN_WINDOW_BOUNDS || id == ZX_BUILTIN_ASYNC_RUN) {
     return 4;
   }
-  if (id == 4 || id == 12 || id == 13 || id == 24 ||
-      id == ZX_BUILTIN_DYNAMIC_IMPORT) {
+  if (id == ZX_BUILTIN_ELEMENT || id == ZX_BUILTIN_READ_DATA ||
+      id == ZX_BUILTIN_WRITE_DATA || id == ZX_BUILTIN_DYNAMIC_IMPORT) {
     return 3;
   }
-  return id == 23 || id == ZX_BUILTIN_C_TERMINATE ||
-                 id == ZX_BUILTIN_C_STREAM || id == ZX_BUILTIN_PARSE_INT ||
-                 zx_fixed_numeric_arity(id) == 2 || id == ZX_BUILTIN_HYPOT ||
-                 id == ZX_BUILTIN_MAPPING || id == ZX_BUILTIN_BIGINT_AS_INT_N ||
-                 id == ZX_BUILTIN_BIGINT_AS_UINT_N
+  return id == ZX_BUILTIN_C_TERMINATE || id == ZX_BUILTIN_C_STREAM ||
+                 id == ZX_BUILTIN_PARSE_INT || zx_fixed_numeric_arity(id) == 2 ||
+                 id == ZX_BUILTIN_HYPOT || id == ZX_BUILTIN_MAPPING ||
+                 id == ZX_BUILTIN_BIGINT_AS_INT_N || id == ZX_BUILTIN_BIGINT_AS_UINT_N
              ? 2
              : 1;
 }
@@ -403,6 +402,8 @@ struct ZxRuntime {
   unsigned depth;
   ZxMemory memory;
   int initialized;
+  /* Set by zx_trap: this program has ended and none of its code runs again. */
+  int trapped;
   void (*write)(void *, const char *, size_t);
   double (*now)(void *);
   void *host;
@@ -462,6 +463,14 @@ struct ZxRuntime {
 };
 
 _Noreturn void zx_error(const char *, ...);
+/* Ends the program that R runs. No guest handler, finalizer or fiber sees a
+   trap: it unwinds to the host's outermost protected call, which reports a
+   failure, or exits when the host has none. zx_trap_continue keeps unwinding
+   after a stack switch or a host call returned below a trapped program. */
+_Noreturn void zx_trap(ZxRuntime *, const char *message);
+_Noreturn void zx_trap_continue(ZxRuntime *);
+/* The error for a call past the depth limit, or into a trapped program. */
+_Noreturn void zx_depth_error(ZxRuntime *);
 /* Describe a failed typed unbox: the read's field or index when the caller
    can identify it, the value's real type and the declared type, with the
    module, line and function. code and pc name the site when the interpreter

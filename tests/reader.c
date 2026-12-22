@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static void binding(void *host, const ZxRuntime *runtime, uint32_t op, uint32_t name) {
   (void)host;
@@ -51,6 +52,13 @@ int main(int argc, char **argv) {
   }
   if (argc == 3 && !strcmp(argv[2], "--run")) {
     zx_start(&runtime);
+    /* Finish the pending work, as every command-line runner does. */
+    while (zx_async_pending(&runtime)) {
+      if (!zx_async_pump(&runtime)) {
+        double wait = zx_async_delay_ms(&runtime, 20);
+        nanosleep(&(struct timespec){0, wait > 0 ? (long)(wait * 1e6) : 0}, NULL);
+      }
+    }
   }
   zx_dispose(&runtime);
   free(bytes);

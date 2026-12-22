@@ -1,5 +1,6 @@
 /* Included by load.c. Decode to the common execution IR only after checking
  * each typed operation. No wire bytes are reinterpreted as host structs. */
+#include "typed.h"
 #include "ops01.h"
 #include "descriptors.h"
 #include "signatures.h"
@@ -1897,6 +1898,8 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
           memset(m->types, ZX01_DYN, m->slots);
         }
         m->types[k] = (unsigned char)type;
+        /* A typed slot starts at zero of its type; a dyn slot at undefined. */
+        m->globals[k].type = type == ZX01_I64 ? ZX_WORD : ZX_NUMBER;
       }
     }
     m->export_count = vector01(in, 12);
@@ -2142,8 +2145,8 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   for (uint32_t i = 0; i < locations; i++) {
     uint32_t fn = index01(in, p->function_count);
     ZxModule *owner = &p->modules[p->functions[fn].module];
-    require01(in, (!i || previous < fn) && owner->init == fn && !word(in) &&
-                      !word(in), "invalid module source anchor");
+    require01(in, (!i || previous < fn) && owner->init == fn && !word(in) && !word(in),
+              "invalid module source anchor");
     owner->source = index01(in, text);
     require01(in, word(in) == 1 && word(in) == 1 && !word(in),
               "invalid module source position");

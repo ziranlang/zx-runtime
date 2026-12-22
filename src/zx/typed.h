@@ -328,8 +328,10 @@ static inline uint32_t zx_typed_address(ZxValue v) {
 }
 
 static inline ZxValue zx_typed_load(ZxRuntime *r, unsigned kind, ZxValue address) {
+  static const unsigned char widths[] = {1, 1, 2, 2, 4, 8, 4, 8, 4, 4};
   ZxMemory *m = &r->memory;
   uint32_t at = zx_typed_address(address);
+  zx_memory_check(m, at, kind < sizeof widths ? widths[kind] : 0);
   const unsigned char *p = m->base + at;
   switch (kind) {
   case ZX_LOAD_U8:
@@ -373,8 +375,10 @@ static inline ZxValue zx_typed_load(ZxRuntime *r, unsigned kind, ZxValue address
 
 static inline void zx_typed_store(ZxRuntime *r, unsigned kind, ZxValue address,
                                   ZxValue value) {
+  static const unsigned char widths[] = {1, 2, 4, 8, 4, 8, 8, 4};
   ZxMemory *m = &r->memory;
   uint32_t at = zx_typed_address(address);
+  zx_memory_check(m, at, kind < sizeof widths ? widths[kind] : 0);
   unsigned char *p = m->base + at;
   switch (kind) {
   case ZX_STORE_I8:
@@ -418,15 +422,22 @@ static inline ZxValue zx_typed_memory(ZxRuntime *r, unsigned op, ZxValue x, ZxVa
                                       ZxValue z) {
   ZxMemory *m = &r->memory;
   switch (op) {
-  case ZX_MEMORY_TEXT:
-    return zx_utf8(r, (const char *)m->base + zx_typed_address(x));
-  case ZX_MEMORY_TEXT_BYTES:
-    return zx_utf8_bytes(r, (const char *)m->base + zx_typed_address(x),
-                         zx_typed_address(y));
+  case ZX_MEMORY_TEXT: {
+    uint32_t address = zx_typed_address(x), length = zx_memory_length(m, address);
+    return zx_utf8_bytes(r, (const char *)m->base + address, length);
+  }
+  case ZX_MEMORY_TEXT_BYTES: {
+    uint32_t address = zx_typed_address(x), count = zx_typed_address(y);
+    if (!count) {
+      return zx_utf8_bytes(r, "", 0);
+    }
+    zx_memory_check(m, address, count);
+    return zx_utf8_bytes(r, (const char *)m->base + address, count);
+  }
   case ZX_MEMORY_ARRAY: {
     uint32_t address = zx_typed_address(x), count = zx_typed_address(y);
-    if (count > (UINT32_MAX - address) / 4 || count > m->size / 4) {
-      zx_error("invalid memory operation");
+    if (count) {
+      zx_memory_check(m, address, (uint64_t)count * 4);
     }
     ZxValue *values = malloc(count ? count * sizeof *values : sizeof *values);
     if (!values) {
@@ -441,21 +452,22 @@ static inline ZxValue zx_typed_memory(ZxRuntime *r, unsigned op, ZxValue x, ZxVa
   }
   case ZX_MEMORY_BYTES: {
     uint32_t address = zx_typed_address(x), count = zx_typed_address(y);
-    if (count > m->size || address > m->size - count) {
-      zx_error("invalid memory operation");
+    if (!count) {
+      return zx_byte_string(r, "", 0);
     }
+    zx_memory_check(m, address, count);
     return zx_byte_string(r, (const char *)m->base + address, count);
   }
   case ZX_MEMORY_UNITS: {
     uint32_t address = zx_typed_address(x), count = zx_typed_address(y);
-    if (address > m->size || count > (m->size - address) / 2) {
-      zx_error("invalid memory operation");
+    if (count) {
+      zx_memory_check(m, address, (uint64_t)count * 2);
     }
     uint16_t *units = malloc(count ? count * sizeof *units : sizeof *units);
     if (!units) {
       zx_error("out of memory");
     }
-    const unsigned char *stored = m->base + address;
+    const unsigned char *stored = count ? m->base + address : NULL;
     for (uint32_t i = 0; i < count; i++) {
       units[i] = (uint16_t)(stored[2 * i] | stored[2 * i + 1] << 8);
     }
@@ -473,10 +485,10 @@ static inline ZxValue zx_typed_memory(ZxRuntime *r, unsigned op, ZxValue x, ZxVa
       zx_error("string length overflow");
     }
     uint32_t count = length < capacity ? (uint32_t)length : capacity;
-    if (address > m->size || count > (m->size - address) / 2) {
-      zx_error("invalid memory operation");
+    if (count) {
+      zx_memory_check(m, address, (uint64_t)count * 2);
     }
-    unsigned char *units = m->base + address;
+    unsigned char *units = count ? m->base + address : NULL;
     for (uint32_t i = 0; i < count; i++) {
       units[2 * i] = (unsigned char)y.heap->text[i];
       units[2 * i + 1] = (unsigned char)(y.heap->text[i] >> 8);
@@ -485,7 +497,13 @@ static inline ZxValue zx_typed_memory(ZxRuntime *r, unsigned op, ZxValue x, ZxVa
   }
   case ZX_MEMORY_DATA: {
     uint32_t a = zx_typed_address(x);
+    if (y.type != ZX_STRING) {
+      zx_error("memory data requires a string");
+    }
     ZxHeap *bytes = y.heap;
+    if (bytes->length) {
+      zx_memory_check(m, a, bytes->length);
+    }
     for (uint32_t i = 0; i < bytes->length; i++) {
       m->base[a + i] = (unsigned char)bytes->text[i];
     }

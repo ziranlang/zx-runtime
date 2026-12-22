@@ -1,4 +1,12 @@
+/* sigaction and anonymous mappings, also under a strict -std=c11. */
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE
+#endif
 #include "context.h"
+#include "memory.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -8,6 +16,13 @@
 #include <windows.h>
 #elif !defined(__EMSCRIPTEN__)
 #include <sys/mman.h>
+#endif
+#ifdef ZX_MEMORY_GUARDED
+#include <stdatomic.h>
+#ifndef _WIN32
+#include <pthread.h>
+#include <signal.h>
+#endif
 #endif
 
 /*
@@ -313,5 +328,201 @@ void zx_context_dispose(ZxContext *context, size_t size) {
     munmap(context->stack, size);
 #endif
   }
+}
+#endif
+
+#ifdef ZX_MEMORY_GUARDED
+/*
+ * Linear memory reserves the whole range that a 32-bit address plus the
+ * widest access can reach. Pages past the array stay inaccessible, so an
+ * access outside it faults at the instruction that made it. The handler
+ * recognizes faults inside a reservation and ends that program; it hands
+ * every other fault to the handler that was installed before.
+ */
+enum { MEMORY_GUARD = 65536 };
+
+#define MEMORY_SPAN ((size_t)0x100000000 + MEMORY_GUARD)
+
+typedef struct Reservation {
+  struct Reservation *next;
+  _Atomic(uintptr_t) base;
+  _Atomic(ZxMemory *) memory;
+  atomic_int used;
+} Reservation;
+
+/* Entries are reused and never freed, so the handler can always walk them. */
+static _Atomic(Reservation *) reservations;
+
+static ZxMemory *reservation_owner(uintptr_t at) {
+  for (Reservation *e = atomic_load(&reservations); e; e = e->next) {
+    uintptr_t base = atomic_load(&e->base);
+    if (base && at - base < MEMORY_SPAN) {
+      return atomic_load(&e->memory);
+    }
+  }
+  return NULL;
+}
+
+#ifdef _WIN32
+/* Runs on the faulting stack, whose alignment depends on the instruction. */
+static __attribute__((force_align_arg_pointer, noreturn)) void
+fault_trap(ZxMemory *memory) {
+  zx_memory_trap(memory);
+}
+
+/* Continue as if the faulting instruction had called fault_trap. A trap must
+   not unwind the frames of the exception dispatcher itself. */
+static LONG CALLBACK memory_fault(EXCEPTION_POINTERS *fault) {
+  const EXCEPTION_RECORD *record = fault->ExceptionRecord;
+  ZxMemory *memory = record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
+                             record->NumberParameters > 1
+                         ? reservation_owner(record->ExceptionInformation[1])
+                         : NULL;
+  if (!memory) {
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  CONTEXT *context = fault->ContextRecord;
+  context->Rsp -= sizeof(DWORD64);
+  *(DWORD64 *)context->Rsp = context->Rip;
+  context->Rcx = (uintptr_t)memory;
+  context->Rip = (uintptr_t)fault_trap;
+  return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static BOOL CALLBACK install_handler(INIT_ONCE *once, void *parameter, void **result) {
+  (void)once;
+  (void)parameter;
+  (void)result;
+  return AddVectoredExceptionHandler(1, memory_fault) != NULL;
+}
+
+static int span_open(void **base) {
+  static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+  if (!InitOnceExecuteOnce(&once, install_handler, NULL, NULL)) {
+    return 0;
+  }
+  *base = VirtualAlloc(NULL, MEMORY_SPAN, MEM_RESERVE, PAGE_NOACCESS);
+  return *base != NULL;
+}
+
+static int span_commit(void *base, size_t from, size_t to) {
+  return VirtualAlloc((char *)base + from, to - from, MEM_COMMIT, PAGE_READWRITE) !=
+         NULL;
+}
+
+static void span_close(void *base) {
+  VirtualFree(base, 0, MEM_RELEASE);
+}
+#else
+static struct sigaction previous_segv, previous_bus;
+static int handler_installed;
+
+static void memory_fault(int number, siginfo_t *info, void *context) {
+  /* A positive code means that the processor raised the signal. The fault then
+     came from guest code at a load or store, never from the C library, so
+     ordinary functions may run here. The signal stays unblocked (SA_NODEFER)
+     because a trap does not return. */
+  ZxMemory *memory =
+      info->si_code > 0 ? reservation_owner((uintptr_t)info->si_addr) : NULL;
+  if (memory) {
+    zx_memory_trap(memory);
+  }
+  const struct sigaction *previous = number == SIGBUS ? &previous_bus : &previous_segv;
+  if (previous->sa_flags & SA_SIGINFO) {
+    previous->sa_sigaction(number, info, context);
+  } else if (previous->sa_handler == SIG_DFL || previous->sa_handler == SIG_IGN) {
+    /* Returning repeats the access and lets the system end the process. */
+    signal(number, SIG_DFL);
+  } else {
+    previous->sa_handler(number);
+  }
+}
+
+static void install_handler(void) {
+  struct sigaction action = {0};
+  action.sa_sigaction = memory_fault;
+  action.sa_flags = SA_SIGINFO | SA_NODEFER;
+  sigemptyset(&action.sa_mask);
+  handler_installed = !sigaction(SIGSEGV, &action, &previous_segv) &&
+                      !sigaction(SIGBUS, &action, &previous_bus);
+}
+
+static int span_open(void **base) {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, install_handler);
+  if (!handler_installed) {
+    return 0;
+  }
+  *base = mmap(NULL, MEMORY_SPAN, PROT_NONE,
+               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  return *base != MAP_FAILED;
+}
+
+static int span_commit(void *base, size_t from, size_t to) {
+  return !mprotect((char *)base + from, to - from, PROT_READ | PROT_WRITE);
+}
+
+static void span_close(void *base) {
+  munmap(base, MEMORY_SPAN);
+}
+#endif
+
+static int reservation_take(ZxMemory *m, uintptr_t base) {
+  Reservation *e = atomic_load(&reservations);
+  for (; e; e = e->next) {
+    int unused = 0;
+    if (atomic_compare_exchange_strong(&e->used, &unused, 1)) {
+      break;
+    }
+  }
+  if (!e) {
+    e = calloc(1, sizeof *e);
+    if (!e) {
+      return 0;
+    }
+    atomic_store(&e->used, 1);
+    e->next = atomic_load(&reservations);
+    while (!atomic_compare_exchange_weak(&reservations, &e->next, e)) {
+    }
+  }
+  atomic_store(&e->memory, m);
+  atomic_store(&e->base, base);
+  return 1;
+}
+
+int zx_memory_reserve(ZxMemory *m) {
+  void *base;
+  if (m->base) {
+    return 1;
+  }
+  if (!span_open(&base)) {
+    return 0;
+  }
+  if (!reservation_take(m, (uintptr_t)base)) {
+    span_close(base);
+    return 0;
+  }
+  m->base = base;
+  return 1;
+}
+
+/* Fresh pages read as zero. */
+int zx_memory_commit(ZxMemory *m, uint32_t size) {
+  return zx_memory_reserve(m) && span_commit(m->base, m->size, size);
+}
+
+void zx_memory_release(ZxMemory *m) {
+  if (!m->base) {
+    return;
+  }
+  for (Reservation *e = atomic_load(&reservations); e; e = e->next) {
+    if (atomic_load(&e->base) == (uintptr_t)m->base) {
+      atomic_store(&e->base, 0);
+      span_close(m->base);
+      atomic_store(&e->used, 0);
+      break;
+    }
+  }
+  m->base = NULL;
 }
 #endif

@@ -205,6 +205,9 @@ static void value_fiber_entry(void) {
     ZxValue argument = f->transfer, result;
     f->transfer = zx_void();
     int ok = zx_protected_call(f->runtime, f->function, &argument, 1, &result);
+    if (f->runtime->trapped) {
+      zx_fiber_yield(&f->fiber); /* The resumer continues the trap. */
+    }
     f->transfer = result;
     f->outcome = ok ? FIBER_RETURNED : FIBER_RAISED;
     f->state = FIBER_DEAD;
@@ -232,6 +235,9 @@ ZxValue zx_fiber_value_resume(ZxRuntime *r, ZxValue fiber, ZxValue value) {
     resumer->state = FIBER_RUNNING;
   }
   f->resumer = NULL;
+  if (r->trapped) {
+    zx_trap_continue(r);
+  }
   ZxValue pair[] = {zx_number(f->outcome), f->transfer};
   f->transfer = zx_void();
   ZxRoots rooted = {r->roots, pair, 2};

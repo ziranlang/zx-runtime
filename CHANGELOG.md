@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+- A call that is too deep throws a `RangeError` instead of a string.
+- The handler of `HANDLE_CALL` can make calls after a stack overflow.
 - `BOXED_IS` also answers for big integers and symbols; any other kind is an error.
 - Standalone ZX01 loader, interpreter and host interfaces, with a headless archive build. `portable.mk` lists its sources.
+- An access outside linear memory traps: the program ends with a named error and no handler runs. On 64-bit hosts reserved address space catches it, so compiled code needs no extra check.
+- A memory request that cannot fit returns zero instead of ending the program.
+- A numeric module slot starts at zero.
 - The built-in Lua runtime is gone; Lua support belongs in `ziran/lua`. Missing native bindings report `CompatibilityModuleUnavailable`.
 - New builtins: `RESULT_TYPE`, `HANDLE_CALL`, `FIBER_*`, `GC_*`, frame and function reflection, and `ITEMS_*`, `UNITS_*` and `OWN_KEYS`.
 - Every language can make and settle results that arrive later: `AWAITABLE_*`, `JOB_ENQUEUE` and `TASK_FINISH`.

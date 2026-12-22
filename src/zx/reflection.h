@@ -835,7 +835,8 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
       return exotic_operation(r, ZX_OPERATION_OWN_PROPERTY, args, n);
     }
     if (id == ZX_BUILTIN_OBJECT_EXTENSIBLE) {
-      return zx_boolean(zx_truth(exotic_operation(r, ZX_OPERATION_EXTENSIBLE, args, n)));
+      return zx_boolean(
+          zx_truth(exotic_operation(r, ZX_OPERATION_EXTENSIBLE, args, n)));
     }
     if (id == ZX_BUILTIN_OBJECT_PREVENT || id == ZX_BUILTIN_OBJECT_SET_PROTOTYPE ||
         id == ZX_BUILTIN_DELETE) {
@@ -1118,10 +1119,11 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
     r->roots = &roots;
     /* Primitive wrapper constructors convert before reading newTarget.prototype. */
     int boxed = target.heap->builtin == ZX_BUILTIN_NUMBER ||
-                target.heap->builtin == 2 || target.heap->builtin == ZX_BUILTIN_BOOLEAN;
+                target.heap->builtin == ZX_BUILTIN_STRING ||
+                target.heap->builtin == ZX_BUILTIN_BOOLEAN;
     if (boxed) {
       /* Only String called as a function accepts a Symbol argument. */
-      ZxValue primitive = target.heap->builtin == 2 && arg.heap->length
+      ZxValue primitive = target.heap->builtin == ZX_BUILTIN_STRING && arg.heap->length
                               ? zx_text(r, ordinary_primitive(r, arg.heap->items[0], 1))
                               : zx_call(r, target, arg.heap->items, arg.heap->length);
       receiver = reflection_builtin(r, ZX_BUILTIN_OBJECT, &primitive, 1);

@@ -7,6 +7,7 @@
 #include "execution_profile.h"
 #endif
 #include <setjmp.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +25,10 @@ struct ZxProtection {
   ZxProtection *parent;
   jmp_buf jump;
   ZxValue handler;
+  int extended; /* A handler in this chain got its extra calls. */
 };
+
+enum { HANDLER_CALLS = 32 };
 
 typedef struct {
   ZxValue value;
@@ -65,6 +69,12 @@ static _Noreturn void handle(ZxValue error) {
   ZxProtection *target = protection;
   ZxValue handler = target->handler;
   target->handler = zx_void();
+  /* Close to the depth limit the handler still gets calls of its own. A chain
+     of protected calls gets them once, so handlers cannot nest without end. */
+  if (!target->extended && current->depth > 512 - HANDLER_CALLS) {
+    target->extended = 1;
+    current->depth = 512 - HANDLER_CALLS;
+  }
   ZxValue live[] = {handler, error};
   ZxRoots roots = {current->roots, live, 2};
   current->roots = &roots;
@@ -151,7 +161,8 @@ void zx_report_unbox(ZxRuntime *r, ZxFrame *frame, const ZxInstruction *code,
   if (frame && frame->closure.type == ZX_FUNCTION &&
       frame->closure.heap->builtin == ZX_HEAP_CLOSURE) {
     ZxFunction *f = &r->program.functions[frame->closure.heap->function];
-    char *module = zx_to_utf8(r, r->program.strings[r->program.modules[f->module].source]);
+    char *module =
+        zx_to_utf8(r, r->program.strings[r->program.modules[f->module].source]);
     char *name = zx_to_utf8(r, r->program.strings[f->name]);
     /* Images do not carry per-function source lines yet; omit the line
        rather than print a meaningless zero. */
@@ -222,6 +233,64 @@ _Noreturn void zx_throw(ZxRuntime *r, ZxValue error) {
   longjmp(protection->jump, 1);
 }
 
+/* A trapped program keeps this depth, so the call paths need no extra test:
+   each one already refuses a depth past its limit. */
+enum { TRAPPED_DEPTH = 1 << 30 };
+
+static void keep_message(const char *located) {
+  size_t length = strlen(located) + 1;
+  char *copy = malloc(length);
+  if (!copy) {
+    fputs("ziran: RuntimeErrorStorageUnavailable: cannot store exception diagnostic\n",
+          stderr);
+    exit(1);
+  }
+  memcpy(copy, located, length);
+  free(pending.message);
+  pending.message = copy;
+  pending.has_value = 0;
+}
+
+_Noreturn void zx_trap(ZxRuntime *r, const char *message) {
+  char located[2048];
+  current = r;
+  r->trapped = 1;
+  locate(located, sizeof located, message);
+  keep_message(located);
+  zx_trap_continue(r);
+}
+
+_Noreturn void zx_trap_continue(ZxRuntime *r) {
+  current = r;
+  if (pending.has_value || !pending.message) {
+    keep_message("the program has trapped");
+  }
+  if (!protection) {
+    report(pending.message, 0);
+    exit(1);
+  }
+  longjmp(protection->jump, 1);
+}
+
+_Noreturn void zx_memory_trap(ZxMemory *memory) {
+  ZxRuntime *r = (ZxRuntime *)(void *)((char *)memory - offsetof(ZxRuntime, memory));
+  zx_trap(r, "trap: memory access out of range");
+}
+
+_Noreturn void zx_depth_error(ZxRuntime *r) {
+  if (r->trapped) {
+    zx_trap_continue(r);
+  }
+  static const char message[] = "stack overflow (function call depth exceeded)";
+  /* Making the error can read a property that runs program code. A call from
+     there is one level deeper and gets the text alone. */
+  if (r->depth > 513) {
+    zx_error(message);
+  }
+  r->depth = 513;
+  zx_throw_error(r, ZX_BUILTIN_RANGE_ERROR, message);
+}
+
 void *zx_protection_swap(void *next) {
   ZxProtection *previous = protection;
   protection = next;
@@ -236,10 +305,25 @@ int zx_protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t coun
   return protected_call(r, fn, args, count, zx_void(), 0, result);
 }
 
+/* A guest that called back into the program hosting it can end that program.
+   Its host code must not continue when the guest's own call returns. */
+static void below_trapped(ZxRuntime *below, const ZxRuntime *r) {
+  if (below && below != r && below->trapped && below->frame) {
+    zx_trap_continue(below);
+  }
+}
+
 static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count,
                           ZxValue handler, int body, ZxValue *result) {
+  if (r->trapped) {
+    const char *message = "the program has trapped";
+    *result = zx_bridge_string(r, message, strlen(message));
+    return 0;
+  }
   ZxProtection *saved_protection = protection;
-  ZxProtection frame = {.parent = saved_protection, .handler = handler};
+  ZxProtection frame = {.parent = saved_protection,
+                        .handler = handler,
+                        .extended = saved_protection && saved_protection->extended};
   ZxFrame *saved_frame = r->frame;
   unsigned saved_native = saved_frame ? saved_frame->native : 0;
   unsigned saved_depth = r->depth;
@@ -265,6 +349,7 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
     r->roots = saved_roots;
     protection = saved_protection;
     current = saved_current;
+    below_trapped(saved_current, r);
     return 1;
   }
   protection = saved_protection;
@@ -284,12 +369,23 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
   }
   r->roots = saved_roots;
   zx_native_set_receiver(saved_receiver);
+  if (r->trapped) {
+    /* Only the host's own call reports a trap; guest calls in between do not. */
+    if (saved_frame) {
+      zx_trap_continue(r);
+    }
+    r->depth = TRAPPED_DEPTH;
+  }
+  below_trapped(saved_current, r);
   if (pending.has_value) {
     *result = pending.value;
     pending.value = zx_void();
   } else {
     const char *message = pending_message();
     *result = zx_bridge_string(r, message, strlen(message));
+    if (r->trapped) {
+      return 0; /* A fiber's resumer reports the same trap. */
+    }
     free(pending.message);
     pending.message = NULL;
   }

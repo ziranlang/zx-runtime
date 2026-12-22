@@ -2,8 +2,9 @@
 #define ZIRAN_ZX_CONTEXT_H
 #include "runtime.h"
 
-/* Port interface. A new stack starts at entry, which never returns. Switch
-   saves the outgoing continuation at *save and resumes load. The two dispose
+/* Port interface, together with the reservation functions of memory.h on hosts
+   that define ZX_MEMORY_GUARDED. A new stack starts at entry, which never returns.
+   Switch saves the outgoing continuation at *save and resumes load. The two dispose
    functions release the owned stack and any caller-side state respectively. */
 void zx_context_switch(void **save, void *load);
 

@@ -516,13 +516,13 @@ static double signed32(uint32_t);
  * conversions, missing arguments and source-language exceptional cases. */
 /* Store operation + 1 so gaps in the wire IDs never select operation zero. */
 static const unsigned char numeric_operations[] = {
-    [5] = ZIRAN_FLOOR + 1,
-    [6] = ZIRAN_CEIL + 1,
-    [7] = ZIRAN_TRUNC + 1,
-    [8] = ZIRAN_ABS + 1,
-    [9] = ZIRAN_SQRT + 1,
-    [10] = ZIRAN_MINIMUM + 1,
-    [11] = ZIRAN_MAXIMUM + 1,
+    [ZX_BUILTIN_FLOOR] = ZIRAN_FLOOR + 1,
+    [ZX_BUILTIN_CEIL] = ZIRAN_CEIL + 1,
+    [ZX_BUILTIN_TRUNC] = ZIRAN_TRUNC + 1,
+    [ZX_BUILTIN_ABS] = ZIRAN_ABS + 1,
+    [ZX_BUILTIN_SQRT] = ZIRAN_SQRT + 1,
+    [ZX_BUILTIN_MINIMUM] = ZIRAN_MINIMUM + 1,
+    [ZX_BUILTIN_MAXIMUM] = ZIRAN_MAXIMUM + 1,
     [ZX_BUILTIN_SIN] = ZIRAN_SIN + 1,
     [ZX_BUILTIN_COS] = ZIRAN_COS + 1,
     [ZX_BUILTIN_ACOSH] = ZIRAN_ACOSH + 1,
@@ -2558,7 +2558,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     }
     return zx_number(fputc(byte, file));
   }
-  if (id == 0) {
+  if (id == ZX_BUILTIN_PRINT) {
     for (size_t i = 0; i < n; i++) {
       size_t length;
       char *s = zx_to_utf8_bytes(r, args[i], &length);
@@ -2583,7 +2583,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     }
     return zx_void();
   }
-  if (id == 1) {
+  if (id == ZX_BUILTIN_SIGNAL) {
     if (n != 1) {
       zx_error("signal needs one argument");
     }
@@ -2631,7 +2631,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
                                      : kind == ZX_BUILTIN_BOOLEAN ? ZX_BOOLEAN
                                                                   : ZX_USERDATA));
   }
-  if (id == 2) {
+  if (id == ZX_BUILTIN_STRING) {
     if (!n) {
       return zx_utf8(r, "");
     }
@@ -2705,13 +2705,13 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     }
     return zx_number((double)(bits >> 11) * 0x1p-53);
   }
-  if (id == 3) {
+  if (id == ZX_BUILTIN_TODAY) {
     if (n) {
       zx_error("today takes no arguments");
     }
     return zx_number(floor((r->now ? r->now(r->host) : (double)time(NULL)) / 86400));
   }
-  if (id == 4) {
+  if (id == ZX_BUILTIN_ELEMENT) {
     if (n != 3) {
       zx_error("invalid JSX call");
     }
@@ -2721,7 +2721,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   if ((unsigned)id < sizeof numeric_operations && numeric_operations[id]) {
     return zx_math(numeric_operations[id] - 1, args, n);
   }
-  if (id == 12 || id == 13) {
+  if (id == ZX_BUILTIN_READ_DATA || id == ZX_BUILTIN_WRITE_DATA) {
     if (n != 3 || args[0].type != ZX_STRING || args[1].type != ZX_STRING ||
         (args[2].type != ZX_STRING && args[2].type != ZX_NUMBER)) {
       zx_error("data access requires a namespace, key and scalar value");
@@ -2731,12 +2731,13 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
          args[2].number > INT_MAX || trunc(args[2].number) != args[2].number)) {
       zx_error("stored number must be a signed 32-bit integer");
     }
-    if ((id == 12 && !r->read_data) || (id == 13 && !r->write_data)) {
+    if ((id == ZX_BUILTIN_READ_DATA && !r->read_data) ||
+        (id == ZX_BUILTIN_WRITE_DATA && !r->write_data)) {
       zx_error("data host is unavailable");
     }
     char *ns = zx_to_utf8(r, args[0]), *key = zx_to_utf8(r, args[1]);
     ZxValue result = zx_void();
-    if (id == 12) {
+    if (id == ZX_BUILTIN_READ_DATA) {
       result = r->read_data(r, ns, key, args[2]);
       if (result.type != args[2].type) {
         zx_error("data host returned the wrong type");
@@ -2753,7 +2754,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     free(key);
     return result;
   }
-  if (id == 14) {
+  if (id == ZX_BUILTIN_STYLESHEET) {
     if (n != 1 || args[0].type != ZX_STRING) {
       zx_error("invalid stylesheet");
     }
@@ -2763,7 +2764,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     zx_set(r, r->styles, zx_number((double)r->styles.heap->length), args[0]);
     return zx_void();
   }
-  if (id == 18) {
+  if (id == ZX_BUILTIN_NOW) {
     if (r->now) {
       return zx_number(floor(r->now(r->host) * 1000));
     }
@@ -2778,7 +2779,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_number((double)time.tv_sec * 1000 + time.tv_nsec / 1000000);
   }
 
-  if (id == 19) {
+  if (id == ZX_BUILTIN_TYPE_NAME) {
     if (n != 1) {
       zx_error("typeof requires one value");
     }
@@ -2798,11 +2799,11 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     }
     return zx_utf8(r, names[args[0].type]);
   }
-  if (id == 20) {
+  if (id == ZX_BUILTIN_IS_ARRAY) {
     ZxValue item = n ? args[0] : zx_void();
     return zx_boolean(is_array_object(r, item));
   }
-  if (id == 21) {
+  if (id == ZX_BUILTIN_OBJECT_KEYS) {
     if (n != 1) {
       zx_error("Object.keys requires one argument");
     }
@@ -2812,11 +2813,12 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return args[0].type == ZX_OBJECT ? zx_object_keys(r, args[0])
                                      : object_builtin(r, id, args, n);
   }
-  if (id == 22 || id == ZX_BUILTIN_FROM_CODE_POINT) {
+  if (id == ZX_BUILTIN_FROM_CHAR_CODE || id == ZX_BUILTIN_FROM_CODE_POINT) {
     if (n > SIZE_MAX / 2) {
       zx_error("string size overflow");
     }
-    ZxValue result = allocate_heap(r, ZX_STRING, id == 22 ? n : 2 * n, true);
+    ZxValue result =
+        allocate_heap(r, ZX_STRING, id == ZX_BUILTIN_FROM_CHAR_CODE ? n : 2 * n, true);
     ZxRoots roots = {r->roots, &result, 1};
     r->roots = &roots;
     uint16_t *out = result.heap->text;
@@ -2827,7 +2829,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
         ZxValue message = zx_utf8(r, "invalid Unicode code point");
         zx_throw(r, error_new(r, ZX_BUILTIN_RANGE_ERROR, &message, 1));
       }
-      if (id == 22) {
+      if (id == ZX_BUILTIN_FROM_CHAR_CODE) {
         double wrapped = isfinite(code) ? fmod(trunc(code), 65536) : 0;
         *out++ = (uint16_t)(wrapped < 0 ? wrapped + 65536 : wrapped);
       } else if (code <= 0xffff) {
@@ -2843,7 +2845,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     r->roots = roots.parent;
     return result;
   }
-  if (id == 25) {
+  if (id == ZX_BUILTIN_LOCAL_TIME) {
     if (n != 1 || args[0].type != ZX_NUMBER) {
       zx_error("localTime requires a valid epoch timestamp in seconds");
     }
@@ -2864,7 +2866,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     }
     return zx_object(r, keys, values, 7);
   }
-  if (id == 26) {
+  if (id == ZX_BUILTIN_RANDOM_ID) {
     if (n) {
       zx_error("randomId takes no arguments");
     }
@@ -2881,7 +2883,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     result[32] = 0;
     return zx_utf8(r, result);
   }
-  if (id == 27) {
+  if (id == ZX_BUILTIN_VIEWPORT) {
     if (n) {
       zx_error("viewport takes no arguments");
     }
@@ -2890,7 +2892,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     }
     return r->viewport(r);
   }
-  if (id == 28) {
+  if (id == ZX_BUILTIN_BOUNDS) {
     if (n != 1 || args[0].type != ZX_STRING) {
       zx_error("bounds requires an element ID");
     }
@@ -3057,7 +3059,7 @@ ZxFrame zx_native_frame(ZxRuntime *r, ZxValue closure, const ZxValue *args, size
     zx_error("function argument count mismatch");
   }
   if (++r->depth > 512) {
-    zx_error("stack overflow (function call depth exceeded)");
+    zx_depth_error(r);
   }
   ensure_stack(r, (size_t)registers + f->locals);
   zx_raise_runtime(r);

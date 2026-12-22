@@ -197,7 +197,7 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
                 h->builtin == ZX_BUILTIN_SET || h->builtin == ZX_BUILTIN_REGEXP ||
                 h->builtin == ZX_BUILTIN_PROMISE;
   if (!h->data && (create || species || h->builtin == ZX_BUILTIN_SYMBOL ||
-                   h->builtin == 2 || h->builtin == ZX_BUILTIN_OBJECT ||
+                   h->builtin == ZX_BUILTIN_STRING || h->builtin == ZX_BUILTIN_OBJECT ||
                    h->builtin == ZX_BUILTIN_NUMBER || h->builtin == ZX_BUILTIN_DATE)) {
     ZxValue fields = zx_object(r, NULL, NULL, 0);
     /* Materialize the lazy signature once, in property creation order.
@@ -224,7 +224,7 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
     }
     const StaticMethod *methods = NULL;
     size_t count = 0;
-    if (h->builtin == 2) {
+    if (h->builtin == ZX_BUILTIN_STRING) {
       builtin_field(r, fields, "prototype",
                     intrinsic_prototype(r, zx_utf8(r, "String")), 0);
       methods = string_statics;
