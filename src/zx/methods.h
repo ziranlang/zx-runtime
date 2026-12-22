@@ -106,6 +106,7 @@ static int text_core(ZxRuntime *, unsigned, ZxValue, const ZxValue *, size_t,
 static int array_core(ZxRuntime *, unsigned, ZxValue, const ZxValue *, size_t,
                       ZxValue *);
 static ZxValue array_iterator(ZxRuntime *, unsigned, ZxValue);
+static ZxValue array_text(ZxRuntime *, ZxValue);
 static int text_pattern(ZxRuntime *, unsigned, ZxValue, ZxValue, const ZxValue *,
                         size_t, ZxValue *);
 

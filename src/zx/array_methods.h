@@ -916,6 +916,17 @@ static int plain_item(ZxRuntime *r, ZxValue item) {
 
 /* The engine's part of an array method: an array and operands that need no
  * conversion. Everything else belongs to the source language. */
+/* The array's own join makes its text, also where no code names that method. */
+static ZxValue array_text(ZxRuntime *r, ZxValue v) {
+  ZxValue key = zx_utf8(r, "join"), join = zx_get(r, v, key);
+  if (join.type == ZX_FUNCTION) {
+    return invoke_with_receiver(r, join, v, NULL, 0);
+  }
+  return method_find(r, CORE_ARRAY / CORE_KIND, key)
+             ? object_tag(r, v)
+             : array_join(r, v, zx_void(), NULL);
+}
+
 static int array_core(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *args,
                       size_t n, ZxValue *out) {
   /* The operands that are positions or counts, by bit. */
@@ -1018,12 +1029,9 @@ static int array_core(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *arg
     }
     *out = array_join(r, v, n ? args[0] : zx_void(), NULL);
     return 1;
-  case CORE_ARRAY_TEXT: {
-    ZxValue join = zx_get(r, v, zx_utf8(r, "join"));
-    *out = join.type == ZX_FUNCTION ? invoke_with_receiver(r, join, v, NULL, 0)
-                                    : object_tag(r, v);
+  case CORE_ARRAY_TEXT:
+    *out = array_text(r, v);
     return 1;
-  }
   default:
     if (core < CORE_ARRAY_FIND || core > CORE_ARRAY_REDUCE_RIGHT) {
       return 0;

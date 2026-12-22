@@ -370,6 +370,12 @@ static ZxValue primitive_from_methods(ZxRuntime *r, ZxValue value, int prefer_st
       }
     }
   }
+  if (value.type == ZX_ARRAY &&
+      !method_find(r, CORE_ARRAY / CORE_KIND, zx_utf8(r, "toString"))) {
+    ZxValue text = array_text(r, value);
+    r->roots = roots.parent;
+    return text;
+  }
   property_error(r, "cannot convert object to primitive");
   return zx_void();
 }
