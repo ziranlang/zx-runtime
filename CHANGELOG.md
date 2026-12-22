@@ -9,6 +9,7 @@
 - `zx_join_strings` and `zx_same_value` are public.
 - Frontend callbacks belong to each runtime through `runtime->frontend`, which native ABI checks include.
 - Builtin slots 139–141 are retired without renumbering.
+- A function body is checked on its first call even when a launch record trusts the image.
 - Images list linked namespace exports in UTF-16 order; rebuild JavaScript images with the matching compiler.
 - Obsolete features, alternate encodings, malformed framing and `convert` mode 9 are rejected.
 - Loading allocates less, and ordinary array reads, writes and numeric table scans are faster.

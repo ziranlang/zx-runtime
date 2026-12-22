@@ -37,6 +37,7 @@ check: build/reader build/frontend build/conversions build/plain-slots
 	./build/frontend
 	$(MAKE) -C $(SPEC) build/zx01-check build/zx01-ssa-oracle
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/check.py
+	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/trusted_bodies.py
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/result_types.py
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/decoder_graph.py
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/numeric_api.py

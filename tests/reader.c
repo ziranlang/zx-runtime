@@ -30,9 +30,16 @@ int main(int argc, char **argv) {
   ZxRuntime runtime = {0};
   if (argc == 3 && !strncmp(argv[2], "--resident", 10)) {
     ZxImageBindings bindings = {NULL, binding};
-    zx_load_resident(&runtime, bytes, size,
-                     !strcmp(argv[2], "--resident-bindings") ? &bindings : NULL);
-    if (!strcmp(argv[2], "--resident-decode")) {
+    /* --resident-trusted-decode is a later launch whose digest was recorded:
+       header checks are skipped, body checks must still run. */
+    if (!strcmp(argv[2], "--resident-trusted-decode")) {
+      zx_load_resident_trusted(&runtime, bytes, size, NULL);
+    } else {
+      zx_load_resident(&runtime, bytes, size,
+                       !strcmp(argv[2], "--resident-bindings") ? &bindings : NULL);
+    }
+    if (!strcmp(argv[2], "--resident-decode") ||
+        !strcmp(argv[2], "--resident-trusted-decode")) {
       for (uint32_t i = 0; i < runtime.program.function_count; i++) {
         if (!runtime.program.functions[i].decoded) {
           zx_lazy_function(&runtime, i);

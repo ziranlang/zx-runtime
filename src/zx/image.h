@@ -38,9 +38,9 @@ void zx_load_with_layout(struct ZxRuntime *, const unsigned char *, size_t,
 void zx_load_resident(struct ZxRuntime *, const unsigned char *, size_t,
                       const ZxImageBindings *);
 
-/* Trusted resident load: skips the checked decode. Only callers that verified
- * the image digest themselves may use it — the checks are paid once, when the
- * image is installed, downloaded or built, never on every launch. */
+/* Trusted resident load: skips the checks of the eager header pass. Only
+ * callers that verified the image digest themselves may use it. Function
+ * bodies still run their checks when they decode on first call. */
 void zx_load_resident_trusted(struct ZxRuntime *, const unsigned char *, size_t,
                               const ZxImageBindings *);
 

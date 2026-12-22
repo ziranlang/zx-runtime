@@ -70,6 +70,10 @@ static void load_resident(ZxRuntime *r, const unsigned char *bytes, size_t size,
   Reader in = {bytes, size, 0};
   trusted01 = trusted;
   load01(r, &in, NULL, bindings, 1);
+  /* Trust covers only the eager header pass. A body decodes on its first
+     call, and a launch record may vouch for an image whose unused bodies
+     were never decoded, so every body decode runs its checks. */
+  trusted01 = 0;
 }
 
 void zx_load_resident(ZxRuntime *r, const unsigned char *bytes, size_t size,
