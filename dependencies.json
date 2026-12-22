@@ -93,7 +93,7 @@
     }
   },
   "zx-spec": {
-    "commit": "1596e017ce7f7c54827b11532766694fcc956fc1",
+    "commit": "aa2ea547c4398650724edf30a2558f90afaef6bc",
     "files": {
       "LICENSE": "65f6a112e0ae20e040ec94b1a578c0cffb9aadb4c4b7aad2ceb9c14f3143cab7",
       "Makefile": "7bfce09ceab78a568ab8a499b6192c5d199114d289761348819ef176f76ac02c",
@@ -112,7 +112,7 @@
       "tests/memory_operand_fixtures.py": "a63f08b6ad9e926cf3c79e15c4b511373d2986ae540379f4bab6938b3697af44",
       "tests/metadata_fixtures.py": "f4d6dc9a19a1c6aa9b780e34fb302d6118dca3c9d39ee59b93a77d39254e413e",
       "tests/run.py": "56753ca28a55af6a3e117dd74cf8cbd4ae86f1a201b49b63fbc76102183bc3c8",
-      "tests/run_programs.py": "cefb8184cae56a9f98bb15841ddfefc4b4678fec9e594c032144325edf760e3f",
+      "tests/run_programs.py": "a5c033ac60bcdfc4268db1d14b97819d51f4bd00e33840c2a1579ed6f40b46c3",
       "tests/signature_fixtures.py": "cf3878e1459b6dd56a3fbb4263dbe219a0b5d44094fcf2fa9a9558061b5395fc",
       "tests/ssa.c": "42bed640db37a68c919ab39a2d468693db77676642f95cd47b0199804489e6c7",
       "tests/ssa_fixtures.py": "5674601d860838e9a4f515de57cec46a64bc8b701f1dd7f2132d8feea22db212",
