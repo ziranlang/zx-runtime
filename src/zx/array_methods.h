@@ -344,7 +344,7 @@ static int array_after(ZxRuntime *r, ZxValue a, ZxValue b, ZxValue compare,
   r->roots = &roots;
   ZxValue right = zx_text(r, b);
   r->roots = roots.parent;
-  return zx_truth(zx_binary(r, 10, left, right));
+  return zx_string_order(left, right) > 0;
 }
 
 /* A stable merge compares a snapshot. Writes by the comparator cannot move or

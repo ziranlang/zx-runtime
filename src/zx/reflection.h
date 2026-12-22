@@ -574,8 +574,8 @@ static ZxValue object_tag(ZxRuntime *r, ZxValue target) {
     const ZxValue *state = object_state(target);
     custom = state ? state[STATE_NAME] : zx_utf8(r, tag);
   }
-  return zx_binary(r, 0, zx_binary(r, 0, zx_utf8(r, "[object "), custom),
-                   zx_utf8(r, "]"));
+  return zx_join_strings(r, zx_join_strings(r, zx_utf8(r, "[object "), custom),
+                         zx_utf8(r, "]"));
 }
 
 static ZxValue object_method_call(ZxRuntime *r, ZxValue fn, const ZxValue *args,

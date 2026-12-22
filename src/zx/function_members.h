@@ -631,15 +631,15 @@ static ZxValue function_dispatch(ZxRuntime *r, ZxValue fn, ZxValue key,
     }
     ZxValue fields = function_fields(r, live[0], 1);
     builtin_field(r, fields, "length", zx_number(arity), PROP_CONFIG);
-    builtin_field(r, fields, "name", zx_binary(r, 0, zx_utf8(r, "bound "), name),
+    builtin_field(r, fields, "name", zx_join_strings(r, zx_utf8(r, "bound "), name),
                   PROP_CONFIG);
     r->roots = roots.parent;
     return live[0];
   }
   if (named(key, "toString")) {
     ZxValue name = zx_text(r, zx_get(r, fn, zx_utf8(r, "name")));
-    return zx_binary(r, 0, zx_binary(r, 0, zx_utf8(r, "function "), name),
-                     zx_utf8(r, "() { [native code] }"));
+    return zx_join_strings(r, zx_join_strings(r, zx_utf8(r, "function "), name),
+                           zx_utf8(r, "() { [native code] }"));
   }
   if (named(key, "call")) {
     return invoke_with_receiver(r, fn, receiver, params, count);

@@ -760,6 +760,17 @@ int zx_same_value(ZxValue a, ZxValue b) {
   return storage_equal(a, b);
 }
 
+int zx_string_order(ZxValue left, ZxValue right) {
+  size_t first = left.heap->length, second = right.heap->length;
+  size_t n = first < second ? first : second;
+  for (size_t i = 0; i < n; i++) {
+    if (left.heap->text[i] != right.heap->text[i]) {
+      return left.heap->text[i] < right.heap->text[i] ? -1 : 1;
+    }
+  }
+  return first < second ? -1 : first > second;
+}
+
 ZxValue zx_join_strings(ZxRuntime *r, ZxValue left, ZxValue right) {
   if (left.type != ZX_STRING || right.type != ZX_STRING) {
     zx_error("joining requires two strings");
@@ -1409,17 +1420,7 @@ static ZxValue binary_other(ZxRuntime *r, unsigned op, ZxValue a, ZxValue b) {
     return big_binary(r, op, a, b);
   }
   if (a.type == ZX_STRING && b.type == ZX_STRING && op >= 8 && op <= 11) {
-    size_t n = a.heap->length < b.heap->length ? a.heap->length : b.heap->length;
-    int c = 0;
-    for (size_t i = 0; i < n; i++) {
-      if (a.heap->text[i] != b.heap->text[i]) {
-        c = a.heap->text[i] < b.heap->text[i] ? -1 : 1;
-        break;
-      }
-    }
-    if (!c) {
-      c = a.heap->length < b.heap->length ? -1 : a.heap->length > b.heap->length;
-    }
+    int c = zx_string_order(a, b);
     return zx_boolean(op == 8 ? c < 0 : op == 9 ? c <= 0 : op == 10 ? c > 0 : c >= 0);
   }
   a = zx_number(property_number(r, a));

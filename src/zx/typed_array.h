@@ -568,7 +568,7 @@ static void define_numeric_member(ZxRuntime *r, ZxValue proto, int kind,
   ZxValue captures[] = {zx_number(kind), key, zx_number(format)};
   ZxValue fn = zx_native_closure(r, numeric_member, captures, 3);
   ZxValue fields = function_fields(r, fn, 1);
-  ZxValue label = arity >= 0 ? key : zx_binary(r, 0, zx_utf8(r, "get "), key);
+  ZxValue label = arity >= 0 ? key : zx_join_strings(r, zx_utf8(r, "get "), key);
   builtin_field(r, fields, "name", label, PROP_CONFIG);
   builtin_field(r, fields, "length", zx_number(arity < 0 ? 0 : arity), PROP_CONFIG);
   if (arity >= 0) {

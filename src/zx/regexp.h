@@ -1646,7 +1646,7 @@ static ZxValue regexp_copy_method(ZxRuntime *r, ZxValue pattern, ZxValue input,
   live[1] = zx_text(r, read_field(r, pattern, "flags"));
   int unicode = regexp_unicode(live[1]);
   if (split && !regexp_has_flag(live[1], 'y')) {
-    live[1] = zx_binary(r, 0, live[1], zx_utf8(r, "y"));
+    live[1] = zx_join_strings(r, live[1], zx_utf8(r, "y"));
   }
   ZxValue params[] = {pattern, live[1]};
   if (equal(live[0], zx_builtin(r, ZX_BUILTIN_REGEXP))) {
