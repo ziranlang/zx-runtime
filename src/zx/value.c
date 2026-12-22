@@ -4014,9 +4014,10 @@ ZxValue zx_method_spread(ZxRuntime *r, ZxValue object, ZxValue name,
 
 /* try/catch/finally. BODY, CATCHER and FINISHER are zero-argument closures;
    the catcher receives the thrown value. The result is a [tag, value, mark]
-   protocol array: 0 the body value, 5 the catcher value, 1 an uncaught error
-   that already passed through the finisher, and 2 return, 3 break and 4
-   continue transfers that cross the try boundary. */
+   protocol array: 0 the body value, 5 the catcher value, and 2 return, 3 break
+   and 4 continue transfers that cross the try boundary. An error that remains
+   after the finisher is thrown; one from the finisher replaces any outcome
+   before it. */
 
 static int transfer(ZxValue array) {
   return array.type == ZX_ARRAY && array.heap->length == 3 &&
@@ -4035,8 +4036,10 @@ ZxValue zx_try_call(ZxRuntime *r, ZxValue body, ZxValue catcher, ZxValue finishe
     ok = zx_protected_call(r, catcher, &live[0], 1, &live[1]);
     live[0] = live[1];
   }
-  if (finisher.type == ZX_FUNCTION) {
-    zx_protected_call(r, finisher, NULL, 0, &live[1]);
+  if (finisher.type == ZX_FUNCTION &&
+      !zx_protected_call(r, finisher, NULL, 0, &live[1])) {
+    ok = 0;
+    live[0] = live[1];
   }
   r->roots = roots.parent;
   if (!ok) {

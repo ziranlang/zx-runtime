@@ -79,6 +79,12 @@ static void pending(ZxRuntime *r) {
   assert(outcome(r, fail, none, quiet, 0, 1, "body!"));
   assert(outcome(r, fail, handle, quiet, 1, 0, "catcher!"));
   assert(outcome(r, fail, rethrow, quiet, 0, 1, "catcher!"));
+  /* An error from the finisher replaces every earlier outcome. */
+  ZxValue late = maker(r, "late", 1);
+  assert(outcome(r, ok, none, late, 0, 1, "late!"));
+  assert(outcome(r, fail, none, late, 0, 1, "late!"));
+  assert(outcome(r, fail, handle, late, 0, 1, "late!"));
+  assert(outcome(r, fail, rethrow, late, 0, 1, "late!"));
 }
 
 int main(void) {

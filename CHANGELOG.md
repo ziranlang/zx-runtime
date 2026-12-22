@@ -15,3 +15,4 @@
 - Loading allocates less, and ordinary array reads, writes and numeric table scans are faster.
 - Errors thrown from native methods no longer leak memory, and protected calls restore the caller's error context.
 - Fixed: a rare wrong result when memory was cleaned up during `finally`.
+- An error thrown in `finally` replaces the error or result before it.
