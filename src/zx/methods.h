@@ -138,8 +138,9 @@ static const unsigned char table_classes[] = {
     TABLE_LISTS, TABLE_REFERENCE, TABLE_REGISTRY, TABLE_REGISTRY};
 
 static const char *method_owner(unsigned core) {
-  return core >= CORE_VIEW_BASE64 && core < CORE_TABLE ? "Uint8Array"
-                                                      : method_owners[core / CORE_KIND];
+  return core >= CORE_VIEW_BASE64 && core < CORE_TABLE
+             ? "Uint8Array"
+             : method_owners[core / CORE_KIND];
 }
 
 /* PROTOTYPES tells in which realm FIELDS holds the method at SLOT. */
@@ -164,8 +165,6 @@ static int typed_array_object(ZxValue);
 static ZxValue table_core(ZxRuntime *, unsigned, ZxValue, const ZxValue *, size_t);
 static ZxValue array_iterator(ZxRuntime *, unsigned, ZxValue);
 static ZxValue array_text(ZxRuntime *, ZxValue);
-static int text_pattern(ZxRuntime *, unsigned, ZxValue, ZxValue, const ZxValue *,
-                        size_t, ZxValue *);
 
 static int method_kind(int type) {
   return type == ZX_NUMBER     ? CORE_NUMBER / CORE_KIND
@@ -370,9 +369,7 @@ static ZxValue method_apply(ZxRuntime *r, const ZxMethodEntry *entry, ZxValue re
     }
   } else if (receiver.type == method_types[kind]) {
     if (receiver.type == ZX_STRING
-            ? text_core(r, entry->core, receiver, args, n, &out) ||
-                  (!getenv("ZIRAN_REGEXP_MODULE") &&
-                   text_pattern(r, entry->core, receiver, entry->name, args, n, &out))
+            ? text_core(r, entry->core, receiver, args, n, &out)
             : number_core(r, entry->core, receiver.number, args, n, &out)) {
       return out;
     }

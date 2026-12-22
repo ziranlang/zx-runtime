@@ -576,7 +576,7 @@ static ZxValue edit_array(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue 
   return result;
 }
 
-enum IteratorKind { ITER_ARRAY = 1, ITER_STRING, ITER_MAP, ITER_SET, ITER_REGEXP };
+enum IteratorKind { ITER_ARRAY = 1, ITER_STRING, ITER_MAP, ITER_SET };
 
 static ZxValue iterator_object(ZxRuntime *, enum IteratorKind, ZxValue);
 static ZxValue iterator_step(ZxRuntime *, int, ZxValue);

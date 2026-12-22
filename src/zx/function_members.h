@@ -112,7 +112,7 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
     return *h->function_properties;
   }
   int species = h->builtin == ZX_BUILTIN_ARRAY || h->builtin == ZX_BUILTIN_MAP ||
-                h->builtin == ZX_BUILTIN_SET || h->builtin == ZX_BUILTIN_REGEXP;
+                h->builtin == ZX_BUILTIN_SET;
   if (!h->data &&
       (create || species || h->builtin == ZX_BUILTIN_STRING ||
        h->builtin == ZX_BUILTIN_OBJECT || h->builtin == ZX_BUILTIN_NUMBER)) {
@@ -183,7 +183,6 @@ static const struct {
                     {ZX_BUILTIN_NUMBER, "Number"},
                     {2, "String"},
                     {ZX_BUILTIN_ARRAY, "Array"},
-                    {ZX_BUILTIN_REGEXP, "RegExp"},
                     {ZX_BUILTIN_BIGINT, "BigInt"},
                     {ZX_BUILTIN_SYMBOL, "Symbol"},
                     {ZX_BUILTIN_MAP, "Map"},
@@ -413,10 +412,6 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   if (native_function_is(r, fn, function_has_instance)) {
     return function_has_instance(r, receiver, args, n);
   }
-  if (fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_BUILTIN_REGEXP &&
-      new_target.type != ZX_VOID) {
-    return regexp_construct(r, args, n);
-  }
   if (fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_BUILTIN_ARRAY_FROM) {
     return array_from_constructor(r, receiver, args, n);
   }
@@ -467,10 +462,6 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
       property_error(r, "sequence methods are not constructors");
     }
     return call_sequence_method(r, fn, receiver, args, n);
-  }
-  if (native_function_is(r, fn, regexp_call)) {
-    ZxValue captured[] = {receiver, fn.heap->items[1]};
-    return zx_call(r, zx_native_closure(r, regexp_call, captured, 2), args, n);
   }
   if (native_function_is(r, fn, call_wrapped_function)) {
     return invoke_wrapped(r, fn, receiver, args, n, new_target);
@@ -576,9 +567,8 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
                             (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_WEAK_SET))
                                ? 0
                            : id == ZX_BUILTIN_SUPPRESSED_ERROR ? 3
-                           : id == ZX_BUILTIN_REGEXP || id == ZX_BUILTIN_AGGREGATE_ERROR
-                               ? 2
-                               : 1);
+                           : id == ZX_BUILTIN_AGGREGATE_ERROR  ? 2
+                                                               : 1);
         }
         ZxValue name = zx_utf8(r, constructors[i].name);
         return named(key, "name") ? name : intrinsic_prototype(r, name);

@@ -97,12 +97,10 @@ static int iterator_read(ZxRuntime *r, ZxValue record, ZxValue *value) {
 
 static const struct {
   const char *name, *tag;
-} iterator_kinds[] = {
-    [ITER_ARRAY] = {"ArrayIterator", "Array Iterator"},
-    [ITER_STRING] = {"StringIterator", "String Iterator"},
-    [ITER_MAP] = {"MapIterator", "Map Iterator"},
-    [ITER_SET] = {"SetIterator", "Set Iterator"},
-    [ITER_REGEXP] = {"RegExpStringIterator", "RegExp String Iterator"}};
+} iterator_kinds[] = {[ITER_ARRAY] = {"ArrayIterator", "Array Iterator"},
+                      [ITER_STRING] = {"StringIterator", "String Iterator"},
+                      [ITER_MAP] = {"MapIterator", "Map Iterator"},
+                      [ITER_SET] = {"SetIterator", "Set Iterator"}};
 
 /* Internal state is traced with the object. */
 static ZxValue iterator_object(ZxRuntime *r, enum IteratorKind kind, ZxValue state) {

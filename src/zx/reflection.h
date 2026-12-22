@@ -142,10 +142,6 @@ static ZxValue property_storage(ZxRuntime *r, ZxValue target, int create) {
     }
     return *fields;
   }
-  ZxValue regexp = regexp_fields(target);
-  if (regexp.type == ZX_OBJECT) {
-    return regexp;
-  }
   if (buffer_or_data_view(target)) {
     ZxValue *fields = target.heap->items;
     if (fields->type == ZX_VOID && create) {
@@ -565,12 +561,7 @@ static ZxValue state_get(ZxValue value, ZxValue key) {
              : zx_void();
 }
 
-static ZxValue state_name(ZxRuntime *r, ZxValue value) {
-  /* The engine's own patterns report their name until the RegExp module
-     gives its objects a hidden state. */
-  if (regexp_fields(value).type == ZX_OBJECT) {
-    return zx_utf8(r, "RegExp");
-  }
+static ZxValue state_name(ZxValue value) {
   const ZxValue *state = object_state(value);
   return state ? state[STATE_NAME] : zx_void();
 }
@@ -583,14 +574,13 @@ static ZxValue object_tag(ZxRuntime *r, ZxValue target) {
   if (target.type == ZX_OBJECT && target.heap->data) {
     primitive = ((ObjectIndex *)target.heap->data)->boxed;
   }
-  const char *tag = regexp_fields(target).type == ZX_OBJECT ? "RegExp"
-                    : is_array_object(r, target)            ? "Array"
-                    : target.type == ZX_FUNCTION            ? "Function"
-                    : primitive.type == ZX_STRING           ? "String"
-                    : primitive.type == ZX_BOOLEAN          ? "Boolean"
-                    : primitive.type == ZX_NUMBER           ? "Number"
-                    : error_kind(target)                    ? "Error"
-                                                            : "Object";
+  const char *tag = is_array_object(r, target)     ? "Array"
+                    : target.type == ZX_FUNCTION   ? "Function"
+                    : primitive.type == ZX_STRING  ? "String"
+                    : primitive.type == ZX_BOOLEAN ? "Boolean"
+                    : primitive.type == ZX_NUMBER  ? "Number"
+                    : error_kind(target)           ? "Error"
+                                                   : "Object";
   ZxValue obj = proxy_object(target) ? target : object_prototype(r, target);
   ZxValue custom = zx_get(r, obj, well_known_key(r, "toStringTag"));
   if (custom.type != ZX_STRING) {
@@ -884,10 +874,6 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
       return proto.type == ZX_OBJECT ? read_record_as(r, proto, key, receiver)
                                      : zx_get(r, target, key);
     }
-    ZxValue regexp = regexp_fields(target);
-    if (regexp.type == ZX_OBJECT) {
-      return read_record_as(r, regexp, key, receiver);
-    }
     if (target.type == ZX_OBJECT) {
       /* A data property's identity is independent of the supplied receiver. */
       if (own_field(r, target, key) &&
@@ -900,9 +886,6 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
   }
   case METHOD_SET: {
     ZxValue key = property_key(r, arg);
-    if (regexp_fields(target).type == ZX_OBJECT) {
-      return zx_boolean(record_write(r, target, key, third, n > 3 ? args[3] : target));
-    }
     if (as_view(target)) {
       return zx_boolean(record_write(r, target, key, third, n > 3 ? args[3] : target));
     }
@@ -1104,7 +1087,6 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
         (target.heap->builtin == ZX_BUILTIN_ARRAY ||
          (target.heap->builtin >= ZX_BUILTIN_MAP &&
           target.heap->builtin <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
-         target.heap->builtin == ZX_BUILTIN_REGEXP ||
          ZX_ERROR_CONSTRUCTOR(target.heap->builtin) || function_ctor)) {
       if (!set_parent(r, result, prototype)) {
         property_error(r, "cannot initialize constructed prototype");
@@ -1128,8 +1110,6 @@ static int is_array_object(ZxRuntime *r, ZxValue target) {
   }
   return target.type == ZX_ARRAY;
 }
-
-static void initialize_regexp_prototype(ZxRuntime *, ZxValue);
 
 /* Standalone native programs have no Document. Their Function intrinsic
  * still owns a constructor. Literal bodies are compiled by the frontend. */
@@ -1485,7 +1465,5 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
     methods_publish(r, number ? "Number" : "String", proto);
   } else if (named(name, "Boolean")) {
     object_info(r, proto)->boxed = zx_boolean(0);
-  } else if (named(name, "RegExp")) {
-    initialize_regexp_prototype(r, proto);
   }
 }

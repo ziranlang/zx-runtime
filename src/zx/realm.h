@@ -43,8 +43,6 @@ static ZxValue initialize_realm(ZxRuntime *r, ZxValue *snapshot) {
     }
     builtin_field(r, global, label, read_field(r, proto, "constructor"), method);
   }
-  builtin_field(r, function_fields(r, zx_builtin(r, ZX_BUILTIN_REGEXP), 1), "escape",
-                zx_builtin(r, ZX_BUILTIN_REGEXP_ESCAPE), method);
   ZxValue array = function_fields(r, zx_builtin(r, ZX_BUILTIN_ARRAY), 1);
   builtin_field(r, array, "of", zx_builtin(r, ZX_BUILTIN_ARRAY_OF), method);
   builtin_field(r, array, "from", zx_builtin(r, ZX_BUILTIN_ARRAY_FROM), method);

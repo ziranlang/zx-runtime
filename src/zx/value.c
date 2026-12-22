@@ -1016,16 +1016,12 @@ static int is_array_object(ZxRuntime *, ZxValue);
 static ZxValue exotic_new(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue state_set(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue state_get(ZxValue, ZxValue);
-static ZxValue state_name(ZxRuntime *, ZxValue);
+static ZxValue state_name(ZxValue);
 static ZxValue exotic_state(ZxValue);
 static void exotic_revoke(ZxValue);
 static ZxValue pattern_compile(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue pattern_match(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue locale_call(ZxRuntime *, const ZxValue *, size_t);
-static ZxValue regexp_builtin(ZxRuntime *, int, const ZxValue *, size_t);
-static ZxValue regexp_call(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-static ZxValue regexp_fields(ZxValue);
-static ZxValue regexp_construct(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue uri_builtin(ZxRuntime *, int, ZxValue);
 static ZxValue exotic_own_keys(ZxRuntime *, ZxValue, int, int);
 
@@ -2217,7 +2213,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       if (n != 1) {
         zx_error("STATE_NAME takes one value");
       }
-      return state_name(r, args[0]);
+      return state_name(args[0]);
     }
     case ZX_BUILTIN_EXOTIC_REVOKE:
       if (n != 1) {
@@ -2321,9 +2317,6 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     zx_set(r, args[0], zx_utf8(r, "raw"), args[1]);
     args[0].heap->builtin = args[1].heap->builtin = ZX_TEMPLATE_ARRAY;
     return args[0];
-  }
-  if (id == ZX_BUILTIN_REGEXP || id == ZX_BUILTIN_REGEXP_ESCAPE) {
-    return regexp_builtin(r, id, args, n);
   }
   if (id == ZX_BUILTIN_ATOMICS) {
     return atomics_namespace(r);
@@ -3412,7 +3405,6 @@ ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
 
 #include "locale_data.h"
 #include "pattern.h"
-#include "regexp.h"
 
 ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
                   size_t n) {
