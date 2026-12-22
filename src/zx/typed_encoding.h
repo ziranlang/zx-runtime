@@ -60,6 +60,11 @@ static ZxValue encode_bytes(ZxRuntime *r, NumericView *view, bool hex,
   return result;
 }
 
+/* The Base64 text of a view's bytes, for hosts. */
+ZxValue zx_view_base64(ZxRuntime *r, ZxValue bytes) {
+  return encode_bytes(r, as_view(bytes), false, zx_void());
+}
+
 static unsigned codec_digit(ZxRuntime *r, unsigned c, const char *digits) {
   if (digits == hex_digits && c >= 'A' && c <= 'F') {
     c += 'a' - 'A';

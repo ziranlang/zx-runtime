@@ -28,7 +28,12 @@ enum {
   ZX_TA_FROM,
   ZX_TA_IS_VIEW,
   ZX_TA_FROM_HEX,
-  ZX_TA_FROM_BASE64
+  ZX_TA_FROM_BASE64,
+  /* With ZX_TA_BUFFER, on a typed array: its format, 0 for any other value, its
+   * length, -1 out of bounds, and whether that follows its buffer's. */
+  ZX_TA_KIND,
+  ZX_TA_LENGTH,
+  ZX_TA_TRACKS
 };
 
 static const char *const zx_view_names[ZX_TA_COUNT] = {0,

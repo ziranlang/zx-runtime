@@ -249,7 +249,7 @@ void zx_array_push(ZxRuntime *r, ZxValue array, ZxValue item) {
 }
 
 ZxValue zx_array_join(ZxRuntime *r, ZxValue array, ZxValue separator) {
-  return array_join(r, array, separator, NULL);
+  return array_join(r, array, separator);
 }
 
 /* A new array of absent items. One without a buffer only has a length. */
@@ -303,7 +303,10 @@ static ZxValue visit_array(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue
         n < 2 ? array_like_item(r, v, right ? length - 1 - start : start) : args[1];
     start += n < 2;
   } else if (core == CORE_ARRAY_MAP) {
-    output = array_result(r, length, v.type != ZX_ARRAY || length == v.heap->length);
+    NumericView *view = as_view(v);
+    output =
+        view ? allocate_view(r, view->kind, length)
+             : array_result(r, length, v.type != ZX_ARRAY || length == v.heap->length);
   } else if (core == CORE_ARRAY_FILTER || core == CORE_ARRAY_FLAT_MAP) {
     output = zx_array(r, NULL, 0);
   } else if (core == CORE_ARRAY_EVERY || core == CORE_ARRAY_SOME) {
@@ -326,6 +329,8 @@ static ZxValue visit_array(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue
                          : array_callback(r, args[0], call + !reduce, reduce ? 4 : 3);
     if (reduce) {
       live[0] = result;
+    } else if (core == CORE_ARRAY_MAP && output.type == ZX_USERDATA) {
+      view_write(as_view(output), i, result);
     } else if (core == CORE_ARRAY_MAP) {
       create_array_element(r, output, i, result);
     } else if (core == CORE_ARRAY_FLAT_MAP) {
@@ -914,22 +919,28 @@ static int plain_item(ZxRuntime *r, ZxValue item) {
           !zx_has(r, item, well_known_key(r, "isConcatSpreadable")));
 }
 
-/* The engine's part of an array method: an array and operands that need no
- * conversion. Everything else belongs to the source language. */
 /* The array's own join makes its text, also where no code names that method. */
 static ZxValue array_text(ZxRuntime *r, ZxValue v) {
   ZxValue key = zx_utf8(r, "join"), join = zx_get(r, v, key);
   if (join.type == ZX_FUNCTION) {
     return invoke_with_receiver(r, join, v, NULL, 0);
   }
-  return method_find(r, CORE_ARRAY / CORE_KIND, key)
-             ? object_tag(r, v)
-             : array_join(r, v, zx_void(), NULL);
+  return method_find(r, value_kind(v), key) ? object_tag(r, v)
+                                            : array_join(r, v, zx_void());
 }
 
-static int array_core(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *args,
-                      size_t n, ZxValue *out) {
-  /* The operands that are positions or counts, by bit. */
+static ZxValue array_at(ZxRuntime *r, ZxValue v, const ZxValue *args, size_t n) {
+  double length = (double)array_like_length(r, v);
+  double at = n && args[0].type == ZX_NUMBER && !isnan(args[0].number)
+                  ? trunc(args[0].number)
+                  : 0;
+  at += at < 0 ? length : 0;
+  return at >= 0 && at < length ? array_like_item(r, v, (size_t)at) : zx_void();
+}
+
+/* Whether the operands that are positions or counts are numbers or missing. */
+static int plain_positions(unsigned core, const ZxValue *args, size_t n) {
+  /* These operands, by bit. */
   static const unsigned char positions[CORE_KIND] = {
       [CORE_ARRAY_AT - CORE_ARRAY] = 1,
       [CORE_ARRAY_SLICE - CORE_ARRAY] = 3,
@@ -941,12 +952,24 @@ static int array_core(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *arg
       [CORE_ARRAY_TO_SPLICED - CORE_ARRAY] = 3,
       [CORE_ARRAY_SPLICE - CORE_ARRAY] = 3,
       [CORE_ARRAY_FILL - CORE_ARRAY] = 6,
-      [CORE_ARRAY_COPY_WITHIN - CORE_ARRAY] = 7};
+      [CORE_ARRAY_COPY_WITHIN - CORE_ARRAY] = 7,
+      [CORE_VIEW_SUBARRAY - CORE_VIEW] = 3,
+      [CORE_VIEW_SET - CORE_VIEW] = 2};
   for (size_t i = 0; i < n && i < 3; i++) {
-    if (positions[core - CORE_ARRAY] >> i & 1 && args[i].type != ZX_NUMBER &&
+    if (positions[core % CORE_KIND] >> i & 1 && args[i].type != ZX_NUMBER &&
         args[i].type != ZX_VOID) {
       return 0;
     }
+  }
+  return 1;
+}
+
+/* The engine's part of an array method: an array and operands that need no
+ * conversion. Everything else belongs to the source language. */
+static int array_core(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *args,
+                      size_t n, ZxValue *out) {
+  if (!plain_positions(core, args, n)) {
+    return 0;
   }
   if (template_array(v) && core >= CORE_ARRAY_POP && core <= CORE_ARRAY_COPY_WITHIN) {
     property_error(r, "cannot modify a frozen template array");
@@ -969,15 +992,9 @@ static int array_core(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *arg
   case CORE_ARRAY_ENTRIES:
     *out = array_iterator(r, core, v);
     return 1;
-  case CORE_ARRAY_AT: {
-    double length = (double)array_length(r, v);
-    double at = n && args[0].type == ZX_NUMBER && !isnan(args[0].number)
-                    ? trunc(args[0].number)
-                    : 0;
-    at += at < 0 ? length : 0;
-    *out = at >= 0 && at < length ? array_like_item(r, v, (size_t)at) : zx_void();
+  case CORE_ARRAY_AT:
+    *out = array_at(r, v, args, n);
     return 1;
-  }
   case CORE_ARRAY_SLICE:
     *out = array_slice(r, v, args, n);
     return 1;
@@ -1027,7 +1044,7 @@ static int array_core(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *arg
     if (n && args[0].type != ZX_STRING && args[0].type != ZX_VOID) {
       return 0;
     }
-    *out = array_join(r, v, n ? args[0] : zx_void(), NULL);
+    *out = array_join(r, v, n ? args[0] : zx_void());
     return 1;
   case CORE_ARRAY_TEXT:
     *out = array_text(r, v);
@@ -1102,190 +1119,217 @@ static ZxValue typed_create(ZxRuntime *r, int kind, int op, ZxValue ctor,
   return live[3];
 }
 
-/* The operations that a typed array shares with arrays. */
-static unsigned view_core(ZxValue name) {
-  static const struct {
-    const char *name;
-    unsigned core;
-  } shared[] = {{"keys", CORE_ARRAY_KEYS},
-                {"values", CORE_ARRAY_VALUES},
-                {"entries", CORE_ARRAY_ENTRIES},
-                {"includes", CORE_ARRAY_INCLUDES},
-                {"indexOf", CORE_ARRAY_INDEX},
-                {"lastIndexOf", CORE_ARRAY_LAST_INDEX},
-                {"find", CORE_ARRAY_FIND},
-                {"findLast", CORE_ARRAY_FIND_LAST},
-                {"findIndex", CORE_ARRAY_FIND_INDEX},
-                {"findLastIndex", CORE_ARRAY_FIND_LAST_INDEX},
-                {"every", CORE_ARRAY_EVERY},
-                {"some", CORE_ARRAY_SOME},
-                {"filter", CORE_ARRAY_FILTER},
-                {"forEach", CORE_ARRAY_EACH},
-                {"map", CORE_ARRAY_MAP},
-                {"reduce", CORE_ARRAY_REDUCE},
-                {"reduceRight", CORE_ARRAY_REDUCE_RIGHT}};
-
-  for (size_t i = 0; i < sizeof shared / sizeof *shared; i++) {
-    if (named(name, shared[i].name)) {
-      return shared[i].core;
-    }
-  }
-  return 0;
+/* Whether the source language chose the class of VIEW's results. */
+static int classed_view(ZxRuntime *r, ZxValue value) {
+  return value.heap->items[1].type != ZX_VOID ||
+         own_field(r, property_storage(r, value, 0), zx_utf8(r, "constructor"));
 }
 
-static ZxValue typed_method(ZxRuntime *r, ZxValue value, ZxValue name,
-                            const ZxValue *args, size_t n) {
+/* The elements from the first position up to the second one, in the same bytes for
+ * SUBARRAY and otherwise in a copy. */
+static ZxValue view_part(ZxRuntime *r, unsigned core, NumericView *view,
+                         const ZxValue *args, size_t n) {
+  size_t start = array_position(args, n, 0, 0, view->length);
+  size_t end = array_position(args, n, 1, view->length, view->length);
+  size_t count = end > start ? end - start : 0;
+  if (core == CORE_VIEW_SUBARRAY) {
+    ZxValue result = new_view(r, view->kind, view->buffer,
+                              view->initial_offset + start * view->width, count);
+    as_view(result)->tracking = view->tracking && (n < 2 || args[1].type == ZX_VOID);
+    return result;
+  }
+  ZxValue copy = allocate_view(r, view->kind, count);
+  memcpy(view_bytes(as_view(copy)), view_bytes(view) + start * view->width,
+         count * view->width);
+  return copy;
+}
+
+static void view_fill(NumericView *view, ZxValue item, const ZxValue *args, size_t n,
+                      size_t length) {
+  size_t start = array_position(args, n, 1, 0, length);
+  size_t end = array_position(args, n, 2, length, length);
+  end = end < view->length ? end : view->length;
+  if (start < end) {
+    view_write_converted(view, start, item);
+    unsigned char *first = view_bytes(view) + start * view->width;
+    for (size_t i = 1; i < end - start; i++) {
+      memcpy(first + i * view->width, first, view->width);
+    }
+  }
+}
+
+/* A copy with ITEM at one position. Converting ITEM can have shortened the view. */
+static ZxValue view_replaced(ZxRuntime *r, NumericView *view, ZxValue item, double at,
+                             size_t length) {
+  ZxRoots roots = {r->roots, &item, 1};
+  r->roots = &roots;
+  at = isnan(at) ? 0 : trunc(at);
+  at += at < 0 ? (double)length : 0;
+  if (!refresh_view(view) || at < 0 || at >= (double)view->length) {
+    numeric_range_error(r, "typed array replacement index out of range");
+  }
+  ZxValue copy = allocate_view(r, view->kind, length);
+  size_t kept = length < view->length ? length : view->length;
+  memcpy(view_bytes(as_view(copy)), view_bytes(view), kept * view->width);
+  for (size_t i = kept; i < length; i++) {
+    view_write(as_view(copy), i, zx_void());
+  }
+  view_write_converted(as_view(copy), (size_t)at, item);
+  r->roots = roots.parent;
+  return copy;
+}
+
+static void view_reverse(NumericView *view, NumericView *target) {
+  for (size_t i = 0; i < (view->length + 1) / 2; i++) {
+    unsigned char saved[8];
+    size_t low = i * view->width, high = (view->length - i - 1) * view->width;
+    memcpy(saved, view_bytes(view) + low, view->width);
+    memmove(view_bytes(target) + low, view_bytes(view) + high, view->width);
+    memcpy(view_bytes(target) + high, saved, view->width);
+  }
+}
+
+/* Copies a plain array or another view. A list that hides elements or reads them
+ * with a function belongs to the source language. */
+static int view_set(ZxRuntime *r, NumericView *view, const ZxValue *args, size_t n) {
+  ZxValue source = n ? args[0] : zx_void();
+  if (!as_view(source) &&
+      (source.type != ZX_ARRAY || source.heap->data || source.heap->array_prototype)) {
+    return 0;
+  }
+  double at = n > 1 && args[1].type == ZX_NUMBER && !isnan(args[1].number)
+                  ? trunc(args[1].number)
+                  : 0;
+  if (at < 0 || at > (double)view->length) {
+    numeric_range_error(r, "source does not fit in typed array");
+  }
+  set_view(r, view, (size_t)at, source);
+  return 1;
+}
+
+/* The engine's part of a typed array's method. */
+static int view_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *args,
+                     size_t n, ZxValue *out) {
   NumericView *view = as_view(value);
-  if (!refresh_view(view) && !named(name, "subarray")) {
+  if (!refresh_view(view) && core != CORE_VIEW_SUBARRAY) {
     property_error(r, "out-of-bounds typed array");
   }
+  if (!plain_positions(core, args, n)) {
+    return 0;
+  }
+  unsigned shared = core < CORE_VIEW_SUBARRAY ? core - CORE_KIND : core;
+  if ((shared == CORE_ARRAY_SLICE || shared == CORE_ARRAY_FILTER ||
+       shared == CORE_ARRAY_MAP || shared == CORE_VIEW_SUBARRAY) &&
+      classed_view(r, value)) {
+    return 0;
+  }
   size_t length = view->length;
-  if (view->kind == ZX_TA_U8) {
-    if ((!n && named(name, "toHex")) || (n <= 1 && named(name, "toBase64"))) {
-      return encode_bytes(r, view, named(name, "toHex"), n ? args[0] : zx_void());
-    }
-    if (named(name, "setFromHex") || named(name, "setFromBase64")) {
-      return decode_view(r, view, named(name, "setFromHex"), args, n);
-    }
+  *out = value;
+  switch (shared) {
+  case CORE_ARRAY_KEYS:
+  case CORE_ARRAY_VALUES:
+  case CORE_ARRAY_ENTRIES:
+    *out = array_iterator(r, shared, value);
+    return 1;
+  case CORE_ARRAY_AT:
+    *out = array_at(r, value, args, n);
+    return 1;
+  case CORE_ARRAY_SLICE:
+  case CORE_VIEW_SUBARRAY:
+    *out = view_part(r, shared, view, args, n);
+    return 1;
+  case CORE_ARRAY_INCLUDES:
+  case CORE_ARRAY_INDEX:
+  case CORE_ARRAY_LAST_INDEX:
+    *out = array_search(r, shared, value, args, n);
+    return 1;
+  case CORE_ARRAY_WITH: {
+    ZxValue item = view_value(view, n > 1 ? args[1] : zx_void());
+    *out = view_replaced(r, view, item,
+                         n && args[0].type == ZX_NUMBER ? args[0].number : 0, length);
+    return 1;
   }
-  if (!n && named(name, "valueOf")) {
-    return value;
-  }
-  if ((n == 1 || n == 2) && named(name, "set")) {
-    set_view(r, view, n == 2 ? buffer_index(r, args[1]) : 0, args[0]);
-    return zx_void();
-  }
-  if (n <= 2 && (named(name, "subarray") || named(name, "slice"))) {
-    size_t start = array_bound(array_offset(r, args, n, 0, 0), length);
-    size_t end = array_bound(array_offset(r, args, n, 1, (long)length), length);
-    size_t count = end > start ? end - start : 0;
-    if (named(name, "subarray")) {
-      ZxValue result = new_view(r, view->kind, view->buffer,
-                                view->initial_offset + start * view->width, count);
-      as_view(result)->tracking = view->tracking && (n < 2 || args[1].type == ZX_VOID);
-      return result;
-    }
-    ZxValue copy = allocate_view(r, view->kind, count);
-    if (count && !refresh_view(view)) {
-      property_error(r, "out-of-bounds typed array");
-    }
-    if (count && start < view->length) {
-      if (count > view->length - start) {
-        count = view->length - start;
-      }
-      memcpy(view_bytes(as_view(copy)), view_bytes(view) + start * view->width,
-             count * view->width);
-    }
-    return copy;
-  }
-  if ((n == 1 && named(name, "at")) || (n == 2 && named(name, "with"))) {
-    long index = integer(r, args[0]);
-    if (index < 0) {
-      index += (long)length;
-    }
-    if (n == 1) {
-      return view_read(view, (size_t)index);
-    }
-    ZxValue replacement = view_value(view, args[1]);
-    if (!refresh_view(view) || index < 0 || (size_t)index >= view->length) {
-      numeric_range_error(r, "typed array replacement index out of range");
-    }
-    ZxValue copy = allocate_view(r, view->kind, length);
-    NumericView *dest = as_view(copy);
-    for (size_t i = 0; i < length; i++) {
-      view_write(dest, i, i == (size_t)index ? replacement : view_read(view, i));
-    }
-    return copy;
-  }
-  if (named(name, "fill")) {
-    ZxValue fill = view_value(view, n ? args[0] : zx_void());
-    ZxRoots roots = {r->roots, &fill, 1};
-    r->roots = &roots;
-    size_t start = array_bound(array_offset(r, args, n, 1, 0), length);
-    size_t end = array_bound(array_offset(r, args, n, 2, (long)length), length);
+  case CORE_ARRAY_FILL: {
+    ZxValue item = view_value(view, n ? args[0] : zx_void());
     if (!refresh_view(view)) {
       property_error(r, "out-of-bounds typed array");
     }
-    for (size_t i = start; i < end && i < view->length; i++) {
-      view_write(view, i, fill);
-    }
-    r->roots = roots.parent;
-    return value;
+    view_fill(view, item, args, n, length);
+    return 1;
   }
-  if (named(name, "copyWithin") && n >= 2 && n <= 3) {
-    size_t to = array_bound(integer(r, args[0]), length);
-    size_t start = array_bound(integer(r, args[1]), length);
-    size_t end = array_bound(array_offset(r, args, n, 2, (long)length), length);
+  case CORE_ARRAY_COPY_WITHIN: {
+    size_t to = array_position(args, n, 0, 0, length);
+    size_t start = array_position(args, n, 1, 0, length);
+    size_t end = array_position(args, n, 2, length, length);
     size_t count = end > start ? end - start : 0;
-    if (count > length - to) {
-      count = length - to;
-    }
     memmove(view_bytes(view) + to * view->width, view_bytes(view) + start * view->width,
-            count * view->width);
-    return value;
+            (count < length - to ? count : length - to) * view->width);
+    return 1;
   }
-  if (!n && (named(name, "reverse") || named(name, "toReversed"))) {
-    ZxValue result =
-        named(name, "reverse") ? value : allocate_view(r, view->kind, length);
-    NumericView *target = as_view(result);
-    for (size_t i = 0; i < (length + 1) / 2; i++) {
-      unsigned char saved[8];
-      size_t low = i * view->width, high = (length - i - 1) * view->width;
-      memcpy(saved, view_bytes(view) + low, view->width);
-      memmove(view_bytes(target) + low, view_bytes(view) + high, view->width);
-      memcpy(view_bytes(target) + high, saved, view->width);
-    }
-    return result;
-  }
-  if (n <= 1 && (named(name, "sort") || named(name, "toSorted"))) {
+  case CORE_ARRAY_TO_REVERSED:
+    *out = allocate_view(r, view->kind, length);
+    view_reverse(view, as_view(*out));
+    return 1;
+  case CORE_ARRAY_REVERSE:
+    view_reverse(view, view);
+    return 1;
+  case CORE_ARRAY_SORT:
+  case CORE_ARRAY_TO_SORTED: {
     ZxValue sorted =
         sort_array(r, view_snapshot(r, view), n ? args[0] : zx_void(), true, true);
-    ZxValue result = named(name, "sort") ? value : allocate_view(r, view->kind, length);
-    set_view(r, as_view(result), 0, sorted);
-    return result;
-  }
-  if ((named(name, "join") && n <= 1) || (!n && named(name, "toString"))) {
-    return array_join(r, value, n ? args[0] : zx_void(), NULL);
-  }
-  unsigned core = view_core(name);
-  int fold = core == CORE_ARRAY_REDUCE || core == CORE_ARRAY_REDUCE_RIGHT;
-  if (n && n <= 2 && core >= CORE_ARRAY_INCLUDES && core <= CORE_ARRAY_LAST_INDEX) {
-    ZxValue live[] = {view_snapshot(r, view), args[0], zx_void()};
-    ZxRoots roots = {r->roots, live, 3};
-    r->roots = &roots;
-    if (n > 1) {
-      live[2] = zx_number(property_number(r, args[1]));
+    if (shared == CORE_ARRAY_TO_SORTED) {
+      ZxRoots roots = {r->roots, &sorted, 1};
+      r->roots = &roots;
+      *out = allocate_view(r, view->kind, length);
+      r->roots = roots.parent;
+      set_view(r, as_view(*out), 0, sorted);
+      return 1;
     }
-    ZxValue found = array_search(r, core, live[0], live + 1, n);
-    r->roots = roots.parent;
-    return found;
+    /* The comparison can have shortened the view. */
+    for (size_t i = 0; i < length; i++) {
+      view_write_converted(view, i, sorted.heap->items[i]);
+    }
+    return 1;
   }
-  if ((n == 1 || (n == 2 && fold)) && core >= CORE_ARRAY_FIND) {
-    ZxValue result = visit_array(r, core, value, args, n);
-    if (core == CORE_ARRAY_FILTER || core == CORE_ARRAY_MAP) {
-      /* Converting the results can run guest code. */
-      ZxValue live[] = {result, allocate_view(r, view->kind, result.heap->length)};
+  case CORE_ARRAY_JOIN:
+    if (n && args[0].type != ZX_STRING && args[0].type != ZX_VOID) {
+      return 0;
+    }
+    *out = array_join(r, value, n ? args[0] : zx_void());
+    return 1;
+  case CORE_ARRAY_TEXT:
+    *out = array_text(r, value);
+    return 1;
+  case CORE_VIEW_SET:
+    *out = zx_void();
+    return view_set(r, view, args, n);
+  case CORE_VIEW_BASE64:
+  case CORE_VIEW_HEX:
+  case CORE_VIEW_FROM_BASE64:
+  case CORE_VIEW_FROM_HEX:
+    if (view->kind != ZX_TA_U8) {
+      property_error(r, "expected a Uint8Array");
+    }
+    *out = shared <= CORE_VIEW_HEX
+               ? encode_bytes(r, view, shared == CORE_VIEW_HEX, n ? args[0] : zx_void())
+               : decode_view(r, view, shared == CORE_VIEW_FROM_HEX, args, n);
+    return 1;
+  default:
+    if (shared < CORE_ARRAY_FIND || shared > CORE_ARRAY_REDUCE_RIGHT) {
+      return 0;
+    }
+    *out = visit_array(r, shared, value, args, n);
+    if (shared == CORE_ARRAY_FILTER) {
+      ZxValue live[] = {*out, zx_void()};
       ZxRoots roots = {r->roots, live, 2};
       r->roots = &roots;
-      set_view(r, as_view(live[1]), 0, result);
+      live[1] = allocate_view(r, view->kind, live[0].heap->length);
+      set_view(r, as_view(live[1]), 0, live[0]);
       r->roots = roots.parent;
-      return live[1];
+      *out = live[1];
     }
-    return result;
+    return 1;
   }
-  zx_error("unsupported typed array method");
-}
-
-static ZxValue view_intrinsic(ZxRuntime *r, ZxValue value, ZxValue name,
-                              const ZxValue *args, size_t n) {
-  if (named(name, "toLocaleString")) {
-    return array_locale_string(r, value, args, n);
-  }
-  unsigned core = view_core(name);
-  if (!n && core >= CORE_ARRAY_KEYS && core <= CORE_ARRAY_ENTRIES) {
-    return array_iterator(r, core, value);
-  }
-  return typed_method(r, value, name, args, n);
 }
 
 static ZxValue call_sequence_method(ZxRuntime *r, ZxValue fn, ZxValue receiver,
@@ -1296,15 +1340,12 @@ static ZxValue call_sequence_method(ZxRuntime *r, ZxValue fn, ZxValue receiver,
     property_error(r, "missing method receiver");
   }
   /* A borrowed method must not look up its name again on the receiver. */
-  if (kind == ZX_USERDATA && as_view(receiver)) {
-    return view_intrinsic(r, receiver, name, args, n);
-  }
   const ZxMethodEntry *entry = method_find(r, method_kind(kind), name);
   if (entry) {
     unsigned core = entry->core;
     int self = core == CORE_TEXT_SELF || core / CORE_KIND == CORE_NUMBER / CORE_KIND;
-    if (kind != ZX_ARRAY && receiver.type == ZX_OBJECT && receiver.heap->data &&
-        (self || entry->other.type != ZX_FUNCTION)) {
+    if ((kind == ZX_NUMBER || kind == ZX_STRING) && receiver.type == ZX_OBJECT &&
+        receiver.heap->data && (self || entry->other.type != ZX_FUNCTION)) {
       receiver = ((ObjectIndex *)receiver.heap->data)->boxed;
     }
     /* The source language can make a text of any other receiver. */

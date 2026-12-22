@@ -531,6 +531,7 @@ ZxValue zx_array(ZxRuntime *, const ZxValue *, size_t);
 void zx_array_push(ZxRuntime *, ZxValue array, ZxValue item);
 /* The texts of an array's items with SEPARATOR between them. */
 ZxValue zx_array_join(ZxRuntime *, ZxValue array, ZxValue separator);
+ZxValue zx_view_base64(ZxRuntime *, ZxValue bytes);
 int zx_collection_kind(ZxValue);
 /* The object carries a STATE_SET value of some module. */
 int zx_copy_state(ZxRuntime *, ZxValue source, ZxValue copy);

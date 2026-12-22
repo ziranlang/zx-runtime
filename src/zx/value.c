@@ -995,8 +995,8 @@ static ZxValue sequence_member(ZxRuntime *r, int kind, ZxValue receiver, ZxValue
 
 #include "methods.h"
 
-static int sequence_method_name(const ZxRuntime *r, int type, ZxValue key) {
-  return method_find(r, method_kind(type), key) != NULL;
+static int sequence_method_name(const ZxRuntime *r, ZxValue v, ZxValue key) {
+  return method_find(r, value_kind(v), key) != NULL;
 }
 
 enum { ZX_NULL_PROTOTYPE = 2, ZX_TEMPLATE_ARRAY = 3 };
@@ -1083,7 +1083,7 @@ static ZxValue function_get_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rec
  * read before Array.prototype itself. Deleted methods stay deleted. */
 static void ensure_array_member(ZxRuntime *r, ZxValue key) {
   if (known_prototype(r, "Array").type == ZX_VOID &&
-      (sequence_method_name(r, ZX_ARRAY, key) || named(key, "constructor") ||
+      (method_find(r, CORE_ARRAY / CORE_KIND, key) || named(key, "constructor") ||
        (zx_is_symbol(key) && equal(key, well_known_key(r, "iterator"))))) {
     intrinsic_prototype(r, zx_utf8(r, "Array"));
   }
@@ -3278,13 +3278,8 @@ typedef struct JoinPath {
 static size_t array_like_length(ZxRuntime *, ZxValue);
 static ZxValue array_like_item(ZxRuntime *, ZxValue, size_t);
 
-static int array_intrinsic(ZxRuntime *r, ZxValue method, ZxValue name) {
-  return native_function_is(r, method, bound_sequence_call) &&
-         method.heap->items[2].number == ZX_ARRAY && equal(method.heap->items[1], name);
-}
-
 static ZxValue join_elements(ZxRuntime *r, ZxValue array, ZxValue separator,
-                             const ZxValue *locale_args, const JoinPath *parent) {
+                             const JoinPath *parent) {
   unsigned depth = 0;
   for (const JoinPath *p = parent; p; p = p->parent) {
     if (p->array == array.heap) {
@@ -3310,34 +3305,16 @@ static ZxValue join_elements(ZxRuntime *r, ZxValue array, ZxValue separator,
   }
   size_t length = (count - 1) * width;
   ZxValue fields = heap(r, ZX_ARRAY, count);
-  ZxValue live[] = {array,     separator,
-                    fields,    zx_void(),
-                    zx_void(), locale_args ? zx_utf8(r, "toLocaleString") : zx_void()};
-  ZxRoots roots = {r->roots, live, 6};
+  ZxValue live[] = {array, separator, fields, zx_void()};
+  ZxRoots roots = {r->roots, live, 4};
   r->roots = &roots;
   for (size_t i = 0; i < count; i++) {
     ZxValue value = live[3] = array_like_item(r, array, i);
     if (value.type == ZX_NULL || value.type == ZX_VOID) {
       continue;
     }
-    ZxValue text;
-    if (locale_args) {
-      /* Invoke each element's current method and finish ToString before
-       * reading the next index. Recurse only for the actual array intrinsic. */
-      ZxValue method = live[4] = zx_get(r, value, live[5]);
-      if (method.type != ZX_FUNCTION) {
-        property_error(r, "toLocaleString must be callable");
-      }
-      if (value.type == ZX_ARRAY && array_intrinsic(r, method, live[5])) {
-        text = join_elements(r, value, separator, locale_args, &path);
-      } else {
-        live[4] = invoke_with_receiver(r, method, value, locale_args, 2);
-        text = zx_text(r, ordinary_primitive(r, live[4], 1));
-      }
-    } else {
-      text = value.type == ZX_ARRAY ? join_elements(r, value, zx_void(), NULL, &path)
-                                    : zx_text(r, value);
-    }
+    ZxValue text = value.type == ZX_ARRAY ? join_elements(r, value, zx_void(), &path)
+                                          : zx_text(r, value);
     if (text.heap->length > SIZE_MAX - length) {
       numeric_range_error(r, "joined array is too long");
     }
@@ -3361,15 +3338,8 @@ static ZxValue join_elements(ZxRuntime *r, ZxValue array, ZxValue separator,
   return result;
 }
 
-static ZxValue array_join(ZxRuntime *r, ZxValue array, ZxValue separator,
-                          const ZxValue *locale_args) {
-  return join_elements(r, array, separator, locale_args, NULL);
-}
-
-static ZxValue array_locale_string(ZxRuntime *r, ZxValue array, const ZxValue *args,
-                                   size_t n) {
-  ZxValue locale_args[] = {n ? args[0] : zx_void(), n > 1 ? args[1] : zx_void()};
-  return array_join(r, array, zx_void(), locale_args);
+static ZxValue array_join(ZxRuntime *r, ZxValue array, ZxValue separator) {
+  return join_elements(r, array, separator, NULL);
 }
 
 /* String.raw also accepts ordinary calls with an array-like raw property.
@@ -3400,7 +3370,7 @@ static ZxValue string_raw(ZxRuntime *r, const ZxValue *args, size_t n) {
     ZxValue part = zx_get(r, live[0], zx_number(i));
     zx_set(r, live[1], zx_number(live[1].heap->length), zx_text(r, part));
   }
-  ZxValue result = array_join(r, live[1], zx_utf8(r, ""), NULL);
+  ZxValue result = array_join(r, live[1], zx_utf8(r, ""));
   r->roots = roots.parent;
   return result;
 }
@@ -3425,9 +3395,10 @@ ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
 
 ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
                   size_t n) {
-  const ZxMethodEntry *entry = method_find(r, method_kind(v.type), name);
+  const ZxMethodEntry *entry = method_find(r, value_kind(v), name);
   if (entry) {
     if ((v.type == ZX_ARRAY && (v.heap->data || v.heap->array_prototype)) ||
+        (v.type == ZX_USERDATA && view_overrides(r, v, name)) ||
         !method_in_place(r, entry)) {
       ZxValue method = zx_get(r, v, name);
       if (!method_intrinsic(r, method, entry)) {
@@ -3442,19 +3413,12 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
 /* Borrowed intrinsic functions bypass a later replacement of their name. */
 static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
                                    const ZxValue *args, size_t n) {
-  if (as_view(v)) {
-    ZxValue member;
-    if (view_member(r, v, name, &member)) {
-      return invoke_with_receiver(r, member, v, args, n);
-    }
-    return view_intrinsic(r, v, name, args, n);
-  }
   if (named(name, "toString") && !n) {
     return zx_text(r, v);
   }
   /* A method on Object.prototype, which a language module defines. */
   ZxValue root =
-      sequence_method_name(r, v.type, name) ? zx_void() : known_prototype(r, "Object");
+      sequence_method_name(r, v, name) ? zx_void() : known_prototype(r, "Object");
   if (root.type == ZX_OBJECT && own_field(r, root, name)) {
     ZxValue method = zx_get(r, v, name);
     if (method.type != ZX_FUNCTION) {
@@ -3466,7 +3430,7 @@ static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
       v.type == ZX_BOOLEAN || v.type == ZX_STRING || v.type == ZX_USERDATA ||
       v.type == ZX_PROMISE || v.type == ZX_FUNCTION) {
     ZxValue method = zx_get(r, v, name);
-    if (method.type == ZX_FUNCTION && !sequence_method_name(r, v.type, name)) {
+    if (method.type == ZX_FUNCTION && !sequence_method_name(r, v, name)) {
       return invoke_with_receiver(r, method, v, args, n);
     }
   }

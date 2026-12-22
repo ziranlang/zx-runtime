@@ -83,11 +83,23 @@ enum {
   CORE_ARRAY_COPY_WITHIN,
   CORE_ARRAY_JOIN,
   CORE_ARRAY_TEXT,
-  CORE_KINDS = 3
+  /* Numeric views run the operations of arrays that keep the length. */
+  CORE_VIEW = 3 * CORE_KIND,
+  CORE_VIEW_SUBARRAY = CORE_VIEW + 40,
+  CORE_VIEW_SET,
+  CORE_VIEW_BASE64, /* From here on only for views of unsigned bytes. */
+  CORE_VIEW_HEX,
+  CORE_VIEW_FROM_BASE64,
+  CORE_VIEW_FROM_HEX,
+  CORE_KINDS = 4
 };
 
-static const char *const method_owners[] = {"Number", "String", "Array"};
-static const int method_types[] = {ZX_NUMBER, ZX_STRING, ZX_ARRAY};
+static const char *const method_owners[] = {"Number", "String", "Array", "TypedArray"};
+static const int method_types[] = {ZX_NUMBER, ZX_STRING, ZX_ARRAY, ZX_USERDATA};
+
+static const char *method_owner(unsigned core) {
+  return core >= CORE_VIEW_BASE64 ? "Uint8Array" : method_owners[core / CORE_KIND];
+}
 
 /* PROTOTYPES tells in which realm FIELDS holds the method at SLOT. */
 struct ZxMethodEntry {
@@ -99,22 +111,30 @@ struct ZxMethodEntry {
 
 ZxValue zx_radix_string(ZxRuntime *, double, double);
 ZxValue zx_number_string(ZxRuntime *, double, double, int, int);
-static void method_publish(ZxRuntime *, int kind, ZxMethodEntry *);
+static void method_publish(ZxRuntime *, ZxMethodEntry *);
 static ZxValue sequence_member(ZxRuntime *, int, ZxValue, ZxValue);
 static int text_core(ZxRuntime *, unsigned, ZxValue, const ZxValue *, size_t,
                      ZxValue *);
 static int array_core(ZxRuntime *, unsigned, ZxValue, const ZxValue *, size_t,
                       ZxValue *);
+static int view_core(ZxRuntime *, unsigned, ZxValue, const ZxValue *, size_t,
+                     ZxValue *);
+static int typed_array_object(ZxValue);
 static ZxValue array_iterator(ZxRuntime *, unsigned, ZxValue);
 static ZxValue array_text(ZxRuntime *, ZxValue);
 static int text_pattern(ZxRuntime *, unsigned, ZxValue, ZxValue, const ZxValue *,
                         size_t, ZxValue *);
 
 static int method_kind(int type) {
-  return type == ZX_NUMBER   ? CORE_NUMBER / CORE_KIND
-         : type == ZX_STRING ? CORE_TEXT / CORE_KIND
-         : type == ZX_ARRAY  ? CORE_ARRAY / CORE_KIND
-                             : -1;
+  return type == ZX_NUMBER     ? CORE_NUMBER / CORE_KIND
+         : type == ZX_STRING   ? CORE_TEXT / CORE_KIND
+         : type == ZX_ARRAY    ? CORE_ARRAY / CORE_KIND
+         : type == ZX_USERDATA ? CORE_VIEW / CORE_KIND
+                               : -1;
+}
+
+static int value_kind(ZxValue v) {
+  return v.type == ZX_USERDATA && !typed_array_object(v) ? -1 : method_kind(v.type);
 }
 
 /* Images register a few names, so a short probe from the hash finds one. */
@@ -159,6 +179,13 @@ static ZxMethodEntry *method_add(ZxRuntime *r, int kind, ZxValue name) {
   return entry;
 }
 
+/* Whether numeric views have the array operation CORE too. */
+static int view_shares(unsigned core) {
+  return core >= CORE_ARRAY && core <= CORE_ARRAY_TEXT && core != CORE_ARRAY_FLAT_MAP &&
+         core != CORE_ARRAY_FLAT && core != CORE_ARRAY_CONCAT &&
+         (core < CORE_ARRAY_TO_SPLICED || core > CORE_ARRAY_SPLICE);
+}
+
 static void method_register(ZxRuntime *r, unsigned core, ZxValue name, unsigned length,
                             ZxValue other) {
   int kind = (int)(core / CORE_KIND);
@@ -171,7 +198,11 @@ static void method_register(ZxRuntime *r, unsigned core, ZxValue name, unsigned 
   if (other.type == ZX_FUNCTION) {
     entry->other = other;
   }
-  method_publish(r, kind, entry);
+  method_publish(r, entry);
+  /* One name in an image serves both kinds of lists. */
+  if (view_shares(core) && !method_find(r, CORE_VIEW / CORE_KIND, name)) {
+    method_register(r, core + CORE_KIND, name, length, zx_void());
+  }
 }
 
 /* A text that lists methods without a function of the source language: a name,
@@ -254,7 +285,12 @@ static ZxValue method_apply(ZxRuntime *r, const ZxMethodEntry *entry, ZxValue re
                             const ZxValue *args, size_t n) {
   ZxValue out = zx_void();
   int kind = (int)(entry->core / CORE_KIND);
-  if (receiver.type == ZX_ARRAY && method_types[kind] == ZX_ARRAY) {
+  if (kind == CORE_VIEW / CORE_KIND) {
+    if (typed_array_object(receiver) &&
+        view_core(r, entry->core, receiver, args, n, &out)) {
+      return out;
+    }
+  } else if (receiver.type == ZX_ARRAY && method_types[kind] == ZX_ARRAY) {
     if (array_core(r, entry->core, receiver, args, n, &out)) {
       return out;
     }

@@ -306,14 +306,6 @@ static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rece
       }
       ZxValue value = v.heap->items[index];
       if (value.type == ZX_FUNCTION && !equal(v, receiver)) {
-        if (native_function_is(r, value, bound_sequence_call)) {
-          if (value.heap->items[2].number != ZX_USERDATA ||
-              equal(value.heap->items[0], receiver)) {
-            return value;
-          }
-          return sequence_member(r, (int)value.heap->items[2].number, receiver,
-                                 value.heap->items[1]);
-        }
       }
       return value;
     }
@@ -360,10 +352,12 @@ static ZxValue primitive_from_methods(ZxRuntime *r, ZxValue value, int prefer_st
   ZxValue live[] = {value, zx_void()};
   ZxRoots roots = {r->roots, live, 2};
   r->roots = &roots;
-  int registered = value.type != ZX_ARRAY;
+  int kind =
+      value.type == ZX_ARRAY || value.type == ZX_USERDATA ? value_kind(value) : -1;
+  int registered = kind < 0;
   for (int i = 0; i < 2; i++) {
     ZxValue key = zx_utf8(r, i == prefer_string ? "valueOf" : "toString");
-    registered |= method_find(r, CORE_ARRAY / CORE_KIND, key) != NULL;
+    registered |= method_find(r, kind, key) != NULL;
     live[1] = zx_get(r, value, key);
     if (live[1].type == ZX_FUNCTION) {
       ZxValue result = invoke_with_receiver(r, live[1], value, NULL, 0);

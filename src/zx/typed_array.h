@@ -296,20 +296,41 @@ static ZxValue buffer_get_as(ZxRuntime *r, ZxValue target, ZxValue key,
   return object_operation(r, METHOD_GET, params, 3);
 }
 
-/* Both GET followed by CALL and a direct METHOD must respect derived views.
- * Keep absence distinct from an explicit undefined or non-callable override. */
-static int view_member(ZxRuntime *r, ZxValue value, ZxValue key, ZxValue *out) {
+/* A named member of a view: its own, its class's or an intrinsic one. A program
+ * that never asked for a prototype needs only the table of methods. */
+static ZxValue view_member(ZxRuntime *r, ZxValue value, ZxValue key) {
+  ZxValue values = zx_utf8(r, "values");
+  int iterator = zx_is_symbol(key) && equal(key, well_known_key(r, "iterator"));
+  if (iterator && !method_find(r, CORE_VIEW / CORE_KIND, values)) {
+    /* Every view has an iterator, also where no code names its method. */
+    method_register(r, CORE_VIEW + CORE_ARRAY_VALUES - CORE_ARRAY, values, 0,
+                    zx_void());
+  }
+  if (value.heap->items[1].type != ZX_VOID || named(key, "constructor") ||
+      known_prototype(r, "TypedArray").type != ZX_VOID) {
+    return buffer_get_as(r, value, key, value);
+  }
   ZxValue fields = property_storage(r, value, 0);
   if (own_field(r, fields, key)) {
-    *out = read_record_as(r, fields, key, value);
+    return read_record_as(r, fields, key, value);
+  }
+  key = iterator ? values : key;
+  const ZxMethodEntry *entry = method_find(r, CORE_VIEW / CORE_KIND, key);
+  if (entry && (entry->core < CORE_VIEW_BASE64 || as_view(value)->kind == ZX_TA_U8)) {
+    return sequence_member(r, ZX_USERDATA, zx_void(), key);
+  }
+  ZxValue root = known_prototype(r, "Object");
+  return root.type == ZX_OBJECT ? read_record_as(r, root, key, value) : zx_void();
+}
+
+/* Whether something can have replaced the intrinsic method NAME for this view. */
+static int view_overrides(ZxRuntime *r, ZxValue value, ZxValue name) {
+  if (value.heap->items[1].type != ZX_VOID ||
+      own_field(r, property_storage(r, value, 0), name)) {
     return 1;
   }
-  ZxValue proto = value.heap->items[1];
-  if (proto.type == ZX_OBJECT && zx_has(r, proto, key)) {
-    *out = read_record_as(r, proto, key, value);
-    return 1;
-  }
-  return 0;
+  ZxValue proto = known_prototype(r, zx_view_names[as_view(value)->kind]);
+  return proto.type == ZX_OBJECT && own_field(r, proto, name);
 }
 
 static ZxValue view_access(ZxRuntime *r, ZxValue fn, const ZxValue *args,
@@ -325,14 +346,6 @@ static ZxValue view_access(ZxRuntime *r, ZxValue fn, const ZxValue *args,
     if (signbit(numeric)) {
       key = zx_number(NAN);
     }
-  } else if (count == 2) {
-    ZxValue member;
-    if (view_member(r, args[0], key, &member)) {
-      return member;
-    }
-  }
-  if (count == 2 && named(key, "constructor")) {
-    return zx_get(r, object_prototype(r, args[0]), key);
   }
   NumericView *view = as_view(args[0]);
   if (!view) {
@@ -359,36 +372,7 @@ static ZxValue view_access(ZxRuntime *r, ZxValue fn, const ZxValue *args,
     }
     return zx_void();
   }
-  if (view->kind != ZX_TA_DATA_VIEW && zx_is_symbol(key) &&
-      equal(key, well_known_key(r, "iterator"))) {
-    key = zx_utf8(r, "values");
-  }
-  if (view->kind != ZX_TA_DATA_VIEW &&
-      (named(key, "keys") || named(key, "values") || named(key, "entries") ||
-       named(key, "toLocaleString"))) {
-    return sequence_member(r, ZX_USERDATA, args[0], key);
-  }
-  /* Dynamic receivers use GET then CALL instead of a direct METHOD opcode.
-   * Bind exactly the operations supported by typed_method. */
-  static const char *const methods[] = {
-      "at",       "copyWithin",  "every",    "fill",          "filter",
-      "find",     "findIndex",   "findLast", "findLastIndex", "forEach",
-      "includes", "indexOf",     "join",     "lastIndexOf",   "map",
-      "reduce",   "reduceRight", "reverse",  "set",           "slice",
-      "some",     "sort",        "subarray", "toReversed",    "toSorted",
-      "toString", "valueOf",     "with"};
-  int supported = view->kind == ZX_TA_U8 &&
-                  (named(key, "setFromBase64") || named(key, "setFromHex") ||
-                   named(key, "toBase64") || named(key, "toHex"));
-  for (size_t i = 0; !supported && i < sizeof methods / sizeof *methods; i++) {
-    supported = named(key, methods[i]);
-  }
-  if (supported) {
-    return sequence_member(r, ZX_USERDATA, args[0], key);
-  }
-  /* Missing properties, including the then property read during promise
-     resolution, have the same value as on an ordinary object. */
-  return zx_void();
+  return view_member(r, args[0], key);
 }
 
 static ZxValue buffer_object(ZxRuntime *r, NumericBuffer *data) {
@@ -839,7 +823,7 @@ static ZxValue construct_storage(ZxRuntime *r, int kind, const ZxValue *args,
 static ZxValue numeric_constructor(ZxRuntime *r, const ZxValue *args, size_t count) {
   if (count < 2 || args[0].type != ZX_NUMBER || args[1].type != ZX_NUMBER ||
       !(args[0].number >= ZX_TA_BUFFER && args[0].number < ZX_TA_COUNT) ||
-      !(args[1].number >= ZX_TA_NEW && args[1].number <= ZX_TA_FROM_BASE64) ||
+      !(args[1].number >= ZX_TA_NEW && args[1].number <= ZX_TA_TRACKS) ||
       trunc(args[0].number) != args[0].number ||
       trunc(args[1].number) != args[1].number) {
     zx_error("invalid numeric constructor");
@@ -847,6 +831,16 @@ static ZxValue numeric_constructor(ZxRuntime *r, const ZxValue *args, size_t cou
   int kind = (int)args[0].number, op = (int)args[1].number;
   args += 2;
   count -= 2;
+  if (kind == ZX_TA_BUFFER && op >= ZX_TA_KIND) {
+    NumericView *view = count ? as_view(args[0]) : NULL;
+    if (op != ZX_TA_KIND && !view) {
+      zx_error("expected a typed array");
+    }
+    return op == ZX_TA_KIND ? zx_number(view ? view->kind : 0)
+           : op == ZX_TA_LENGTH
+               ? zx_number(refresh_view(view) ? (double)view->length : -1)
+               : zx_boolean(view->tracking);
+  }
   if (kind == ZX_TA_BUFFER && op == ZX_TA_IS_VIEW) {
     return zx_boolean(
         count && (as_view(args[0]) || zx_userdata_data(args[0], &data_view_class)));

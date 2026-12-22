@@ -1244,17 +1244,17 @@ static void method_field(ZxRuntime *r, ZxValue proto, ZxMethodEntry *entry) {
   }
 }
 
-static void methods_publish(ZxRuntime *r, int kind, ZxValue proto) {
+static void methods_publish(ZxRuntime *r, const char *owner, ZxValue proto) {
   for (size_t i = 0; i < r->method_capacity; i++) {
     ZxMethodEntry *entry = &r->methods[i];
-    if (entry->name.type == ZX_STRING && (int)(entry->core / CORE_KIND) == kind) {
+    if (entry->name.type == ZX_STRING && !strcmp(method_owner(entry->core), owner)) {
       method_field(r, proto, entry);
     }
   }
 }
 
-static void method_publish(ZxRuntime *r, int kind, ZxMethodEntry *entry) {
-  ZxValue proto = known_prototype(r, method_owners[kind]);
+static void method_publish(ZxRuntime *r, ZxMethodEntry *entry) {
+  ZxValue proto = known_prototype(r, method_owner(entry->core));
   if (proto.type == ZX_ARRAY) {
     proto = array_fields(r, proto, 1);
   }
@@ -1263,20 +1263,24 @@ static void method_publish(ZxRuntime *r, int kind, ZxMethodEntry *entry) {
   }
 }
 
+/* The prototype of a list: its methods and its iterator, which every list has, also
+ * where no code names VALUES. */
+static void list_methods(ZxRuntime *r, unsigned values, ZxValue proto) {
+  ZxValue key = zx_utf8(r, "values"), iterator = well_known_key(r, "iterator");
+  if (!method_find(r, (int)(values / CORE_KIND), key)) {
+    method_register(r, values, key, 0, zx_void());
+  }
+  methods_publish(r, method_owner(values), proto);
+  put_field(r, proto, iterator, raw_field(r, proto, key));
+  save_state(r, proto, iterator, (PropertyState){.flags = PROP_WRITE | PROP_CONFIG});
+}
+
 static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
   const int method = PROP_WRITE | PROP_CONFIG;
   if (proto.type == ZX_ARRAY) {
     ZxValue fields = array_fields(r, proto, 1);
     builtin_field(r, fields, "constructor", zx_builtin(r, ZX_BUILTIN_ARRAY), method);
-    /* Every array has an iterator, also where no code names its method. */
-    ZxValue key = zx_utf8(r, "values");
-    if (!method_find(r, CORE_ARRAY / CORE_KIND, key)) {
-      method_register(r, CORE_ARRAY_VALUES, key, 0, zx_void());
-    }
-    methods_publish(r, CORE_ARRAY / CORE_KIND, fields);
-    ZxValue iterator = well_known_key(r, "iterator");
-    put_field(r, fields, iterator, raw_field(r, fields, key));
-    save_state(r, fields, iterator, (PropertyState){.flags = method});
+    list_methods(r, CORE_ARRAY_VALUES, fields);
     return;
   }
   if (named(name, "Function")) {
@@ -1379,6 +1383,7 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
     builtin_field(r, proto, "constructor", ctor, method);
     define_species(r, fields);
     initialize_typed_array_getters(r, proto);
+    list_methods(r, CORE_VIEW + CORE_ARRAY_VALUES - CORE_ARRAY, proto);
     const char *const names[] = {"from", "of"};
     for (int j = 0; j < 2; j++) {
       ZxValue op = zx_number(j ? ZX_TA_OF : ZX_TA_FROM);
@@ -1413,6 +1418,7 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
       builtin_field(r, fields, "BYTES_PER_ELEMENT", width, 0);
       builtin_field(r, proto, "BYTES_PER_ELEMENT", width, 0);
       if (i == ZX_TA_U8) {
+        methods_publish(r, zx_view_names[i], proto);
         const char *const names[] = {"fromBase64", "fromHex"};
         for (int j = 0; j < 2; j++) {
           ZxValue hex = zx_boolean(j);
@@ -1460,7 +1466,7 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
     if (!number) {
       builtin_field(r, proto, "length", zx_number(0), 0);
     }
-    methods_publish(r, method_kind(primitive.type), proto);
+    methods_publish(r, number ? "Number" : "String", proto);
   } else if (named(name, "Boolean")) {
     object_info(r, proto)->boxed = zx_boolean(0);
   } else if (named(name, "RegExp")) {
