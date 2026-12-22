@@ -272,7 +272,7 @@ static inline uint64_t zx_float_integer(double value, unsigned to, int is_signed
 
 /* Modes: 0 truncate, 1 sign-extend, 2 zero-extend, 3 signed to float,
    4 unsigned to float, 5 float to signed, 6 float to unsigned, 7 widen,
-   8 narrow. Bits reinterprets an equal-width value. */
+   8 narrow, 10 float to i32 modulo 2^32. Bits reinterprets an equal-width value. */
 static inline ZxValue zx_typed_convert(unsigned mode, unsigned from, unsigned to,
                                        ZxValue x) {
   uint64_t bits = zx_typed_bits(from, x);
@@ -307,6 +307,8 @@ static inline ZxValue zx_typed_convert(unsigned mode, unsigned from, unsigned to
     return (ZxValue){ZX_NUMBER, .number = (float)x.number};
   case 9:
     return zx_typed_value(to, bits);
+  case 10:
+    return zx_typed_value(to, zx_to_uint32(x.number));
   default:
     zx_error("invalid conversion");
   }

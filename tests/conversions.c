@@ -102,6 +102,11 @@ int main(void) {
     check(ZX01_BITS, 0, casts[i][0], casts[i][1], 1);
     check(ZX01_CONVERT, 9, casts[i][0], casts[i][1], 0);
   }
-  puts("PASS eager and resident conversions 0-8, bits and rejected convert 9");
+  check(ZX01_CONVERT, 10, ZX01_F64, ZX01_I32, 1);
+  check(ZX01_CONVERT, 10, ZX01_F32, ZX01_I32, 1);
+  check(ZX01_CONVERT, 10, ZX01_F64, ZX01_I64, 0);
+  check(ZX01_CONVERT, 10, ZX01_I64, ZX01_I32, 0);
+  check(ZX01_CONVERT, 11, ZX01_F64, ZX01_I32, 0);
+  puts("PASS eager and resident conversions 0-8 and 10, bits and rejected convert 9");
   return 0;
 }

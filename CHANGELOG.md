@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `convert` mode 10 turns a float into the i32 with the same low 32 bits, as JavaScript's `x | 0` does. It never throws.
 - JavaScript's `RegExp` is gone from the runner; `ziran/javascript/regexp` has it, over the neutral pattern operations. Older images with patterns must be built again.
 - The `Object` function's static methods are gone from the runner; `ziran/javascript/object-statics` defines them where a program reads one as a value.
 - A call with too few arguments gives undefined for the others, as `Buffer.from(bytes)` needs, and is no error.

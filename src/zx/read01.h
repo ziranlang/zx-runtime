@@ -505,6 +505,9 @@ static int typed01(Decode01 *d, uint32_t op, uint32_t type, const uint32_t *a,
                                (from == ZX01_I64 && type == ZX01_F64) ||
                                (from == ZX01_F64 && type == ZX01_I64));
       break;
+    case 10:
+      ok = (from == ZX01_F32 || from == ZX01_F64) && type == ZX01_I32;
+      break;
     default:
       ok = 0;
     }
