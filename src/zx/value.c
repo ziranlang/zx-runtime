@@ -1939,6 +1939,34 @@ static ZxValue fiber_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t n
 #endif
 }
 
+/* Up to LIMIT code units of TEXT from FIRST, both clamped to the string. */
+ZxValue zx_string_units(ZxRuntime *r, ZxValue text, double first, double limit) {
+  size_t length = text.heap->length;
+  double from = trunc(first), count = trunc(limit);
+  size_t start = !(from > 0) ? 0 : from >= (double)length ? length : (size_t)from;
+  size_t taken = !(count > 0)                        ? 0
+                 : count >= (double)(length - start) ? length - start
+                                                     : (size_t)count;
+  if (taken == length) {
+    return text;
+  }
+  /* Short byte runs share interned storage, so a parser taking one
+     byte at a time allocates nothing for repeated bytes. */
+  if (text.heap->builtin == ZX_HEAP_BYTES && taken <= ZX_SHORT_TEXT_LIMIT) {
+    char bytes[ZX_SHORT_TEXT_LIMIT];
+    for (size_t i = 0; i < taken; i++) {
+      bytes[i] = (char)text.heap->text[start + i];
+    }
+    return zx_byte_string(r, bytes, taken);
+  }
+  ZxValue run = heap(r, ZX_STRING, taken);
+  memcpy(run.heap->text, text.heap->text + start, taken * sizeof *run.heap->text);
+  if (text.heap->builtin == ZX_HEAP_BYTES) {
+    run.heap->builtin = ZX_HEAP_BYTES;
+  }
+  return run;
+}
+
 static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
   if (id == ZX_BUILTIN_MAPPING) {
     return mapping_builtin(r, args, n);
@@ -2057,31 +2085,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
           args[2].type != ZX_NUMBER) {
         zx_error("a run of code units requires a string, a start and a count");
       }
-      size_t length = args[0].heap->length;
-      double from = trunc(args[1].number), count = trunc(args[2].number);
-      size_t start = !(from > 0) ? 0 : from >= (double)length ? length : (size_t)from;
-      size_t taken = !(count > 0)                        ? 0
-                     : count >= (double)(length - start) ? length - start
-                                                         : (size_t)count;
-      if (taken == length) {
-        return args[0];
-      }
-      /* Short byte runs share interned storage, so a parser taking one
-         byte at a time allocates nothing for repeated bytes. */
-      if (args[0].heap->builtin == ZX_HEAP_BYTES && taken <= ZX_SHORT_TEXT_LIMIT) {
-        char bytes[ZX_SHORT_TEXT_LIMIT];
-        for (size_t i = 0; i < taken; i++) {
-          bytes[i] = (char)args[0].heap->text[start + i];
-        }
-        return zx_byte_string(r, bytes, taken);
-      }
-      ZxValue run = heap(r, ZX_STRING, taken);
-      memcpy(run.heap->text, args[0].heap->text + start,
-             taken * sizeof *run.heap->text);
-      if (args[0].heap->builtin == ZX_HEAP_BYTES) {
-        run.heap->builtin = ZX_HEAP_BYTES;
-      }
-      return run;
+      return zx_string_units(r, args[0], args[1].number, args[2].number);
     }
     case ZX_BUILTIN_JOIN:
       if (n != 2) {
