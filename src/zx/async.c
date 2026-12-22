@@ -794,6 +794,20 @@ int zx_async_pending(ZxRuntime *r) {
   return 0;
 }
 
+/* Whether nothing in the program can continue the bodies that still wait. The host
+ * asks when it has no work of its own left. */
+int zx_async_stuck(ZxRuntime *r) {
+  Async *async = r->async;
+  return async && !async->ready && !first_delay(async) && !async->hooks;
+}
+
+void zx_async_check_root(ZxRuntime *r) {
+  Promise *root = promise_record(r->root);
+  if (root && root->state < PROMISE_FULFILLED) {
+    zx_error("the program waits for something that can no longer happen");
+  }
+}
+
 void zx_async_advance(ZxRuntime *r, void (*advance)(void *), void *host,
                       void (*dispose)(void *)) {
   Hook *hook = calloc(1, sizeof *hook);

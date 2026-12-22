@@ -785,6 +785,9 @@ double zx_async_time(void);
 double zx_async_delay_ms(ZxRuntime *, double host_delay);
 unsigned zx_async_wait_us(ZxRuntime *);
 int zx_async_pending(ZxRuntime *);
+int zx_async_stuck(ZxRuntime *);
+/* Ends the program with an error when its main body still waits. */
+void zx_async_check_root(ZxRuntime *);
 /* Runs runnable async tasks and registered advance hooks; returns whether
    any task made progress. Hosts call it between events or while a program's
    root promise is still pending. */
