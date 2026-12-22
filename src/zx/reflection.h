@@ -704,15 +704,15 @@ static ZxValue strict_operation(ZxRuntime *r, int id, const ZxValue *args, size_
                : construct_value(r, args[0], list, args[2]);
   }
   if (!proxy_object(args[0])) {
-    zx_error("object operations require an object");
+    property_error(r, "object operations require an object");
   }
   if (id <= ZX_BUILTIN_PROPERTY_DELETE && !property_key_value(args[1])) {
-    zx_error("object operations require a string or symbol key");
+    property_error(r, "object operations require a string or symbol key");
   }
   if ((id == ZX_BUILTIN_PROPERTY_DEFINE && !proxy_object(args[2])) ||
       (id == ZX_BUILTIN_PARENT_SET && args[1].type != ZX_NULL &&
        !proxy_object(args[1]))) {
-    zx_error("object operations require an object operand");
+    property_error(r, "object operations require an object operand");
   }
   static const int methods[] = {METHOD_GET,           METHOD_SET,    METHOD_HAS,
                                 METHOD_DEFINE,        METHOD_DELETE, METHOD_KEYS,
