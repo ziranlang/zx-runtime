@@ -706,7 +706,9 @@ static ZxValue strict_operation(ZxRuntime *r, int id, const ZxValue *args, size_
   if (!proxy_object(args[0])) {
     property_error(r, "object operations require an object");
   }
-  if (id <= ZX_BUILTIN_PROPERTY_DELETE && !property_key_value(args[1])) {
+  /* PROPERTY_HAS takes the keys that GET takes. */
+  if (id <= ZX_BUILTIN_PROPERTY_DELETE && id != ZX_BUILTIN_PROPERTY_HAS &&
+      !property_key_value(args[1])) {
     property_error(r, "object operations require a string or symbol key");
   }
   if ((id == ZX_BUILTIN_PROPERTY_DEFINE && !proxy_object(args[2])) ||

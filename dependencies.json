@@ -93,12 +93,12 @@
     }
   },
   "zx-spec": {
-    "commit": "671eeee20a296c17f826b8b07171d53b84e1a8cc",
+    "commit": "0e002dc830e9c8eaa7c7e227665e6cf86c2827b0",
     "files": {
       "LICENSE": "65f6a112e0ae20e040ec94b1a578c0cffb9aadb4c4b7aad2ceb9c14f3143cab7",
       "Makefile": "7bfce09ceab78a568ab8a499b6192c5d199114d289761348819ef176f76ac02c",
       "docs/image.md": "c74d7b99932e27d415973c87e22d778c1585a6fe19aa4ddc590a4bab97a4d9b6",
-      "src/builtin_ids.h": "43d17d517fe0752c943908386e0f22035a7cea16203e94acf92a3e68a4ddd89d",
+      "src/builtin_ids.h": "b98efecbfe15d59aa123f9e1f7dd5dfaece6acdc4d7dca263f9f2a1daabee540",
       "src/capabilities.h": "6881e56032e2a4ebd8eebdbfa4788efe40b0130d094b7a2e8c8a50f2e0e3cd73",
       "src/descriptors.h": "60cc2dfd44b00834a437ecf24e8ddc4a947a45794ca02a837ef4433d9e2eb785",
       "src/intrinsics01.h": "65ae172dc6bfc92b3624f5d655b6dae6e90cfb8c899e79037505a253c51f7581",
