@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The `Object` function's static methods are gone from the runner; `ziran/javascript/object-statics` defines them where a program reads one as a value.
 - A call with too few arguments gives undefined for the others, as `Buffer.from(bytes)` needs, and is no error.
 - `PRINT` flushes each line, as Node does, so a running app's log and the lines before a crash are kept.
 - Calling a method of an object takes half the time in the interpreter: the function runs in the same loop, and one that uses its receiver gets it.

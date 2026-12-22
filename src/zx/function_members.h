@@ -83,28 +83,6 @@ static const StaticMethod global_functions[] = {
     {"decodeURI", ZX_BUILTIN_DECODE_URI},
     {"decodeURIComponent", ZX_BUILTIN_DECODE_COMPONENT}};
 
-static const StaticMethod object_statics[] = {
-    {"assign", ZX_BUILTIN_OBJECT_ASSIGN},
-    {"create", ZX_BUILTIN_OBJECT_CREATE},
-    {"defineProperties", ZX_BUILTIN_OBJECT_DEFINE_MANY},
-    {"defineProperty", ZX_BUILTIN_OBJECT_DEFINE},
-    {"entries", ZX_BUILTIN_OBJECT_ENTRIES},
-    {"freeze", ZX_BUILTIN_OBJECT_FREEZE},
-    {"getOwnPropertyDescriptor", ZX_BUILTIN_OBJECT_DESCRIPTOR},
-    {"getOwnPropertyDescriptors", ZX_BUILTIN_OBJECT_DESCRIPTORS},
-    {"getOwnPropertyNames", ZX_BUILTIN_OBJECT_NAMES},
-    {"getOwnPropertySymbols", ZX_BUILTIN_OBJECT_SYMBOLS},
-    {"getPrototypeOf", ZX_BUILTIN_GET_PROTOTYPE_OF},
-    {"groupBy", ZX_BUILTIN_OBJECT_GROUP_BY},
-    {"isExtensible", ZX_BUILTIN_OBJECT_EXTENSIBLE},
-    {"isFrozen", ZX_BUILTIN_OBJECT_FROZEN},
-    {"isSealed", ZX_BUILTIN_OBJECT_SEALED},
-    {"keys", 21},
-    {"preventExtensions", ZX_BUILTIN_OBJECT_PREVENT},
-    {"seal", ZX_BUILTIN_OBJECT_SEAL},
-    {"setPrototypeOf", ZX_BUILTIN_OBJECT_SET_PROTOTYPE},
-    {"values", ZX_BUILTIN_OBJECT_VALUES}};
-
 /* The species accessor is inherited by derived constructors. Its value is
  * the receiver, including when the getter is invoked explicitly. */
 static ZxValue species_getter(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
@@ -169,10 +147,9 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
       methods = string_statics;
       count = sizeof string_statics / sizeof *string_statics;
     } else if (h->builtin == ZX_BUILTIN_OBJECT) {
+      /* ziran/javascript/primitive defines the static methods. */
       builtin_field(r, fields, "prototype",
                     intrinsic_prototype(r, zx_utf8(r, "Object")), 0);
-      methods = object_statics;
-      count = sizeof object_statics / sizeof *object_statics;
     } else if (h->builtin == ZX_BUILTIN_NUMBER) {
       builtin_field(r, fields, "prototype",
                     intrinsic_prototype(r, zx_utf8(r, "Number")), 0);
@@ -575,10 +552,9 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
     if (fn.heap->builtin == ZX_BUILTIN_IS_ERROR) {
       return named(key, "name") ? zx_utf8(r, "isError") : zx_number(1);
     }
-    const StaticMethod *tables[] = {object_statics, string_statics, array_statics,
-                                    number_statics, global_functions};
-    size_t counts[] = {sizeof object_statics / sizeof *object_statics,
-                       sizeof string_statics / sizeof *string_statics,
+    const StaticMethod *tables[] = {string_statics, array_statics, number_statics,
+                                    global_functions};
+    size_t counts[] = {sizeof string_statics / sizeof *string_statics,
                        sizeof array_statics / sizeof *array_statics,
                        sizeof number_statics / sizeof *number_statics,
                        sizeof global_functions / sizeof *global_functions};
