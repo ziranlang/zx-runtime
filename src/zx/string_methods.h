@@ -1,17 +1,6 @@
 /* String operations use UTF-16 code units, as the TS frontend does. */
 #include "string_case.h"
 
-static const ZxClass regexp_class;
-
-static int string_regexp(ZxRuntime *r, ZxValue value) {
-  if (!proxy_object(value)) {
-    return 0;
-  }
-  ZxValue matcher = zx_get(r, value, well_known_key(r, "match"));
-  return matcher.type != ZX_VOID ? zx_truth(matcher)
-                                 : zx_userdata_data(value, &regexp_class) != NULL;
-}
-
 static size_t string_position(ZxRuntime *r, const ZxValue *args, size_t n, size_t index,
                               size_t initial, size_t length) {
   if (index >= n || args[index].type == ZX_VOID) {
@@ -159,91 +148,292 @@ static ZxValue well_formed(ZxRuntime *r, ZxValue value, int repair) {
   return repair ? result : zx_boolean(1);
 }
 
-static int zx_string_method(ZxRuntime *r, ZxValue value, ZxValue name,
-                            const ZxValue *args, size_t n, ZxValue *result) {
+/* An omitted position. */
+static int text_absent(const ZxValue *args, size_t n, size_t index) {
+  return index >= n || args[index].type == ZX_VOID;
+}
+
+/* Up to two positions counted from either end, clamped to the text. */
+static size_t text_offset(ZxRuntime *r, const ZxValue *args, size_t n, size_t index,
+                          size_t initial, size_t length) {
+  if (text_absent(args, n, index)) {
+    return initial;
+  }
+  long value = integer(r, args[index]);
+  if (value < 0) {
+    value += (long)length;
+  }
+  return value < 0 ? 0 : (size_t)value > length ? length : (size_t)value;
+}
+
+static size_t text_last_index(const ZxHeap *s, const ZxHeap *part, size_t from) {
+  size_t width = part->length;
+  if (width > s->length) {
+    return SIZE_MAX;
+  }
+  size_t at = from > s->length - width ? s->length - width : from;
+  do {
+    if (!memcmp(s->text + at, part->text, width * sizeof *s->text)) {
+      return at;
+    }
+  } while (at--);
+  return SIZE_MAX;
+}
+
+static ZxValue text_split(ZxRuntime *r, ZxValue value, ZxValue delimiter,
+                          uint32_t limit) {
+  size_t length = value.heap->length;
+  if (!limit) {
+    return heap(r, ZX_ARRAY, 0);
+  }
+  if (delimiter.type == ZX_VOID) {
+    return zx_array(r, &value, 1);
+  }
+  if (delimiter.heap->length) {
+    return string_fields(r, value, delimiter, limit);
+  }
+  size_t count = length < limit ? length : limit;
+  ZxValue result = heap(r, ZX_ARRAY, count);
+  for (size_t at = 0; at < count; ++at) {
+    result.heap->items[at] = string_span(r, value.heap->text + at, 1);
+  }
+  return result;
+}
+
+/* A language tag's subtags: letters and digits, the first one letters only. */
+static int text_language(const ZxHeap *tag) {
+  size_t start = 0;
+  for (size_t i = 0; i <= tag->length; i++) {
+    unsigned unit = i < tag->length ? tag->text[i] : '-';
+    unsigned letter = unit | 32;
+    if (unit == '-') {
+      if (i == start || i - start > 8 || (!start && (i < 2 || i == 4))) {
+        return 0;
+      }
+      start = i + 1;
+    } else if (!(letter >= 'a' && letter <= 'z') &&
+               !(start && unit >= '0' && unit <= '9')) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* How many leading operands of each core operation are texts, and which follow
+ * as numbers. An operand of another type belongs to the source language. */
+static int text_operands(unsigned core, const ZxValue *args, size_t n) {
+  size_t numbers = 0;
+  switch (core) {
+  case CORE_TEXT_AT:
+  case CORE_TEXT_CHAR:
+  case CORE_TEXT_UNIT:
+  case CORE_TEXT_POINT:
+  case CORE_TEXT_REPEAT:
+    numbers = 1;
+    break;
+  case CORE_TEXT_SLICE:
+  case CORE_TEXT_SPAN:
+  case CORE_TEXT_COUNT:
+    numbers = 2;
+    break;
+  case CORE_TEXT_PAD_START:
+  case CORE_TEXT_PAD_END:
+    return (text_absent(args, n, 0) || args[0].type == ZX_NUMBER) &&
+           (text_absent(args, n, 1) || args[1].type == ZX_STRING);
+  case CORE_TEXT_INDEX:
+  case CORE_TEXT_LAST_INDEX:
+  case CORE_TEXT_INCLUDES:
+  case CORE_TEXT_STARTS:
+  case CORE_TEXT_ENDS:
+    return n && args[0].type == ZX_STRING &&
+           (text_absent(args, n, 1) || args[1].type == ZX_NUMBER);
+  case CORE_TEXT_SPLIT:
+    return (text_absent(args, n, 0) || args[0].type == ZX_STRING) &&
+           (text_absent(args, n, 1) || args[1].type == ZX_NUMBER);
+  case CORE_TEXT_REPLACE:
+  case CORE_TEXT_REPLACE_ALL:
+    return n > 1 && args[0].type == ZX_STRING &&
+           (args[1].type == ZX_STRING || args[1].type == ZX_FUNCTION);
+  case CORE_TEXT_LANGUAGE_LOWER:
+  case CORE_TEXT_LANGUAGE_UPPER:
+    return text_absent(args, n, 0) ||
+           (args[0].type == ZX_STRING && text_language(args[0].heap));
+  case CORE_TEXT_CONCAT:
+    /* Numbers, booleans, null and undefined have one text in every language. */
+    for (size_t i = 0; i < n; i++) {
+      if (args[i].type != ZX_STRING && args[i].type != ZX_NUMBER &&
+          args[i].type != ZX_BOOLEAN && args[i].type != ZX_VOID &&
+          args[i].type != ZX_NULL) {
+        return 0;
+      }
+    }
+    return 1;
+  case CORE_TEXT_NONE:
+  case CORE_TEXT_MATCH:
+  case CORE_TEXT_MATCH_ALL:
+  case CORE_TEXT_SEARCH:
+    return 0;
+  }
+  for (size_t i = 0; i < numbers && i < n; i++) {
+    if (args[i].type != ZX_NUMBER && args[i].type != ZX_VOID) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *args,
+                     size_t n, ZxValue *out) {
+  if (!text_operands(core, args, n)) {
+    return 0;
+  }
   size_t length = value.heap->length;
   const uint16_t *text = value.heap->text;
-  int upper = named(name, "toUpperCase") || named(name, "toLocaleUpperCase");
-  if (upper || named(name, "toLowerCase") || named(name, "toLocaleLowerCase")) {
-    int localized =
-        named(name, "toLocaleLowerCase") || named(name, "toLocaleUpperCase");
-    *result = string_case(r, value, upper,
-                          localized && n ? case_language(first_locale(r, args[0]))
-                                         : CASE_DEFAULT);
+  switch (core) {
+  case CORE_TEXT_SELF:
+    *out = value;
+    return 1;
+  case CORE_TEXT_UNIT:
+  case CORE_TEXT_CHAR: {
+    long at = text_absent(args, n, 0) ? 0 : integer(r, args[0]);
+    int inside = at >= 0 && (size_t)at < length;
+    *out = core == CORE_TEXT_UNIT ? zx_number(inside ? text[at] : NAN)
+           : inside               ? string_span(r, text + at, 1)
+                                  : zx_utf8(r, "");
     return 1;
   }
-  if (named(name, "valueOf")) {
-    *result = value;
-    return 1;
-  }
-  if (named(name, "at") || named(name, "codePointAt")) {
-    int relative = named(name, "at");
-    long index = n && args[0].type != ZX_VOID ? integer(r, args[0]) : 0;
-    if (relative && index < 0 && length <= LONG_MAX) {
+  case CORE_TEXT_AT:
+  case CORE_TEXT_POINT: {
+    long index = text_absent(args, n, 0) ? 0 : integer(r, args[0]);
+    if (core == CORE_TEXT_AT && index < 0 && length <= LONG_MAX) {
       index += (long)length;
     }
     size_t at = (size_t)index;
-    *result = index < 0 || at >= length ? zx_void()
-              : relative                ? string_span(r, text + at, 1)
-                         : zx_number(zx_text_next_point(text, length, &at));
+    *out = index < 0 || at >= length ? zx_void()
+           : core == CORE_TEXT_AT    ? string_span(r, text + at, 1)
+                                     : zx_number(zx_text_next_point(text, length, &at));
     return 1;
   }
-  if (named(name, "isWellFormed") || named(name, "toWellFormed")) {
-    *result = well_formed(r, value, named(name, "toWellFormed"));
+  case CORE_TEXT_SLICE: {
+    size_t start = text_offset(r, args, n, 0, 0, length);
+    size_t end = text_offset(r, args, n, 1, length, length);
+    *out = string_span(r, text + start, end > start ? end - start : 0);
     return 1;
   }
-  if (named(name, "concat")) {
-    *result = string_concat(r, value, args, n);
+  case CORE_TEXT_SPAN: {
+    size_t start = string_position(r, args, n, 0, 0, length);
+    size_t end = string_position(r, args, n, 1, length, length);
+    size_t first = start < end ? start : end;
+    *out = string_span(r, text + first, start < end ? end - start : start - end);
     return 1;
   }
-  if (named(name, "lastIndexOf")) {
-    ZxValue search = zx_text(r, n ? args[0] : zx_void());
-    ZxRoots roots = {r->roots, &search, 1};
-    r->roots = &roots;
-    size_t width = search.heap->length;
-    double position = n > 1 ? property_number(r, args[1]) : NAN;
-    size_t from = isnan(position) || position >= length ? length
-                  : position <= 0                       ? 0
-                                                        : (size_t)position;
-    *result = zx_number(-1);
-    if (width <= length) {
-      size_t at = from > length - width ? length - width : from;
-      for (;;) {
-        if (!memcmp(text + at, search.heap->text, width * sizeof *text)) {
-          *result = zx_number((double)at);
-          break;
-        }
-        if (!at--) {
-          break;
-        }
-      }
-    }
-    r->roots = roots.parent;
+  case CORE_TEXT_COUNT: {
+    size_t start = text_offset(r, args, n, 0, 0, length);
+    size_t rest = length - start;
+    *out = string_span(r, text + start, string_position(r, args, n, 1, rest, rest));
     return 1;
   }
-  if (named(name, "repeat")) {
-    long count = n && args[0].type != ZX_VOID ? integer(r, args[0]) : 0;
+  case CORE_TEXT_INDEX:
+  case CORE_TEXT_INCLUDES: {
+    size_t from = string_position(r, args, n, 1, 0, length);
+    size_t found = string_find_units(value.heap, args[0].heap, from);
+    *out = core == CORE_TEXT_INCLUDES
+               ? zx_boolean(found != SIZE_MAX)
+               : zx_number(found == SIZE_MAX ? -1 : (double)found);
+    return 1;
+  }
+  case CORE_TEXT_LAST_INDEX: {
+    double position = text_absent(args, n, 1) ? NAN : args[1].number;
+    size_t from = isnan(position) || position >= (double)length ? length
+                  : position <= 0                               ? 0
+                                                                : (size_t)position;
+    size_t found = text_last_index(value.heap, args[0].heap, from);
+    *out = zx_number(found == SIZE_MAX ? -1 : (double)found);
+    return 1;
+  }
+  case CORE_TEXT_STARTS:
+  case CORE_TEXT_ENDS: {
+    int end = core == CORE_TEXT_ENDS;
+    size_t count = args[0].heap->length;
+    size_t position = string_position(r, args, n, 1, end ? length : 0, length);
+    int fits = end ? count <= position : count <= length - position;
+    size_t offset = end && fits ? position - count : position;
+    *out = zx_boolean(fits &&
+                      !memcmp(text + offset, args[0].heap->text, count * sizeof *text));
+    return 1;
+  }
+  case CORE_TEXT_CONCAT:
+    *out = string_concat(r, value, args, n);
+    return 1;
+  case CORE_TEXT_REPEAT: {
+    long count = text_absent(args, n, 0) ? 0 : integer(r, args[0]);
     if (count < 0 || (n && isinf(args[0].number)) ||
         (length && (size_t)count > ZX_STRING_LIMIT / length)) {
       numeric_range_error(r, "invalid repetition count");
     }
-    *result = string_fill(r, zx_utf8(r, ""), value, length * (size_t)count, 0);
+    *out = string_fill(r, zx_utf8(r, ""), value, length * (size_t)count, 0);
     return 1;
   }
-  if (named(name, "padStart") || named(name, "padEnd")) {
-    long width = n && args[0].type != ZX_VOID ? integer(r, args[0]) : 0;
-    ZxValue fill =
-        n < 2 || args[1].type == ZX_VOID ? zx_utf8(r, " ") : zx_text(r, args[1]);
-    *result = width <= 0 || (size_t)width <= length
-                  ? value
-                  : string_fill(r, value, fill, (size_t)width - length,
-                                named(name, "padStart"));
+  case CORE_TEXT_PAD_START:
+  case CORE_TEXT_PAD_END: {
+    long width = text_absent(args, n, 0) ? 0 : integer(r, args[0]);
+    *out =
+        width <= 0 || (size_t)width <= length
+            ? value
+            : string_fill(r, value, text_absent(args, n, 1) ? zx_utf8(r, " ") : args[1],
+                          (size_t)width - length, core == CORE_TEXT_PAD_START);
     return 1;
   }
-  if (named(name, "replace") || named(name, "replaceAll")) {
+  case CORE_TEXT_REPLACE:
+  case CORE_TEXT_REPLACE_ALL:
+    *out = string_replace(r, value, args[0], args[1], core == CORE_TEXT_REPLACE_ALL);
+    return 1;
+  case CORE_TEXT_SPLIT:
+    *out = text_split(r, value, n ? args[0] : zx_void(),
+                      text_absent(args, n, 1) ? UINT32_MAX : uint32(args[1].number));
+    return 1;
+  case CORE_TEXT_LOWER:
+  case CORE_TEXT_UPPER:
+    *out = string_case(r, value, core == CORE_TEXT_UPPER, CASE_DEFAULT);
+    return 1;
+  case CORE_TEXT_LANGUAGE_LOWER:
+  case CORE_TEXT_LANGUAGE_UPPER:
+    *out = string_case(r, value, core == CORE_TEXT_LANGUAGE_UPPER,
+                       case_language(n ? args[0] : zx_void()));
+    return 1;
+  case CORE_TEXT_TRIM:
+  case CORE_TEXT_TRIM_START:
+  case CORE_TEXT_TRIM_END:
+    *out =
+        string_trim(r, value, core != CORE_TEXT_TRIM_END, core != CORE_TEXT_TRIM_START);
+    return 1;
+  case CORE_TEXT_IS_WELL_FORMED:
+  case CORE_TEXT_WELL_FORMED:
+    *out = well_formed(r, value, core == CORE_TEXT_WELL_FORMED);
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+ZxValue zx_text_case(ZxRuntime *r, ZxValue text, int upper) {
+  return string_case(r, text, upper, CASE_DEFAULT);
+}
+
+static ZxValue regexp_string(ZxRuntime *, ZxValue, ZxValue, const ZxValue *, size_t);
+
+/* The pattern protocol of these six methods, until ziran/javascript/regexp has it. */
+static int text_pattern(ZxRuntime *r, unsigned core, ZxValue value, ZxValue name,
+                        const ZxValue *args, size_t n, ZxValue *result) {
+  if (core == CORE_TEXT_MATCH || core == CORE_TEXT_MATCH_ALL ||
+      core == CORE_TEXT_SEARCH) {
+    *result = regexp_string(r, value, name, args, n);
+    return 1;
+  }
+  if (core == CORE_TEXT_REPLACE || core == CORE_TEXT_REPLACE_ALL) {
     ZxValue search = n ? args[0] : zx_void();
     ZxValue replacement = n > 1 ? args[1] : zx_void();
-    int all = named(name, "replaceAll");
+    int all = core == CORE_TEXT_REPLACE_ALL;
     if (proxy_object(search)) {
       if (all && zx_truth(zx_get(r, search, well_known_key(r, "match")))) {
         ZxValue flags = zx_get(r, search, zx_utf8(r, "flags"));
@@ -276,58 +466,7 @@ static int zx_string_method(ZxRuntime *r, ZxValue value, ZxValue name,
     r->roots = roots.parent;
     return 1;
   }
-  if ((named(name, "trim") || named(name, "trimStart") || named(name, "trimEnd")) &&
-      !n) {
-    *result = string_trim(r, value, !named(name, "trimEnd"), !named(name, "trimStart"));
-    return 1;
-  }
-  if (named(name, "fixed")) {
-    ZxValue parts[] = {value, zx_utf8(r, "</tt>")};
-    *result = string_concat(r, zx_utf8(r, "<tt>"), parts, 2);
-    return 1;
-  }
-  if (named(name, "substr")) {
-    /* The second argument counts UTF-16 code units from the resolved start.
-     * Clamp it before addition so even an infinite count remains in range. */
-    long offset = n ? integer(r, args[0]) : 0;
-    if (offset < 0) {
-      offset += (long)length;
-    }
-    size_t start = offset < 0 ? 0 : (size_t)offset > length ? length : (size_t)offset;
-    size_t count = string_position(r, args, n, 1, length - start, length - start);
-    *result = string_span(r, text + start, count);
-    return 1;
-  }
-  if (named(name, "substring") && n <= 2) {
-    size_t start = string_position(r, args, n, 0, 0, length);
-    size_t end = string_position(r, args, n, 1, length, length);
-    if (start > end) {
-      size_t swap = start;
-      start = end;
-      end = swap;
-    }
-    *result = string_span(r, text + start, end - start);
-    return 1;
-  }
-  if (named(name, "startsWith") || named(name, "endsWith")) {
-    ZxValue search = n ? args[0] : zx_void();
-    if (string_regexp(r, search)) {
-      property_error(r, "regular expression is not a string search value");
-    }
-    search = zx_text(r, search);
-    ZxRoots roots = {r->roots, &search, 1};
-    r->roots = &roots;
-    size_t count = search.heap->length;
-    int end = named(name, "endsWith");
-    size_t position = string_position(r, args, n, 1, end ? length : 0, length);
-    int fits = end ? count <= position : count <= length - position;
-    size_t offset = end && fits ? position - count : position;
-    *result = zx_boolean(
-        fits && !memcmp(text + offset, search.heap->text, count * sizeof *text));
-    r->roots = roots.parent;
-    return 1;
-  }
-  if (named(name, "split")) {
+  if (core == CORE_TEXT_SPLIT) {
     ZxValue delimiter = n ? args[0] : zx_void();
     ZxValue bound = n > 1 ? args[1] : zx_void();
     if (proxy_object(delimiter)) {
@@ -343,19 +482,7 @@ static int zx_string_method(ZxRuntime *r, ZxValue value, ZxValue name,
     if (delimiter.type != ZX_VOID) {
       delimiter = zx_text(r, delimiter);
     }
-    if (!limit) {
-      *result = heap(r, ZX_ARRAY, 0);
-    } else if (delimiter.type == ZX_VOID) {
-      *result = zx_array(r, &value, 1);
-    } else if (delimiter.heap->length) {
-      *result = string_fields(r, value, delimiter, limit);
-    } else {
-      size_t count = length < limit ? length : limit;
-      *result = heap(r, ZX_ARRAY, count);
-      for (size_t at = 0; at < count; ++at) {
-        result->heap->items[at] = string_span(r, text + at, 1);
-      }
-    }
+    *result = text_split(r, value, delimiter, limit);
     return 1;
   }
   return 0;

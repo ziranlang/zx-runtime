@@ -976,7 +976,6 @@ void zx_reserve_values(ZxRuntime *r, ZxHeap *heap, size_t needed) {
   r->allocation_bytes += (move ? capacity : capacity - old) * width;
 }
 
-#include "string_api.h"
 
 /* An expression typed as any obtains its member with GET before CALL. Keep
  * the actual receiver here so these calls use the normal ZX method dispatch. */
@@ -1007,16 +1006,10 @@ static const char *const array_method_names[] = {
 #include "methods.h"
 
 static int sequence_method_name(const ZxRuntime *r, int type, ZxValue key) {
-  if (type == ZX_NUMBER) {
-    return method_find(r, CORE_NUMBER / CORE_KIND, key) != NULL;
+  if (type == ZX_NUMBER || type == ZX_STRING) {
+    return method_find(r, method_kind(type), key) != NULL;
   }
-  if (type == ZX_STRING) {
-    for (size_t i = 0; i < sizeof zx_string_api / sizeof *zx_string_api; i++) {
-      if (named(key, zx_string_api[i].name)) {
-        return 1;
-      }
-    }
-  } else if (type == ZX_ARRAY) {
+  if (type == ZX_ARRAY) {
     for (size_t i = 0; i < sizeof array_method_names / sizeof *array_method_names;
          i++) {
       if (named(key, array_method_names[i])) {
@@ -1064,15 +1057,8 @@ static ZxValue zx_method_intrinsic(ZxRuntime *, ZxValue, ZxValue, const ZxValue 
 static int method_intrinsic(ZxRuntime *r, ZxValue method, const ZxMethodEntry *entry) {
   return native_function_is(r, method, bound_sequence_call) &&
          method.heap->length == 3 && method.heap->items[2].type == ZX_NUMBER &&
-         method.heap->items[2].number == ZX_NUMBER &&
+         method.heap->items[2].number == method_types[entry->core / CORE_KIND] &&
          equal(method.heap->items[1], entry->name);
-}
-
-static int string_intrinsic(ZxRuntime *r, ZxValue method, ZxValue name) {
-  return native_function_is(r, method, bound_sequence_call) &&
-         method.heap->length == 3 && method.heap->items[2].type == ZX_NUMBER &&
-         method.heap->items[2].number == ZX_STRING &&
-         equal(method.heap->items[1], name);
 }
 
 /* Keep the receiver through the entire static inheritance chain. The holder
@@ -1168,17 +1154,6 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
   }
   if (v.type == ZX_STRING && named(key, "length")) {
     return zx_number((double)v.heap->length);
-  }
-  if (v.type == ZX_STRING && key.type == ZX_STRING &&
-      sequence_method_name(r, v.type, key)) {
-    ZxValue prototype = known_prototype(r, "String");
-    if (prototype.type != ZX_VOID) {
-      ZxValue method = read_record_as(r, prototype, key, v);
-      if (!string_intrinsic(r, method, key)) {
-        return method;
-      }
-    }
-    return sequence_member(r, v.type, v, key);
   }
   if (v.type == ZX_STRING) {
     size_t i;
@@ -1513,7 +1488,6 @@ ZxValue zx_parse_number(ZxValue, int, uint32_t);
 static ZxValue reflection_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue object_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue builtin_call(ZxRuntime *, int, const ZxValue *, size_t);
-static ZxValue first_locale(ZxRuntime *, ZxValue);
 #include "zone_name.h"
 
 /* Intrinsics belong to a runtime. GetPrototypeOf and constructor.prototype
@@ -2670,10 +2644,11 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     if (!n) {
       return zx_utf8(r, "");
     }
-    ZxValue value = ordinary_primitive(r, args[0], 1);
     /* String() is an explicit text boundary. Dynamic calls retain byte
-       strings; text conversion decodes their UTF-8 with replacement. */
-    return zx_is_symbol(value) ? symbol_text(r, value) : zx_text(r, value);
+       strings; text conversion decodes their UTF-8 with replacement. An object
+       that converts to a symbol has no text, unlike the symbol itself. */
+    return zx_is_symbol(args[0]) ? symbol_text(r, args[0])
+                                 : zx_text(r, ordinary_primitive(r, args[0], 1));
   }
   if (id == ZX_BUILTIN_BIGINT) {
     ZxValue value = n ? ordinary_primitive(r, args[0], 0) : zx_void();
@@ -3477,32 +3452,15 @@ ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
 #include "shadow_realm.h"
 #include "module_import.h"
 
-/* The first locale of a list, as text. */
-static ZxValue first_locale(ZxRuntime *r, ZxValue locale) {
-  if (locale.type == ZX_ARRAY) {
-    locale = locale.heap->length ? locale.heap->items[0] : zx_void();
-  }
-  return locale.type == ZX_OBJECT ? ordinary_primitive(r, locale, 1) : locale;
-}
-
 #include "locale_data.h"
 #include "pattern.h"
 #include "regexp.h"
 
 ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
                   size_t n) {
-  if (v.type == ZX_STRING && sequence_method_name(r, ZX_STRING, name)) {
-    ZxValue prototype = known_prototype(r, "String");
-    if (prototype.type != ZX_VOID) {
-      ZxValue method = read_record_as(r, prototype, name, v);
-      if (!string_intrinsic(r, method, name)) {
-        return invoke_with_receiver(r, method, v, args, n);
-      }
-    }
-  }
-  const ZxMethodEntry *entry = method_find(r, method_kind(v), name);
+  const ZxMethodEntry *entry = method_find(r, method_kind(v.type), name);
   if (entry) {
-    ZxValue prototype = known_prototype(r, "Number");
+    ZxValue prototype = known_prototype(r, method_owners[entry->core / CORE_KIND]);
     if (prototype.type != ZX_VOID) {
       ZxValue method = read_record_as(r, prototype, name, v);
       if (!method_intrinsic(r, method, entry)) {
@@ -3517,10 +3475,6 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
 /* Borrowed intrinsic functions bypass a later replacement of their name. */
 static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
                                    const ZxValue *args, size_t n) {
-  if (v.type == ZX_STRING &&
-      (named(name, "match") || named(name, "matchAll") || named(name, "search"))) {
-    return regexp_string(r, v, name, args, n);
-  }
   if (as_view(v)) {
     ZxValue member;
     if (view_member(r, v, name, &member)) {
@@ -3547,66 +3501,6 @@ static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
       property_error(r, "object method must be callable");
     }
     return invoke_with_receiver(r, method, v, args, n);
-  }
-  if (v.type == ZX_STRING) {
-    if (named(name, "charAt") && n <= 1) {
-      long i = n && args[0].type != ZX_VOID ? integer(r, args[0]) : 0;
-      return i >= 0 && (size_t)i < v.heap->length ? string_span(r, v.heap->text + i, 1)
-                                                  : zx_utf8(r, "");
-    }
-    if (named(name, "charCodeAt") && n <= 1) {
-      long i = n && args[0].type != ZX_VOID ? integer(r, args[0]) : 0;
-      return zx_number(i >= 0 && (size_t)i < v.heap->length ? v.heap->text[i] : NAN);
-    }
-    if (named(name, "slice") && n <= 2) {
-      long len = (long)v.heap->length,
-           a = n && args[0].type != ZX_VOID ? integer(r, args[0]) : 0,
-           b = n == 2 && args[1].type != ZX_VOID ? integer(r, args[1]) : len;
-      if (a < 0) {
-        a = len + a;
-      }
-      if (b < 0) {
-        b = len + b;
-      }
-      if (a < 0) {
-        a = 0;
-      }
-      if (a > len) {
-        a = len;
-      }
-      if (b < a) {
-        b = a;
-      }
-      if (b > len) {
-        b = len;
-      }
-      return string_span(r, v.heap->text + a, (size_t)(b - a));
-    }
-    if (named(name, "indexOf") || named(name, "includes")) {
-      if (named(name, "includes") && n && string_regexp(r, args[0])) {
-        property_error(r, "regular expression is not a string search value");
-      }
-      ZxValue search = zx_text(r, n ? args[0] : zx_void());
-      ZxRoots search_roots = {r->roots, &search, 1};
-      r->roots = &search_roots;
-      long from = n > 1 && args[1].type != ZX_VOID ? integer(r, args[1]) : 0;
-      if (from < 0) {
-        from = 0;
-      }
-      if ((size_t)from > v.heap->length) {
-        from = (long)v.heap->length;
-      }
-      size_t found = string_find_units(v.heap, search.heap, (size_t)from);
-      r->roots = search_roots.parent;
-      if (named(name, "includes")) {
-        return zx_boolean(found != SIZE_MAX);
-      }
-      return zx_number(found == SIZE_MAX ? -1 : (double)found);
-    }
-    ZxValue result;
-    if (zx_string_method(r, v, name, args, n, &result)) {
-      return result;
-    }
   }
   if (v.type == ZX_OBJECT || v.type == ZX_NUMBER || v.type == ZX_BOOLEAN ||
       v.type == ZX_STRING || v.type == ZX_USERDATA || v.type == ZX_PROMISE ||

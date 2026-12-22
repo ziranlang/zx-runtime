@@ -523,6 +523,8 @@ char *zx_to_utf8_bytes(ZxRuntime *, ZxValue, size_t *);
 /* Borrowed for the lifetime of a rooted byte string. */
 const char *zx_byte_view(ZxRuntime *, ZxValue);
 ZxValue zx_text(ZxRuntime *, ZxValue);
+/* A text in upper or lower case, without the rules of one human language. */
+ZxValue zx_text_case(ZxRuntime *, ZxValue text, int upper);
 ZxValue zx_import_request(ZxRuntime *, ZxValue, ZxValue, int *);
 int zx_is_symbol(ZxValue);
 ZxValue zx_array(ZxRuntime *, const ZxValue *, size_t);

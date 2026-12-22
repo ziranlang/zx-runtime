@@ -1276,17 +1276,19 @@ static ZxValue call_sequence_method(ZxRuntime *r, ZxValue fn, ZxValue receiver,
     r->roots = roots.parent;
     return result;
   }
-  if (kind == ZX_NUMBER) {
-    const ZxMethodEntry *entry = method_find(r, CORE_NUMBER / CORE_KIND, name);
-    if (entry) {
-      if (receiver.type == ZX_OBJECT && receiver.heap->data) {
-        receiver = ((ObjectIndex *)receiver.heap->data)->boxed;
-      }
-      if (receiver.type != ZX_NUMBER) {
-        property_error(r, "incompatible method receiver");
-      }
-      return method_apply(r, entry, receiver, args, n);
+  const ZxMethodEntry *entry = method_find(r, method_kind(kind), name);
+  if (entry) {
+    unsigned core = entry->core;
+    int self = core == CORE_TEXT_SELF || core / CORE_KIND == CORE_NUMBER / CORE_KIND;
+    if (receiver.type == ZX_OBJECT && receiver.heap->data &&
+        (self || entry->other.type != ZX_FUNCTION)) {
+      receiver = ((ObjectIndex *)receiver.heap->data)->boxed;
     }
+    /* The source language can make a text of any other receiver. */
+    if (receiver.type != kind && self) {
+      property_error(r, "incompatible method receiver");
+    }
+    return method_apply(r, entry, receiver, args, n);
   }
   if (kind == ZX_STRING && !named(name, "toString") && !named(name, "valueOf")) {
     receiver = zx_text(r, receiver);

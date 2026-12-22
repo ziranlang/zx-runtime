@@ -1328,7 +1328,8 @@ static void define_prototype_method(ZxRuntime *r, ZxValue holder,
 static void method_field(ZxRuntime *r, ZxValue proto, const ZxMethodEntry *entry) {
   if (!own_field(r, proto, entry->name)) {
     put_field(r, proto, entry->name,
-              sequence_member(r, ZX_NUMBER, zx_void(), entry->name));
+              sequence_member(r, method_types[entry->core / CORE_KIND], zx_void(),
+                              entry->name));
     save_state(r, proto, entry->name,
                (PropertyState){.flags = PROP_CONFIG | PROP_WRITE});
   }
@@ -1344,8 +1345,7 @@ static void methods_publish(ZxRuntime *r, int kind, ZxValue proto) {
 }
 
 static void method_publish(ZxRuntime *r, int kind, const ZxMethodEntry *entry) {
-  (void)kind;
-  ZxValue proto = known_prototype(r, "Number");
+  ZxValue proto = known_prototype(r, method_owners[kind]);
   if (proto.type == ZX_OBJECT) {
     method_field(r, proto, entry);
   }
@@ -1560,15 +1560,7 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
     if (!number) {
       builtin_field(r, proto, "length", zx_number(0), 0);
     }
-    if (number) {
-      methods_publish(r, CORE_NUMBER / CORE_KIND, proto);
-      return;
-    }
-    for (size_t i = 0; i < sizeof zx_string_api / sizeof *zx_string_api; i++) {
-      const char *key = zx_string_api[i].name;
-      builtin_field(r, proto, key,
-                    sequence_member(r, ZX_STRING, primitive, zx_utf8(r, key)), method);
-    }
+    methods_publish(r, method_kind(primitive.type), proto);
   } else if (named(name, "Boolean")) {
     object_info(r, proto)->boxed = zx_boolean(0);
   } else if (named(name, "RegExp")) {

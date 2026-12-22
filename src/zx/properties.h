@@ -311,8 +311,7 @@ static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rece
       ZxValue value = v.heap->items[index];
       if (value.type == ZX_FUNCTION && !equal(v, receiver)) {
         if (native_function_is(r, value, bound_sequence_call)) {
-          if (value.heap->items[2].number == ZX_ARRAY ||
-              value.heap->items[2].number == ZX_NUMBER ||
+          if (value.heap->items[2].number != ZX_USERDATA ||
               equal(value.heap->items[0], receiver)) {
             return value;
           }

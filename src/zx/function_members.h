@@ -598,7 +598,8 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
   if (object_method_name(key)) {
     /* What Function.prototype has itself comes before Object's members. */
     ZxValue parent = intrinsic_prototype(r, zx_utf8(r, "Function"));
-    if (parent.type == ZX_FUNCTION && own_field(r, function_fields(r, parent, 0), key)) {
+    if (parent.type == ZX_FUNCTION &&
+        own_field(r, function_fields(r, parent, 0), key)) {
       return zx_void();
     }
     return object_member(r, fn, key);
@@ -655,20 +656,10 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
     if (named(key, "name")) {
       return method;
     }
-    if (named(key, "length") && fn.heap->items[2].number == ZX_NUMBER) {
-      const ZxMethodEntry *entry = method_find(r, CORE_NUMBER / CORE_KIND, method);
+    int kind = method_kind((int)fn.heap->items[2].number);
+    if (named(key, "length") && kind >= 0) {
+      const ZxMethodEntry *entry = method_find(r, kind, method);
       return zx_number(entry ? entry->length : 0);
-    }
-    if (named(key, "length") && fn.heap->items[2].number == ZX_STRING) {
-      for (size_t i = 0; i < sizeof zx_string_api / sizeof *zx_string_api; i++) {
-        if (named(method, zx_string_api[i].name)) {
-          if (named(method, "split") || named(method, "slice") ||
-              named(method, "substr") || named(method, "substring")) {
-            return zx_number(2);
-          }
-          return zx_number(named(method, "concat") ? 1 : zx_string_api[i].required);
-        }
-      }
     }
   }
   int wrapped = native_function_is(r, fn, call_wrapped_function);

@@ -11,8 +11,45 @@ enum {
   CORE_NUMBER_FIXED,
   CORE_NUMBER_EXPONENT,
   CORE_NUMBER_PRECISION,
-  CORE_KINDS = 1
+  CORE_TEXT = 1 * CORE_KIND,
+  CORE_TEXT_NONE = CORE_TEXT, /* A method that only the source language has. */
+  CORE_TEXT_SELF,
+  CORE_TEXT_UNIT,
+  CORE_TEXT_POINT,
+  CORE_TEXT_CHAR,
+  CORE_TEXT_AT,
+  CORE_TEXT_SLICE, /* Positions count from the end when negative. */
+  CORE_TEXT_SPAN,  /* Positions in either order. */
+  CORE_TEXT_COUNT, /* A position and a length. */
+  CORE_TEXT_INDEX,
+  CORE_TEXT_LAST_INDEX,
+  CORE_TEXT_INCLUDES,
+  CORE_TEXT_STARTS,
+  CORE_TEXT_ENDS,
+  CORE_TEXT_CONCAT,
+  CORE_TEXT_REPEAT,
+  CORE_TEXT_PAD_START,
+  CORE_TEXT_PAD_END,
+  CORE_TEXT_TRIM,
+  CORE_TEXT_TRIM_START,
+  CORE_TEXT_TRIM_END,
+  CORE_TEXT_LOWER,
+  CORE_TEXT_UPPER,
+  CORE_TEXT_LANGUAGE_LOWER,
+  CORE_TEXT_LANGUAGE_UPPER,
+  CORE_TEXT_IS_WELL_FORMED,
+  CORE_TEXT_WELL_FORMED,
+  CORE_TEXT_SPLIT,
+  CORE_TEXT_REPLACE,
+  CORE_TEXT_REPLACE_ALL,
+  CORE_TEXT_MATCH, /* No core: a pattern belongs to the source language. */
+  CORE_TEXT_MATCH_ALL,
+  CORE_TEXT_SEARCH,
+  CORE_KINDS = 2
 };
+
+static const char *const method_owners[] = {"Number", "String"};
+static const int method_types[] = {ZX_NUMBER, ZX_STRING};
 
 struct ZxMethodEntry {
   ZxValue name, other;
@@ -23,9 +60,15 @@ ZxValue zx_radix_string(ZxRuntime *, double, double);
 ZxValue zx_number_string(ZxRuntime *, double, double, int, int);
 static void method_publish(ZxRuntime *, int kind, const ZxMethodEntry *);
 static ZxValue sequence_member(ZxRuntime *, int, ZxValue, ZxValue);
+static int text_core(ZxRuntime *, unsigned, ZxValue, const ZxValue *, size_t,
+                     ZxValue *);
+static int text_pattern(ZxRuntime *, unsigned, ZxValue, ZxValue, const ZxValue *,
+                        size_t, ZxValue *);
 
-static int method_kind(ZxValue v) {
-  return v.type == ZX_NUMBER ? CORE_NUMBER / CORE_KIND : -1;
+static int method_kind(int type) {
+  return type == ZX_NUMBER   ? CORE_NUMBER / CORE_KIND
+         : type == ZX_STRING ? CORE_TEXT / CORE_KIND
+                             : -1;
 }
 
 /* Images register a few names, so a short probe from the hash finds one. */
@@ -70,9 +113,44 @@ static ZxMethodEntry *method_add(ZxRuntime *r, int kind, ZxValue name) {
   return entry;
 }
 
+static void method_register(ZxRuntime *r, unsigned core, ZxValue name, unsigned length,
+                            ZxValue other) {
+  int kind = (int)(core / CORE_KIND);
+  if (kind >= CORE_KINDS) {
+    zx_error("METHOD_DEFINE names an unknown core operation");
+  }
+  ZxMethodEntry *entry = method_add(r, kind, name);
+  entry->core = core;
+  entry->length = length;
+  if (other.type == ZX_FUNCTION) {
+    entry->other = other;
+  }
+  method_publish(r, kind, entry);
+}
+
+/* A text that lists methods without a function of the source language: a name,
+ * and then the core number and the length as units from 256 up. */
+static void method_list(ZxRuntime *r, ZxValue list) {
+  const uint16_t *text = list.heap->text;
+  for (size_t start = 0, i = 0; i < list.heap->length; i++) {
+    if (text[i] >= 256) {
+      if (i + 1 == list.heap->length || text[i + 1] < 256 || i == start) {
+        zx_error("METHOD_DEFINE has an incomplete list");
+      }
+      method_register(r, text[i] - 256u, zx_string(r, text + start, i - start),
+                      text[i + 1] - 256u, zx_void());
+      start = ++i + 1;
+    }
+  }
+}
+
 /* METHOD_DEFINE core, name, length, other, repeated. A later call can supply the
  * language's function for a name that has only its core operation. */
 static ZxValue method_define(ZxRuntime *r, const ZxValue *args, size_t n) {
+  if (n == 1 && args[0].type == ZX_STRING) {
+    method_list(r, args[0]);
+    return zx_void();
+  }
   for (size_t i = 0; i + 4 <= n; i += 4) {
     double core = args[i].type == ZX_NUMBER ? args[i].number : -1;
     double length = args[i + 2].type == ZX_NUMBER ? args[i + 2].number : -1;
@@ -80,14 +158,7 @@ static ZxValue method_define(ZxRuntime *r, const ZxValue *args, size_t n) {
         args[i + 1].type != ZX_STRING || !(length >= 0 && length < 256)) {
       zx_error("METHOD_DEFINE takes a core number, a name, a length and a function");
     }
-    int kind = (int)core / CORE_KIND;
-    ZxMethodEntry *entry = method_add(r, kind, args[i + 1]);
-    entry->core = (unsigned)core;
-    entry->length = (unsigned)length;
-    if (args[i + 3].type == ZX_FUNCTION) {
-      entry->other = args[i + 3];
-    }
-    method_publish(r, kind, entry);
+    method_register(r, (unsigned)core, args[i + 1], (unsigned)length, args[i + 3]);
   }
   return zx_void();
 }
@@ -136,9 +207,15 @@ static int number_core(ZxRuntime *r, unsigned core, double number, const ZxValue
 static ZxValue method_apply(ZxRuntime *r, const ZxMethodEntry *entry, ZxValue receiver,
                             const ZxValue *args, size_t n) {
   ZxValue out = zx_void();
-  if (method_kind(receiver) == (int)(entry->core / CORE_KIND) &&
-      number_core(r, entry->core, receiver.number, args, n, &out)) {
-    return out;
+  int kind = (int)(entry->core / CORE_KIND);
+  if (receiver.type == method_types[kind]) {
+    if (kind ? text_core(r, entry->core, receiver, args, n, &out)
+             : number_core(r, entry->core, receiver.number, args, n, &out)) {
+      return out;
+    }
+    if (kind && text_pattern(r, entry->core, receiver, entry->name, args, n, &out)) {
+      return out;
+    }
   }
   if (entry->other.type != ZX_FUNCTION) {
     char *name = zx_to_utf8(r, entry->name);
@@ -153,7 +230,7 @@ static ZxValue method_apply(ZxRuntime *r, const ZxMethodEntry *entry, ZxValue re
   ZxRoots roots = {r->roots, operands, 3};
   r->roots = &roots;
   operands[1] = zx_array(r, args, n);
-  operands[2] = sequence_member(r, receiver.type, zx_void(), entry->name);
+  operands[2] = sequence_member(r, method_types[kind], zx_void(), entry->name);
   out = zx_call(r, entry->other, operands, 3);
   r->roots = roots.parent;
   return out;
