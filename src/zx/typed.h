@@ -452,11 +452,10 @@ static inline ZxValue zx_typed_memory(ZxRuntime *r, unsigned op, ZxValue x, ZxVa
   }
   case ZX_MEMORY_BYTES: {
     uint32_t address = zx_typed_address(x), count = zx_typed_address(y);
-    if (!count) {
-      return zx_byte_string(r, "", 0);
+    if (count) {
+      zx_memory_check(m, address, count);
     }
-    zx_memory_check(m, address, count);
-    return zx_byte_string(r, (const char *)m->base + address, count);
+    return zx_byte_string(r, count ? (const char *)m->base + address : "", count);
   }
   case ZX_MEMORY_UNITS: {
     uint32_t address = zx_typed_address(x), count = zx_typed_address(y);
