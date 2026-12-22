@@ -439,6 +439,8 @@ struct ZxRuntime {
   const char *locale;
   /* Borrowed callback table for the lifetime of this runtime. */
   const struct ZxFrontend *frontend;
+  /* Repeated functions' second form, built on demand; see execute.c. */
+  struct ZxStepTable *steps;
 };
 
 _Noreturn void zx_error(const char *, ...);

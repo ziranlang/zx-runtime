@@ -3794,6 +3794,7 @@ void zx_dispose(ZxRuntime *r) {
   free(r->heap_pool);
   zx_natives_dispose(r);
   zx_stack_dispose(r->stack_base);
+  zx_steps_dispose(r);
   memset(r, 0, sizeof *r);
 }
 

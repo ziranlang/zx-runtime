@@ -2,6 +2,7 @@
 #define ZIRAN_ZX_HEAP_H
 #include "runtime.h"
 #include "frontend.h"
+#include <stdlib.h>
 #include <string.h>
 
 /* Values of ZxHeap.builtin that are not builtin function numbers. */
@@ -276,6 +277,28 @@ static inline void zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closur
     zx_clear_values(values, slots);
   }
   zx_debug_enter(r, frame, &r->program.functions[closure.heap->function]);
+}
+
+/* Entries of each function, and the form its repeated runs use. A form is a plain
+ * allocation without heap references. */
+typedef struct ZxSteps ZxSteps;
+
+typedef struct {
+  ZxSteps *steps;
+  uint32_t entries;
+} ZxStepSite;
+
+struct ZxStepTable {
+  uint32_t count;
+  ZxStepSite sites[];
+};
+
+static inline void zx_steps_dispose(ZxRuntime *r) {
+  for (uint32_t i = 0; r->steps && i < r->steps->count; i++) {
+    free(r->steps->sites[i].steps);
+  }
+  free(r->steps);
+  r->steps = NULL;
 }
 
 void zx_report_error(const char *message);
