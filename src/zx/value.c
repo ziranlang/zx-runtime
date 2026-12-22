@@ -3485,7 +3485,7 @@ static ZxValue first_locale(ZxRuntime *r, ZxValue locale) {
   return locale.type == ZX_OBJECT ? ordinary_primitive(r, locale, 1) : locale;
 }
 
-#include "locale.h"
+#include "locale_data.h"
 #include "pattern.h"
 #include "regexp.h"
 
