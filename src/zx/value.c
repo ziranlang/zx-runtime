@@ -1292,10 +1292,13 @@ int zx_has(ZxRuntime *r, ZxValue v, ZxValue key) {
     }
   }
   if (v.type == ZX_ARRAY) {
+    size_t index;
+    if (key.type != ZX_NUMBER || !array_key(key, &index)) {
+      key = property_key(r, key);
+    }
     if (named(key, "length")) {
       return 1;
     }
-    size_t index;
     if (array_key(key, &index)) {
       if (array_own_index(r, v, index)) {
         return 1;
