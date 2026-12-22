@@ -5,6 +5,7 @@
 - Standalone ZX01 loader, interpreter and host interfaces, with a headless archive build. `portable.mk` lists its sources.
 - The built-in Lua runtime is gone; Lua support belongs in `ziran/lua`. Missing native bindings report `CompatibilityModuleUnavailable`.
 - New builtins: `RESULT_TYPE`, `HANDLE_CALL`, `FIBER_*`, `GC_*`, frame and function reflection, and `ITEMS_*`, `UNITS_*` and `OWN_KEYS`.
+- Every language can make and settle results that arrive later: `AWAITABLE_*`, `JOB_ENQUEUE` and `TASK_FINISH`.
 - Numeric builtins and the power operator return the same bits on every host. `zx_numeric_shape`, `zx_numeric_start` and `zx_numeric_apply` are public.
 - `zx_join_strings`, `zx_same_value` and `zx_string_units` are public.
 - Frontend callbacks belong to each runtime through `runtime->frontend`, which native ABI checks include.

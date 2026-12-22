@@ -1103,6 +1103,16 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
         return result;
       }
     }
+    /* A function wrapped with 3 creates its own object from the new target. */
+    if (native_function_is(r, target, call_wrapped_function) &&
+        target.heap->items[1].type == ZX_NUMBER && target.heap->items[1].number == 3) {
+      ZxValue result = invoke_with_context(r, target, zx_void(), arg.heap->items,
+                                           arg.heap->length, constructor, 0);
+      if (!proxy_object(result)) {
+        property_error(r, "a constructor must return an object");
+      }
+      return result;
+    }
     ZxValue receiver = zx_object(r, NULL, NULL, 0);
     ZxRoots roots = {r->roots, &receiver, 1};
     r->roots = &roots;

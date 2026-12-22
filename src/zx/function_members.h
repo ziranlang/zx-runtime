@@ -383,7 +383,7 @@ static ZxValue invoke_wrapped(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   ZxScratch scratch;
   ZxValue *frame = zx_scratch_begin(r, &scratch, arity);
   if (first) {
-    frame[0] = saved[1].number == 2 ? new_target : receiver;
+    frame[0] = saved[1].number >= 2 ? new_target : receiver;
   }
   size_t provided = fixed < n ? fixed : n;
   if (provided) {
@@ -558,7 +558,8 @@ static ZxValue disposal_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
 static ZxValue disposal_method(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
 /* RECEIVER_FUNCTION: a function that cannot be constructed and passes its
- * call's receiver to callback(context, [receiver, ...arguments]). */
+ * call's receiver to callback(context, [receiver, ...arguments]). Its name and
+ * length become properties once something looks at them. */
 static ZxValue receiver_invoke(ZxRuntime *r, ZxValue fn, ZxValue receiver,
                                const ZxValue *args, size_t n) {
   ZxValue live[] = {fn, receiver, zx_void()};
@@ -585,14 +586,7 @@ static ZxValue receiver_function(ZxRuntime *r, const ZxValue *args, size_t n) {
       trunc(args[3].number) != args[3].number) {
     zx_error("a receiver function requires a function, a context, a name and a length");
   }
-  ZxValue live[] = {zx_native_closure(r, receiver_call, args, 2), args[2], args[3]};
-  ZxRoots roots = {r->roots, live, 3};
-  r->roots = &roots;
-  ZxValue fields = function_fields(r, live[0], 1);
-  builtin_field(r, fields, "length", live[2], PROP_CONFIG);
-  builtin_field(r, fields, "name", live[1], PROP_CONFIG);
-  r->roots = roots.parent;
-  return live[0];
+  return zx_native_closure(r, receiver_call, args, 4);
 }
 
 static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
@@ -902,6 +896,9 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
       return named(key, "name") ? zx_utf8(r, "") : zx_number(2);
     }
 #endif
+    if (native_function_is(r, fn, receiver_call)) {
+      return fn.heap->items[named(key, "name") ? 2 : 3];
+    }
     if (native_function_is(r, fn, species_getter)) {
       return named(key, "name") ? zx_utf8(r, "get [Symbol.species]") : zx_number(0);
     }

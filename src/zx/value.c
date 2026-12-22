@@ -1558,6 +1558,14 @@ static ZxValue object_prototype(ZxRuntime *r, ZxValue value) {
   if (value.type == ZX_USERDATA && value.heap->items[1].type != ZX_VOID) {
     return value.heap->items[1];
   }
+#ifndef ZX_NO_ASYNC
+  if (zx_is_promise(value)) {
+    ZxValue parent = zx_awaitable_parent(r);
+    if (parent.type != ZX_VOID) {
+      return parent;
+    }
+  }
+#endif
   if (value.type == ZX_FUNCTION || value.type == ZX_ARRAY) {
     ZxValue parent = explicit_parent(r, value);
     if (parent.type != ZX_VOID) {
@@ -1936,6 +1944,60 @@ static ZxValue fiber_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t n
 #endif
 }
 
+/* Awaitables and jobs ----------------------------------------------------- */
+
+static ZxValue awaitable_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
+#ifdef ZX_NO_ASYNC
+  (void)r;
+  (void)id;
+  (void)args;
+  (void)n;
+  zx_error("awaitables are not available in this runner");
+#else
+  if (n != zx_builtin_arity(id)) {
+    zx_error("an awaitable operation has the wrong number of operands");
+  }
+  switch (id) {
+  case ZX_BUILTIN_AWAITABLE_NEW:
+    return zx_promise_new(r);
+  case ZX_BUILTIN_AWAITABLE_SETTLE:
+    if (!zx_is_promise(args[0]) ||
+        (args[2].type != ZX_NUMBER && args[2].type != ZX_BOOLEAN)) {
+      zx_error("settling requires an awaitable, a value and whether it failed");
+    }
+    /* A Boolean and a Number keep their value in the same field. */
+    return zx_number(zx_awaitable_settle(r, args[0], args[1], args[2].number != 0));
+  case ZX_BUILTIN_AWAITABLE_REACT:
+    if (!zx_is_promise(args[0]) || args[1].type != ZX_FUNCTION ||
+        args[2].type != ZX_FUNCTION) {
+      zx_error("a reaction requires an awaitable and two functions");
+    }
+    zx_awaitable_react(r, args[0], args[1], args[2], args[3]);
+    return zx_void();
+  case ZX_BUILTIN_AWAITABLE_PARENT:
+    if (args[0].type != ZX_OBJECT && args[0].type != ZX_NULL) {
+      zx_error("the parent of awaitables must be an object or null");
+    }
+    zx_awaitable_parent_set(r, args[0]);
+    return zx_void();
+  case ZX_BUILTIN_JOB_ENQUEUE:
+    if (args[0].type != ZX_FUNCTION || args[1].type != ZX_ARRAY) {
+      zx_error("a job requires a function and an array of arguments");
+    }
+    zx_async_call(r, args[0], args[1].heap->items, args[1].heap->length);
+    return zx_void();
+  case ZX_BUILTIN_TASK_FINISH:
+    if (args[0].type != ZX_FUNCTION) {
+      zx_error("a finish function is required");
+    }
+    zx_task_finish(r, args[0]);
+    return zx_void();
+  default:
+    zx_error("invalid value builtin");
+  }
+#endif
+}
+
 /* Up to LIMIT code units of TEXT from FIRST, both clamped to the string. */
 ZxValue zx_string_units(ZxRuntime *r, ZxValue text, double first, double limit) {
   size_t length = text.heap->length;
@@ -2248,6 +2310,13 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     case ZX_BUILTIN_FIBER_STATE:
     case ZX_BUILTIN_FIBER_CURRENT:
       return fiber_builtin(r, id, args, n);
+    case ZX_BUILTIN_AWAITABLE_NEW:
+    case ZX_BUILTIN_AWAITABLE_SETTLE:
+    case ZX_BUILTIN_AWAITABLE_REACT:
+    case ZX_BUILTIN_AWAITABLE_PARENT:
+    case ZX_BUILTIN_JOB_ENQUEUE:
+    case ZX_BUILTIN_TASK_FINISH:
+      return awaitable_builtin(r, id, args, n);
     default:
       zx_error("invalid value builtin");
     }
@@ -2400,11 +2469,11 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return array_from(r, args, n);
   }
   if (id == ZX_BUILTIN_PROTECT) {
-    if (n != 1 || args[0].type != ZX_FUNCTION) {
+    if (!n || args[0].type != ZX_FUNCTION) {
       zx_error("protected call requires a function");
     }
     ZxValue pair[2];
-    pair[0] = zx_boolean(zx_protected_call(r, args[0], NULL, 0, &pair[1]));
+    pair[0] = zx_boolean(zx_protected_call(r, args[0], args + 1, n - 1, &pair[1]));
     return zx_array(r, pair, 2);
   }
 #ifndef ZX_NO_ASYNC

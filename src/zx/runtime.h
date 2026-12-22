@@ -14,7 +14,7 @@ typedef struct ZxProgram ZxProgram;
 
 #include "builtin_ids.h"
 
-#define ZX_ERROR_CONSTRUCTOR(id)                                                       \
+#define ZX_ERROR_CONSTRUCTOR(id)                                               \
   ((id) >= ZX_BUILTIN_ERROR && (id) <= ZX_BUILTIN_SUPPRESSED_ERROR)
 
 /* Fixed numeric inputs, or zero for reductions and non-scalar selectors. */
@@ -28,13 +28,21 @@ unsigned zx_numeric_shape(unsigned id);
 double zx_numeric_start(unsigned id);
 double zx_numeric_apply(unsigned id, double x, double y);
 
-/* Builtins have a fixed host ABI; portable callbacks can inspect extra arguments. */
+/* Builtins have a fixed host ABI; portable callbacks can inspect extra
+ * arguments. */
 static inline unsigned zx_builtin_arity(unsigned id) {
   if (id >= ZX_BUILTIN_SAME_VALUE && id < ZX_BUILTIN_COUNT) {
-    if (id == ZX_BUILTIN_FIBER_RESUME || id == ZX_BUILTIN_HANDLE_CALL) {
+    if (id == ZX_BUILTIN_FIBER_RESUME || id == ZX_BUILTIN_HANDLE_CALL ||
+        id == ZX_BUILTIN_JOB_ENQUEUE) {
       return 2;
     }
-    if (id == ZX_BUILTIN_FIBER_CURRENT) {
+    if (id == ZX_BUILTIN_AWAITABLE_SETTLE) {
+      return 3;
+    }
+    if (id == ZX_BUILTIN_AWAITABLE_REACT) {
+      return 4;
+    }
+    if (id == ZX_BUILTIN_FIBER_CURRENT || id == ZX_BUILTIN_AWAITABLE_NEW) {
       return 0;
     }
     if (id == ZX_BUILTIN_GC_COLLECT || id == ZX_BUILTIN_GC_COUNT) {
@@ -72,22 +80,25 @@ static inline unsigned zx_builtin_arity(unsigned id) {
       id == ZX_BUILTIN_MONITOR_BOUNDS || id == ZX_BUILTIN_REQUEST_CLOSE ||
       id == ZX_BUILTIN_CLOSE || id == ZX_BUILTIN_UI_CAPABILITIES ||
       id == ZX_BUILTIN_HOST_LOCALE || id == ZX_BUILTIN_DOCUMENT ||
-      id == ZX_BUILTIN_PROMISE_WITH_RESOLVERS || id == ZX_BUILTIN_TASK_PROMISE ||
-      id == ZX_BUILTIN_RANDOM || id == ZX_BUILTIN_ARRAY_OF ||
-      id == ZX_BUILTIN_DOM_PARSER || id == ZX_BUILTIN_C_CLOCK ||
-      id == ZX_BUILTIN_TEMPORAL || id == ZX_BUILTIN_CREATE_REALM) {
+      id == ZX_BUILTIN_PROMISE_WITH_RESOLVERS ||
+      id == ZX_BUILTIN_TASK_PROMISE || id == ZX_BUILTIN_RANDOM ||
+      id == ZX_BUILTIN_ARRAY_OF || id == ZX_BUILTIN_DOM_PARSER ||
+      id == ZX_BUILTIN_C_CLOCK || id == ZX_BUILTIN_TEMPORAL ||
+      id == ZX_BUILTIN_CREATE_REALM) {
     return 0;
   }
   if (id == ZX_BUILTIN_WINDOW_BOUNDS || id == ZX_BUILTIN_ASYNC_RUN) {
     return 4;
   }
-  if (id == 4 || id == 12 || id == 13 || id == 24 || id == ZX_BUILTIN_DYNAMIC_IMPORT) {
+  if (id == 4 || id == 12 || id == 13 || id == 24 ||
+      id == ZX_BUILTIN_DYNAMIC_IMPORT) {
     return 3;
   }
-  return id == 23 || id == ZX_BUILTIN_C_TERMINATE || id == ZX_BUILTIN_C_STREAM ||
-                 id == ZX_BUILTIN_PARSE_INT || zx_fixed_numeric_arity(id) == 2 ||
-                 id == ZX_BUILTIN_HYPOT || id == ZX_BUILTIN_MAPPING ||
-                 id == ZX_BUILTIN_BIGINT_AS_INT_N || id == ZX_BUILTIN_BIGINT_AS_UINT_N
+  return id == 23 || id == ZX_BUILTIN_C_TERMINATE ||
+                 id == ZX_BUILTIN_C_STREAM || id == ZX_BUILTIN_PARSE_INT ||
+                 zx_fixed_numeric_arity(id) == 2 || id == ZX_BUILTIN_HYPOT ||
+                 id == ZX_BUILTIN_MAPPING || id == ZX_BUILTIN_BIGINT_AS_INT_N ||
+                 id == ZX_BUILTIN_BIGINT_AS_UINT_N
              ? 2
              : 1;
 }
@@ -107,7 +118,8 @@ enum {
 };
 
 /* ZX01 convention 1 accepts an argument pack and can return multiple values.
-   Its functions read arguments with ARGUMENT/VARARGS and have no fixed arity. */
+   Its functions read arguments with ARGUMENT/VARARGS and have no fixed arity.
+ */
 #define ZX_RESULT_PACK 254
 /* ZxFunction.result marks async functions; every call returns a promise. */
 #define ZX_RESULT_ASYNC 253
@@ -133,7 +145,8 @@ typedef struct ZxRows ZxRows;
 typedef int (*ZxRowFunction)(ZxRows *);
 /* Peek at one contiguous span of packed results, then commit only the
    results consumed. A provider ignores the generic-for state and control. */
-typedef size_t (*ZxIteratorSpan)(ZxRuntime *, const ZxValue **rows, size_t consumed);
+typedef size_t (*ZxIteratorSpan)(ZxRuntime *, const ZxValue **rows,
+                                 size_t consumed);
 
 /* Describes the C data behind userdata values. The finalizer runs once when
    the collector frees an unreachable value or the runtime is disposed. */
@@ -176,7 +189,10 @@ typedef struct {
 
 /* Keep provider namespaces and their exclusive upper bound in signed handles.
  * Composed apps can load many independent image-producing modules. */
-enum { ZX_IMAGE_SPAN = 1 << 24, ZX_IMAGE_PROVIDERS = INT32_MAX / ZX_IMAGE_SPAN };
+enum {
+  ZX_IMAGE_SPAN = 1 << 24,
+  ZX_IMAGE_PROVIDERS = INT32_MAX / ZX_IMAGE_SPAN
+};
 
 /* Embedded first in a numeric view. Fixed non-shared words never move,
  * but their owning buffer can still detach between two operations. */
@@ -209,7 +225,8 @@ struct ZxHeap {
 
   union {
     ZxValue *keys;
-    /* Optional static property object in a native function's traced captures. */
+    /* Optional static property object in a native function's traced captures.
+     */
     ZxValue *function_properties;
     /* Lazily created prototype of a compiled closure. */
     ZxHeap *closure_prototype;
@@ -418,7 +435,8 @@ struct ZxRuntime {
   void *live_app;
   ZxImageProvider image_providers[ZX_IMAGE_PROVIDERS];
   int interpreted;
-  /* Initial JSX values are valid only through the tree pass that creates them. */
+  /* Initial JSX values are valid only through the tree pass that creates them.
+   */
   uint32_t jsx_generation;
   ZxNativeEntry *natives;
   size_t native_count, native_capacity;
@@ -453,7 +471,8 @@ void zx_report_unbox(ZxRuntime *, ZxFrame *, const ZxInstruction *, uint32_t pc,
 ZxValue zx_apps_service(ZxRuntime *, ZxValue name, ZxValue request);
 ZxValue zx_app_export_service(ZxRuntime *, const char *name, ZxValue request);
 int zx_app_service_frame(ZxRuntime *, const char *name);
-int zx_apps_prepare_ui(ZxRuntime *, const char *id, const char *expected_revision);
+int zx_apps_prepare_ui(ZxRuntime *, const char *id,
+                       const char *expected_revision);
 int zx_apps_run_request(ZxRuntime *);
 int zx_apps_listen(ZxRuntime *);
 int zx_apps_listener(ZxRuntime *);
@@ -491,13 +510,15 @@ void zx_collection_insert(ZxValue, ZxValue, ZxValue);
 int zx_collection_next(ZxValue, size_t *, ZxValue *, ZxValue *);
 int zx_buffer_attached(ZxValue);
 int zx_buffer_transferable(ZxValue);
-ZxValue zx_linear_buffer(ZxRuntime *, ZxValue previous, size_t bytes, int shared);
+ZxValue zx_linear_buffer(ZxRuntime *, ZxValue previous, size_t bytes,
+                         int shared);
 void zx_buffer_detach(ZxValue);
 ZxValue zx_buffer_copy(ZxRuntime *, ZxValue);
 ZxValue zx_view_storage(ZxValue);
 /* A new typed array of KIND (a ZX_TA_* format from numeric_views.h) holding
    a copy of COUNT host-order elements. */
-ZxValue zx_numeric_array(ZxRuntime *, int kind, const void *elements, size_t count);
+ZxValue zx_numeric_array(ZxRuntime *, int kind, const void *elements,
+                         size_t count);
 /* The elements of a typed array with its format and length, or NULL for any
    other value. The storage stays valid until the runtime runs again. */
 const void *zx_numeric_elements(ZxValue, int *kind, size_t *count);
@@ -514,9 +535,10 @@ ZxValue zx_value_service(ZxRuntime *, ZxValue name);
 void zx_register_native(ZxRuntime *, const char *name, ZxNative function);
 void zx_register_rows(ZxRuntime *, ZxNative, ZxRowFunction);
 void zx_register_iterator(ZxRuntime *, ZxNative, ZxIteratorSpan);
-void zx_register_batch_method(ZxRuntime *, ZxNative function, ZxBatchMethod batch,
-                              int writes);
-void zx_register_native_with_captures(ZxRuntime *, const char *name, ZxNative function,
+void zx_register_batch_method(ZxRuntime *, ZxNative function,
+                              ZxBatchMethod batch, int writes);
+void zx_register_native_with_captures(ZxRuntime *, const char *name,
+                                      ZxNative function,
                                       const ZxValue *captures, size_t count);
 int zx_guest_native_allowed(ZxValue name);
 ZxValue zx_guest_native(ZxRuntime *r, ZxValue name);
@@ -539,8 +561,8 @@ int zx_guest_grants_compatible(ZxRuntime *, char *const *grants, size_t count);
    guest already links one of its names. */
 int zx_link_guest_grant(ZxRuntime *child, ZxRuntime *parent, const char *grant);
 ZxValue zx_native(ZxRuntime *, ZxValue name);
-ZxValue zx_native_closure(ZxRuntime *, ZxNative function, const ZxValue *captures,
-                          size_t count);
+ZxValue zx_native_closure(ZxRuntime *, ZxNative function,
+                          const ZxValue *captures, size_t count);
 
 /* A function in place of a method table handles (receiver, key) reads and
  * (receiver, key, value) writes. Other userdata retain the method-table ABI. */
@@ -553,8 +575,8 @@ double zx_check_number(const ZxValue *args, size_t count, size_t index,
                        const char *function);
 double zx_optional_number(const ZxValue *args, size_t count, size_t index,
                           double fallback, const char *function);
-char *zx_check_string(ZxRuntime *, const ZxValue *args, size_t count, size_t index,
-                      size_t *length, const char *function);
+char *zx_check_string(ZxRuntime *, const ZxValue *args, size_t count,
+                      size_t index, size_t *length, const char *function);
 void *zx_check_userdata(const ZxValue *args, size_t count, size_t index,
                         const ZxClass *, const char *function);
 ZxValue zx_resource(ZxRuntime *, uint32_t);
@@ -562,8 +584,8 @@ ZxValue zx_resource(ZxRuntime *, uint32_t);
 uint32_t zx_resource_append(ZxRuntime *, const char *mime, unsigned char *bytes,
                             size_t length);
 /* Registers an image provider and returns the BASE of its handles. */
-int zx_image_provider(ZxRuntime *, ZxImageSource load, void (*result)(void *, int, int),
-                      void *host);
+int zx_image_provider(ZxRuntime *, ZxImageSource load,
+                      void (*result)(void *, int, int), void *host);
 /* Removes the provider registered with HOST. */
 void zx_image_provider_close(ZxRuntime *, void *host);
 /* The provider for handle ID, or NULL. */
@@ -585,7 +607,8 @@ ZxValue zx_method(ZxRuntime *, ZxValue, ZxValue, const ZxValue *, size_t);
 void zx_stack_dispose(ZxStackChunk *);
 ZxValue *zx_stack_values(ZxRuntime *, size_t count);
 ZxFrame zx_frame(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-ZxFrame zx_native_frame(ZxRuntime *, ZxValue, const ZxValue *, size_t, uint32_t);
+ZxFrame zx_native_frame(ZxRuntime *, ZxValue, const ZxValue *, size_t,
+                        uint32_t);
 ZxValue zx_return(ZxRuntime *, ZxFrame *, ZxValue);
 
 /* Install debug-visible local scopes. */
@@ -602,7 +625,8 @@ static inline void zx_leave_frame(ZxRuntime *r, ZxFrame *frame) {
   r->stack->used = frame->stack_used;
 }
 
-static inline ZxValue zx_debug_return(ZxRuntime *r, ZxFrame *frame, ZxValue value) {
+static inline ZxValue zx_debug_return(ZxRuntime *r, ZxFrame *frame,
+                                      ZxValue value) {
   zx_leave_frame(r, frame);
   return value;
 }
@@ -663,9 +687,10 @@ ZxValue zx_interpret(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
 _Noreturn void zx_throw(ZxRuntime *, ZxValue error);
 /* Throws a new built-in error such as ZX_BUILTIN_TYPE_ERROR. */
-_Noreturn void zx_throw_error(ZxRuntime *, int constructor, const char *message);
-int zx_protected_call(ZxRuntime *, ZxValue fn, const ZxValue *args, size_t count,
-                      ZxValue *result);
+_Noreturn void zx_throw_error(ZxRuntime *, int constructor,
+                              const char *message);
+int zx_protected_call(ZxRuntime *, ZxValue fn, const ZxValue *args,
+                      size_t count, ZxValue *result);
 /* Calls body and handler through the explicit value convention. A handler
    sees the failing frames and receives one unchanged exception value. */
 int zx_protected_call_handler(ZxRuntime *, ZxValue fn, const ZxValue *args,
@@ -673,8 +698,8 @@ int zx_protected_call_handler(ZxRuntime *, ZxValue fn, const ZxValue *args,
 int zx_protected_load(ZxRuntime *, const unsigned char *, size_t, char *message,
                       size_t message_size);
 /* Trusted resident load: BYTES must stay valid for the runtime's lifetime. */
-int zx_protected_load_trusted(ZxRuntime *, const unsigned char *, size_t, char *message,
-                              size_t message_size);
+int zx_protected_load_trusted(ZxRuntime *, const unsigned char *, size_t,
+                              char *message, size_t message_size);
 /* Decodes one lazy resident-image function under a fresh protection frame so
    a failure releases its decode gate. */
 int zx_protected_lazy_decode(ZxRuntime *, uint32_t index);
@@ -691,8 +716,8 @@ ZxValue zx_promise_new(ZxRuntime *);
 /* Hosts capture this opaque snapshot at registration, then invoke the callback
    with the same bindings even if another task dispatches it. */
 ZxValue zx_async_context(ZxRuntime *);
-int zx_context_call(ZxRuntime *, ZxValue context, ZxValue callback, const ZxValue *args,
-                    size_t count, ZxValue *result);
+int zx_context_call(ZxRuntime *, ZxValue context, ZxValue callback,
+                    const ZxValue *args, size_t count, ZxValue *result);
 #ifndef ZX_NO_ASYNC
 extern const ZxClass zx_promise_class;
 ZxValue zx_promise_combine(ZxRuntime *, int, ZxValue);
@@ -701,15 +726,16 @@ int zx_intrinsic_promise_constructor(ZxRuntime *, ZxValue);
 int zx_promise_resolver(ZxRuntime *, ZxValue);
 int zx_promise_thenable(ZxRuntime *, ZxValue value, ZxValue *then);
 #endif
-ZxValue zx_call_receiver(ZxRuntime *, ZxValue fn, ZxValue receiver, const ZxValue *,
-                         size_t);
+ZxValue zx_call_receiver(ZxRuntime *, ZxValue fn, ZxValue receiver,
+                         const ZxValue *, size_t);
 
 static inline int zx_is_promise(ZxValue value) {
 #ifdef ZX_NO_ASYNC
   (void)value;
   return 0;
 #else
-  return value.type == ZX_USERDATA && value.heap->userdata_class == &zx_promise_class;
+  return value.type == ZX_USERDATA &&
+         value.heap->userdata_class == &zx_promise_class;
 #endif
 }
 
@@ -719,8 +745,20 @@ int zx_promise_settled(ZxValue);
 ZxValue zx_promise_value(ZxValue);
 int zx_promise_rejected(ZxValue);
 int zx_promise_notify_unhandled(ZxValue);
-ZxValue zx_async_start(ZxRuntime *, ZxValue fn, const ZxValue *args, size_t count);
-ZxValue zx_async_call(ZxRuntime *, ZxValue fn, const ZxValue *args, size_t count);
+ZxValue zx_async_start(ZxRuntime *, ZxValue fn, const ZxValue *args,
+                       size_t count);
+ZxValue zx_async_call(ZxRuntime *, ZxValue fn, const ZxValue *args,
+                      size_t count);
+/* Awaitables without any language's rules: AWAITABLE_NEW and the operations
+   after it. Settling takes exactly this value; 0 when already settled. */
+int zx_awaitable_settle(ZxRuntime *, ZxValue awaitable, ZxValue value,
+                        int failed);
+void zx_awaitable_react(ZxRuntime *, ZxValue awaitable, ZxValue done,
+                        ZxValue failed, ZxValue state);
+void zx_awaitable_parent_set(ZxRuntime *, ZxValue parent);
+/* The parent that the running code sees, or void without a setting. */
+ZxValue zx_awaitable_parent(ZxRuntime *);
+void zx_task_finish(ZxRuntime *, ZxValue function);
 #ifdef ZX_NO_ASYNC
 ZxValue zx_await_unavailable(ZxRuntime *, ZxValue value);
 #else
@@ -728,8 +766,8 @@ ZxValue zx_await(ZxRuntime *, ZxValue value);
 #endif
 ZxValue zx_closure_body_call(ZxRuntime *, ZxValue fn, const ZxValue *args,
                              size_t count);
-int zx_protected_body_call(ZxRuntime *, ZxValue fn, const ZxValue *args, size_t count,
-                           ZxValue *result);
+int zx_protected_body_call(ZxRuntime *, ZxValue fn, const ZxValue *args,
+                           size_t count, ZxValue *result);
 
 double zx_async_time(void);
 double zx_async_delay_ms(ZxRuntime *, double host_delay);
@@ -752,7 +790,8 @@ void zx_async_dispose(ZxRuntime *);
 /* Spread lowering helpers; entries carry their kind in a leading number. */
 ZxValue zx_spread_array(ZxRuntime *, const ZxValue *entries, size_t count);
 ZxValue zx_spread_object(ZxRuntime *, const ZxValue *entries, size_t count);
-ZxValue zx_call_spread(ZxRuntime *, ZxValue fn, const ZxValue *entries, size_t count);
+ZxValue zx_call_spread(ZxRuntime *, ZxValue fn, const ZxValue *entries,
+                       size_t count);
 ZxValue zx_method_spread(ZxRuntime *, ZxValue object, ZxValue name,
                          const ZxValue *entries, size_t count);
 void zx_promise_then(ZxRuntime *, ZxValue promise,
@@ -763,5 +802,6 @@ int zx_try_result(ZxValue array, ZxValue *value);
    [tag, value, mark] array: 0 normal body value, 1 uncaught error after the
    finisher, 5 caught value; transfer tags 2 return, 3 break and 4 continue
    cross the try boundary through the same protocol. */
-ZxValue zx_try_call(ZxRuntime *, ZxValue body, ZxValue catcher, ZxValue finisher);
+ZxValue zx_try_call(ZxRuntime *, ZxValue body, ZxValue catcher,
+                    ZxValue finisher);
 #endif
