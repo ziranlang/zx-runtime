@@ -526,8 +526,21 @@ int zx_copy_state(ZxRuntime *r, ZxValue source, ZxValue copy) {
 }
 
 /* STATE_SET (object, key, name, value). The key is compared by identity, so
- * only the module that made it can read or replace the state. */
+ * only the module that made it can read or replace the state. With a parent and
+ * no object, the result is a new object: nothing refers to it yet, so it needs
+ * none of the checks for changing a parent. */
 static ZxValue state_set(ZxRuntime *r, const ZxValue *args, size_t n) {
+  if (n == STATE_LENGTH + 2 && args[0].type == ZX_VOID && args[1].type == ZX_OBJECT &&
+      args[2].type == ZX_STRING && proxy_object(args[4])) {
+    ZxValue made = zx_object(r, NULL, NULL, 0);
+    ZxRoots roots = {r->roots, &made, 1};
+    r->roots = &roots;
+    ObjectIndex *info = object_info(r, made);
+    info->prototype = args[4];
+    info->state = zx_array(r, args + 1, STATE_LENGTH);
+    r->roots = roots.parent;
+    return made;
+  }
   if (n != STATE_LENGTH + 1 || args[0].type != ZX_OBJECT || args[1].type != ZX_OBJECT ||
       args[2].type != ZX_STRING) {
     zx_error("a hidden state requires an ordinary object, a key object and a name");
