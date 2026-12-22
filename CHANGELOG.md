@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `BOXED_VALUE`, `KEY_DESCRIPTION` and `DIGITS` read a wrapped value, a unique key's description and a big integer's digits. The runner keeps no `Boolean`, `Symbol` or `BigInt` method except `BigInt.prototype.toLocaleString`.
 - `zx_async_stuck` tells a host that nothing in the program can continue its waiting bodies; `zx_async_check_root` ends such a program with an error.
 - A refused image says what to do: update the app or build it again. The exact fault follows.
 - `STATE_SET` can make an object with a parent and a state, much faster than three calls.
