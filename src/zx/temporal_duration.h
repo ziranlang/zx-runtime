@@ -1,5 +1,7 @@
 /* Duration balances the time fields only. Retain the calendar components for
  * serialization and for totals relative to a particular ISO calendar date. */
+#include "../numeric_text.h"
+
 typedef struct {
   double fields[10];
 } TemporalDuration;
@@ -433,7 +435,7 @@ static double duration_divide(ZxRuntime *r, ZxValue ns, int64_t divisor) {
     remainder %= divisor;
   }
   text[used] = 0;
-  return strtod(text, NULL);
+  return ascii_strtod(text, NULL);
 }
 
 static ZxValue duration_total(ZxRuntime *r, const TemporalDuration *d,

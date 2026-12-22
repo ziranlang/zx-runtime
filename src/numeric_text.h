@@ -1,6 +1,7 @@
 #ifndef ZIRAN_NUMERIC_TEXT_H
 #define ZIRAN_NUMERIC_TEXT_H
 #include <locale.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -96,6 +97,21 @@ static inline long double ascii_strtold(const char *s, char **end) {
   long double value = strtold(s, end);
   numeric_locale_leave(locale);
   return value;
+}
+
+/* snprintf for text that programs read, such as CSS and JSON. */
+#if defined(__GNUC__)
+__attribute__((format(printf, 3, 4)))
+#endif
+static inline int
+ascii_snprintf(char *text, size_t capacity, const char *format, ...) {
+  va_list arguments;
+  va_start(arguments, format);
+  NumericLocale locale = numeric_locale_enter();
+  int length = vsnprintf(text, capacity, format, arguments);
+  numeric_locale_leave(locale);
+  va_end(arguments);
+  return length;
 }
 
 static inline void ascii_shortest_double(double value, char *text, size_t capacity) {
