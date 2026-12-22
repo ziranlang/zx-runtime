@@ -10,6 +10,7 @@
 - Frontend callbacks belong to each runtime through `runtime->frontend`, which native ABI checks include.
 - Builtin slots 139–141 are retired without renumbering.
 - A function body is checked on its first call even when a launch record trusts the image.
+- A function refused on its first call stays refused, on every thread; a second call could write outside its memory.
 - Images list linked namespace exports in UTF-16 order; rebuild JavaScript images with the matching compiler.
 - Obsolete features, alternate encodings, malformed framing and `convert` mode 9 are rejected.
 - Loading allocates less, and ordinary array reads, writes and numeric table scans are faster.

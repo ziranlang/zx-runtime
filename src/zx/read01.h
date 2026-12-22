@@ -1563,7 +1563,8 @@ static void resolve_call01(Reader *in, ZxProgram *p, ZxInstruction *op,
   /* Keep the owner's trivial accessors as single register operations. A
      resident image may not have decoded the target yet; its body resolves
      without the inline, which the accessor shape preserves anyway. */
-  const ZxInstruction *body = target->code;
+  const ZxInstruction *body =
+      __atomic_load_n(&target->body, __ATOMIC_ACQUIRE) ? NULL : target->code;
   if (!n && body && s->result == ZX01_DYN && target->length == 2 &&
       body[0].op == ZX_OP_GLOBAL_GET && body[1].op == ZX_OP_RETURN &&
       body[0].args[0] == body[1].args[0]) {
@@ -1670,7 +1671,12 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
      callee still undecoded keeps this one non-scalar until both exist. */
   for (uint32_t j = 0; f->types && j < f->length; j++) {
     const ZxInstruction *op = &f->code[j];
-    if (op->op == ZX_OP_DIRECT && !p->functions[op->args[1]].types) {
+    if (op->op != ZX_OP_DIRECT) {
+      continue;
+    }
+    const ZxFunction *target = &p->functions[op->args[1]];
+    int decoded = target == f || !__atomic_load_n(&target->body, __ATOMIC_ACQUIRE);
+    if (!decoded || !target->types) {
       free(f->types);
       f->types = NULL;
     }
