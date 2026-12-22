@@ -191,7 +191,7 @@ static ZxValue *array_values_state(ZxRuntime *r, ZxValue next, ZxValue iterator)
     return NULL;
   }
   ZxValue *state = info->iterator_state->items;
-  if (state[0].type != ZX_ARRAY || !named(state[2], "values")) {
+  if (state[0].type != ZX_ARRAY || state[2].number != CORE_ARRAY_VALUES) {
     return NULL;
   }
   return state;

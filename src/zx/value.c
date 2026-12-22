@@ -993,30 +993,10 @@ static ZxValue sequence_member(ZxRuntime *r, int kind, ZxValue receiver, ZxValue
   return zx_native_closure(r, bound_sequence_call, capture, 3);
 }
 
-static const char *const array_method_names[] = {
-    "keys",     "values",        "entries", "at",       "slice",      "includes",
-    "indexOf",  "lastIndexOf",   "find",    "findLast", "findIndex",  "findLastIndex",
-    "every",    "some",          "filter",  "forEach",  "map",        "flatMap",
-    "reduce",   "reduceRight",   "flat",    "concat",   "with",       "toReversed",
-    "toSorted", "toSpliced",     "pop",     "shift",    "push",       "unshift",
-    "splice",   "reverse",       "sort",    "fill",     "copyWithin", "join",
-    "toString", "toLocaleString"};
-
 #include "methods.h"
 
 static int sequence_method_name(const ZxRuntime *r, int type, ZxValue key) {
-  if (type == ZX_NUMBER || type == ZX_STRING) {
-    return method_find(r, method_kind(type), key) != NULL;
-  }
-  if (type == ZX_ARRAY) {
-    for (size_t i = 0; i < sizeof array_method_names / sizeof *array_method_names;
-         i++) {
-      if (named(key, array_method_names[i])) {
-        return 1;
-      }
-    }
-  }
-  return 0;
+  return method_find(r, method_kind(type), key) != NULL;
 }
 
 enum { ZX_NULL_PROTOTYPE = 2, ZX_TEMPLATE_ARRAY = 3 };
@@ -1061,6 +1041,18 @@ static int method_intrinsic(ZxRuntime *r, ZxValue method, const ZxMethodEntry *e
          equal(method.heap->items[1], entry->name);
 }
 
+/* Whether the prototype still has the method where it was published. */
+static int method_in_place(ZxRuntime *r, const ZxMethodEntry *entry) {
+  if (r->prototypes.type != ZX_OBJECT) {
+    return 1;
+  }
+  if (entry->prototypes == r->prototypes.heap) {
+    return entry->slot < entry->fields->length &&
+           method_intrinsic(r, entry->fields->items[entry->slot], entry);
+  }
+  return known_prototype(r, method_owners[entry->core / CORE_KIND]).type == ZX_VOID;
+}
+
 /* Keep the receiver through the entire static inheritance chain. The holder
  * supplies the descriptor, while a getter observes the original receiver. */
 static ZxValue function_get_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue receiver) {
@@ -1090,12 +1082,6 @@ static ZxValue function_get_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rec
 /* Materialize the shared intrinsic on first access, even when a method is
  * read before Array.prototype itself. Deleted methods stay deleted. */
 static void ensure_array_member(ZxRuntime *r, ZxValue key) {
-  /* The names of array methods start with a small letter, and none is longer
-     than toLocaleString. */
-  if (key.type == ZX_STRING && (!key.heap->length || key.heap->length > 14 ||
-                                key.heap->text[0] < 'a' || key.heap->text[0] > 'z')) {
-    return;
-  }
   if (known_prototype(r, "Array").type == ZX_VOID &&
       (sequence_method_name(r, ZX_ARRAY, key) || named(key, "constructor") ||
        (zx_is_symbol(key) && equal(key, well_known_key(r, "iterator"))))) {
@@ -1306,10 +1292,13 @@ int zx_has(ZxRuntime *r, ZxValue v, ZxValue key) {
     }
   }
   if (v.type == ZX_ARRAY) {
+    size_t index;
+    if (key.type != ZX_NUMBER || !array_key(key, &index)) {
+      key = property_key(r, key);
+    }
     if (named(key, "length")) {
       return 1;
     }
-    size_t index;
     if (array_key(key, &index)) {
       if (array_own_index(r, v, index)) {
         return 1;
@@ -3438,9 +3427,9 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
                   size_t n) {
   const ZxMethodEntry *entry = method_find(r, method_kind(v.type), name);
   if (entry) {
-    ZxValue prototype = known_prototype(r, method_owners[entry->core / CORE_KIND]);
-    if (prototype.type != ZX_VOID) {
-      ZxValue method = read_record_as(r, prototype, name, v);
+    if ((v.type == ZX_ARRAY && (v.heap->data || v.heap->array_prototype)) ||
+        !method_in_place(r, entry)) {
+      ZxValue method = zx_get(r, v, name);
       if (!method_intrinsic(r, method, entry)) {
         return invoke_with_receiver(r, method, v, args, n);
       }
@@ -3460,15 +3449,6 @@ static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
     }
     return view_intrinsic(r, v, name, args, n);
   }
-  if (v.type == ZX_ARRAY) {
-    if (v.heap->data || v.heap->array_prototype || r->prototypes.type == ZX_OBJECT) {
-      ZxValue method = zx_get(r, v, name);
-      if (!array_intrinsic(r, method, name)) {
-        return invoke_with_receiver(r, method, v, args, n);
-      }
-    }
-    return array_method(r, v, name, args, n);
-  }
   if (named(name, "toString") && !n) {
     return zx_text(r, v);
   }
@@ -3482,9 +3462,9 @@ static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
     }
     return invoke_with_receiver(r, method, v, args, n);
   }
-  if (v.type == ZX_OBJECT || v.type == ZX_NUMBER || v.type == ZX_BOOLEAN ||
-      v.type == ZX_STRING || v.type == ZX_USERDATA || v.type == ZX_PROMISE ||
-      v.type == ZX_FUNCTION) {
+  if (v.type == ZX_OBJECT || v.type == ZX_ARRAY || v.type == ZX_NUMBER ||
+      v.type == ZX_BOOLEAN || v.type == ZX_STRING || v.type == ZX_USERDATA ||
+      v.type == ZX_PROMISE || v.type == ZX_FUNCTION) {
     ZxValue method = zx_get(r, v, name);
     if (method.type == ZX_FUNCTION && !sequence_method_name(r, v.type, name)) {
       return invoke_with_receiver(r, method, v, args, n);

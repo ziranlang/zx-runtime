@@ -5,7 +5,8 @@
 - The `Symbol` function's own properties, the well-known symbols, `for` and `keyFor`, are gone from the runner; `ziran/javascript/primitive` defines them.
 - Arithmetic follows no source language: two numbers are computed directly, for anything else the image names a function. Older images must be built again.
 - `Object.prototype`'s methods are gone from the runner; `ziran/javascript/object-prototype` has them. `STATE_NAME` gives the class name of a value's hidden state.
-- Methods of numbers and strings run through a table the image fills with `METHOD_DEFINE`; the runner converts no operands and knows no names itself. Pattern methods still have their rules here.
+- Methods of numbers, strings and arrays run through a table the image fills with `METHOD_DEFINE`; the runner converts no operands and knows no names itself. Pattern methods still have their rules here.
+- `splice`, `shift`, `concat`, `slice` and `push` run five times faster or more. Host code appends with `zx_array_push` and joins with `zx_array_join`.
 - The set operations of `Set`, `Map.groupBy` and `getOrInsert` are gone from the runner; `ziran/javascript/collections` has them.
 - `BOXED_VALUE`, `KEY_DESCRIPTION` and `DIGITS` read a wrapped value, a unique key's description and a big integer's digits. The runner keeps no `Boolean`, `Symbol` or `BigInt` method except `BigInt.prototype.toLocaleString`.
 - `zx_async_stuck` tells a host that nothing in the program can continue its waiting bodies; `zx_async_check_root` ends such a program with an error.

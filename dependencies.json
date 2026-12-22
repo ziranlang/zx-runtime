@@ -93,22 +93,22 @@
     }
   },
   "zx-spec": {
-    "commit": "3d7a064ff2131092871afaf6302fb8113c42acf3",
+    "commit": "0e002dc830e9c8eaa7c7e227665e6cf86c2827b0",
     "files": {
       "LICENSE": "65f6a112e0ae20e040ec94b1a578c0cffb9aadb4c4b7aad2ceb9c14f3143cab7",
       "Makefile": "7bfce09ceab78a568ab8a499b6192c5d199114d289761348819ef176f76ac02c",
-      "docs/image.md": "46f9054e7422fa069cf0925791e2b9c2b1a040c1cae639d1ce79ae8ae05820a4",
-      "src/builtin_ids.h": "43d17d517fe0752c943908386e0f22035a7cea16203e94acf92a3e68a4ddd89d",
+      "docs/image.md": "c74d7b99932e27d415973c87e22d778c1585a6fe19aa4ddc590a4bab97a4d9b6",
+      "src/builtin_ids.h": "b98efecbfe15d59aa123f9e1f7dd5dfaece6acdc4d7dca263f9f2a1daabee540",
       "src/capabilities.h": "6881e56032e2a4ebd8eebdbfa4788efe40b0130d094b7a2e8c8a50f2e0e3cd73",
       "src/descriptors.h": "60cc2dfd44b00834a437ecf24e8ddc4a947a45794ca02a837ef4433d9e2eb785",
-      "src/intrinsics01.h": "d6b8b628aa30d7f80b842356464428888492e61d203f5329769e2b9d3afa6712",
+      "src/intrinsics01.h": "65ae172dc6bfc92b3624f5d655b6dae6e90cfb8c899e79037505a253c51f7581",
       "src/signatures.h": "d4271cd996dc82813325c2a70d9c8b53fa6941e27d4f098056a54ceefcdce0b6",
       "src/ssa.h": "ba12c89d2b0c9f3dc316a4fd0190d0c9d2c69c5b314a3b9aed1caf0be937e399",
       "src/wire.h": "0e9aafe7b9556e9578b0219cc9493bb9e2a9cdd84d8f0de29c4750fd86df4ae2",
       "tests/capability_fixtures.py": "0aa4e8cb15c9d8355ad68d881c106a06687219b3e81cbf21f0a7118d9f0613b1",
       "tests/conformance.py": "e4455027a341f14bcbecb79ae37d3714d6202b32053332d44423adeb7e52ffdf",
       "tests/descriptor_fixtures.py": "43f98118397b1f4592b8b78ed0fb4c4866b23da415823db2abd162cc024d855a",
-      "tests/intrinsic_fixtures.py": "21d7f34a11133fd11e56cdf3673ebe85dec99c61217b94b161f0e115d0c28ac1",
+      "tests/intrinsic_fixtures.py": "d535d625176cb30a14620bc282dc6b78afb9b4aa59ecb94360cc54df7dc47b1e",
       "tests/memory_operand_fixtures.py": "a63f08b6ad9e926cf3c79e15c4b511373d2986ae540379f4bab6938b3697af44",
       "tests/metadata_fixtures.py": "f4d6dc9a19a1c6aa9b780e34fb302d6118dca3c9d39ee59b93a77d39254e413e",
       "tests/run.py": "56753ca28a55af6a3e117dd74cf8cbd4ae86f1a201b49b63fbc76102183bc3c8",
@@ -116,7 +116,7 @@
       "tests/signature_fixtures.py": "cf3878e1459b6dd56a3fbb4263dbe219a0b5d44094fcf2fa9a9558061b5395fc",
       "tests/ssa.c": "42bed640db37a68c919ab39a2d468693db77676642f95cd47b0199804489e6c7",
       "tests/ssa_fixtures.py": "5674601d860838e9a4f515de57cec46a64bc8b701f1dd7f2132d8feea22db212",
-      "tests/wire-framing.c": "f5a73ed9aa22a71b8a36f716e2a1db6c0aa8b04da8aff234eb9772bc1585f979"
+      "tests/wire-framing.c": "6cf0dec37ee0b07797fcf6c60c29c8d3ae3a3b4c29a9cc6163fbc9851d6990ad"
     }
   }
 }
