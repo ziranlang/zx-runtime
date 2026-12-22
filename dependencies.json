@@ -93,7 +93,7 @@
     }
   },
   "zx-spec": {
-    "commit": "480f35a2c24cbc4681f23f33970a6e2c16c6b7a9",
+    "commit": "1596e017ce7f7c54827b11532766694fcc956fc1",
     "files": {
       "LICENSE": "65f6a112e0ae20e040ec94b1a578c0cffb9aadb4c4b7aad2ceb9c14f3143cab7",
       "Makefile": "7bfce09ceab78a568ab8a499b6192c5d199114d289761348819ef176f76ac02c",

@@ -91,14 +91,55 @@ enum {
   CORE_VIEW_HEX,
   CORE_VIEW_FROM_BASE64,
   CORE_VIEW_FROM_HEX,
-  CORE_KINDS = 4
+  /* Keyed tables. An image names each operation once, and the runner registers it for
+   * those of the six classes that have it, each of which has CORE_KIND numbers. */
+  CORE_TABLE = 4 * CORE_KIND,
+  CORE_TABLE_GET = CORE_TABLE,
+  CORE_TABLE_SET,
+  CORE_TABLE_ADD,
+  CORE_TABLE_HAS,
+  CORE_TABLE_DELETE,
+  CORE_TABLE_CLEAR,
+  CORE_TABLE_SIZE, /* An accessor, unlike all others. */
+  CORE_TABLE_EACH,
+  CORE_TABLE_KEYS,
+  CORE_TABLE_VALUES,
+  CORE_TABLE_ENTRIES,
+  CORE_TABLE_DEREF,
+  CORE_TABLE_REGISTER,
+  CORE_TABLE_UNREGISTER,
+  /* No method: fills a new table where that takes the source language's rules. */
+  CORE_TABLE_FILL,
+  CORE_KINDS = 4 + 6
 };
 
-static const char *const method_owners[] = {"Number", "String", "Array", "TypedArray"};
+static const char *const method_owners[] = {
+    "Number", "String",  "Array",   "TypedArray", "Map",
+    "Set",    "WeakMap", "WeakSet", "WeakRef",    "FinalizationRegistry"};
 static const int method_types[] = {ZX_NUMBER, ZX_STRING, ZX_ARRAY, ZX_USERDATA};
 
+enum {
+  TABLE_MAP = 1,
+  TABLE_SET = 2,
+  TABLE_WEAK_MAP = 4,
+  TABLE_WEAK_SET = 8,
+  TABLE_REFERENCE = 16,
+  TABLE_REGISTRY = 32,
+  TABLE_MAPS = TABLE_MAP | TABLE_WEAK_MAP,
+  TABLE_SETS = TABLE_SET | TABLE_WEAK_SET,
+  TABLE_ANY = TABLE_MAPS | TABLE_SETS,
+  TABLE_LISTS = TABLE_MAP | TABLE_SET
+};
+
+/* The classes that have each operation of keyed tables. */
+static const unsigned char table_classes[] = {
+    TABLE_MAPS,  TABLE_MAPS,      TABLE_SETS,     TABLE_ANY,     TABLE_ANY,
+    TABLE_LISTS, TABLE_LISTS,     TABLE_LISTS,    TABLE_LISTS,   TABLE_LISTS,
+    TABLE_LISTS, TABLE_REFERENCE, TABLE_REGISTRY, TABLE_REGISTRY};
+
 static const char *method_owner(unsigned core) {
-  return core >= CORE_VIEW_BASE64 ? "Uint8Array" : method_owners[core / CORE_KIND];
+  return core >= CORE_VIEW_BASE64 && core < CORE_TABLE ? "Uint8Array"
+                                                      : method_owners[core / CORE_KIND];
 }
 
 /* PROTOTYPES tells in which realm FIELDS holds the method at SLOT. */
@@ -120,6 +161,7 @@ static int array_core(ZxRuntime *, unsigned, ZxValue, const ZxValue *, size_t,
 static int view_core(ZxRuntime *, unsigned, ZxValue, const ZxValue *, size_t,
                      ZxValue *);
 static int typed_array_object(ZxValue);
+static ZxValue table_core(ZxRuntime *, unsigned, ZxValue, const ZxValue *, size_t);
 static ZxValue array_iterator(ZxRuntime *, unsigned, ZxValue);
 static ZxValue array_text(ZxRuntime *, ZxValue);
 static int text_pattern(ZxRuntime *, unsigned, ZxValue, ZxValue, const ZxValue *,
@@ -134,7 +176,11 @@ static int method_kind(int type) {
 }
 
 static int value_kind(ZxValue v) {
-  return v.type == ZX_USERDATA && !typed_array_object(v) ? -1 : method_kind(v.type);
+  if (v.type != ZX_USERDATA || typed_array_object(v)) {
+    return method_kind(v.type);
+  }
+  int table = zx_collection_kind(v);
+  return table ? CORE_TABLE / CORE_KIND + table - ZX_BUILTIN_MAP : -1;
 }
 
 /* Images register a few names, so a short probe from the hash finds one. */
@@ -186,11 +232,35 @@ static int view_shares(unsigned core) {
          (core < CORE_ARRAY_TO_SPLICED || core > CORE_ARRAY_SPLICE);
 }
 
+static void table_register(ZxRuntime *r, unsigned core, ZxValue name, unsigned length,
+                           ZxValue other) {
+  unsigned operation = core - CORE_TABLE;
+  if (core == CORE_TABLE_FILL) {
+    r->table_fill = other;
+    return;
+  }
+  if (operation >= sizeof table_classes) {
+    zx_error("METHOD_DEFINE names an unknown core operation");
+  }
+  for (unsigned i = 0; i < CORE_KINDS - CORE_TABLE / CORE_KIND; i++) {
+    if (table_classes[operation] >> i & 1) {
+      ZxMethodEntry *entry = method_add(r, (int)(CORE_TABLE / CORE_KIND + i), name);
+      entry->core = core + i * CORE_KIND;
+      entry->length = length;
+      if (core == CORE_TABLE_SET || core == CORE_TABLE_ADD) {
+        r->table_adders[core == CORE_TABLE_ADD] = entry->name;
+      }
+      method_publish(r, entry);
+    }
+  }
+}
+
 static void method_register(ZxRuntime *r, unsigned core, ZxValue name, unsigned length,
                             ZxValue other) {
   int kind = (int)(core / CORE_KIND);
-  if (kind >= CORE_KINDS) {
-    zx_error("METHOD_DEFINE names an unknown core operation");
+  if (core >= CORE_TABLE) {
+    table_register(r, core, name, length, other);
+    return;
   }
   ZxMethodEntry *entry = method_add(r, kind, name);
   entry->core = core;
@@ -231,7 +301,7 @@ static ZxValue method_define(ZxRuntime *r, const ZxValue *args, size_t n) {
   for (size_t i = 0; i + 4 <= n; i += 4) {
     double core = args[i].type == ZX_NUMBER ? args[i].number : -1;
     double length = args[i + 2].type == ZX_NUMBER ? args[i + 2].number : -1;
-    if (!(core >= 0 && core < CORE_KINDS * CORE_KIND) || core != trunc(core) ||
+    if (!(core >= 0 && core < CORE_TABLE + CORE_KIND) || core != trunc(core) ||
         args[i + 1].type != ZX_STRING || !(length >= 0 && length < 256)) {
       zx_error("METHOD_DEFINE takes a core number, a name, a length and a function");
     }
@@ -247,6 +317,7 @@ static void methods_mark(const ZxRuntime *r, void (*mark)(ZxValue)) {
       mark(r->methods[i].other);
     }
   }
+  mark(r->table_fill);
 }
 
 /* The text of a number: shortest or in a radix, or with a given number of
@@ -285,6 +356,9 @@ static ZxValue method_apply(ZxRuntime *r, const ZxMethodEntry *entry, ZxValue re
                             const ZxValue *args, size_t n) {
   ZxValue out = zx_void();
   int kind = (int)(entry->core / CORE_KIND);
+  if (kind >= CORE_TABLE / CORE_KIND) {
+    return table_core(r, entry->core, receiver, args, n);
+  }
   if (kind == CORE_VIEW / CORE_KIND) {
     if (typed_array_object(receiver) &&
         view_core(r, entry->core, receiver, args, n, &out)) {
@@ -319,7 +393,7 @@ static ZxValue method_apply(ZxRuntime *r, const ZxMethodEntry *entry, ZxValue re
   ZxRoots roots = {r->roots, operands, 3};
   r->roots = &roots;
   operands[1] = zx_array(r, args, n);
-  operands[2] = sequence_member(r, method_types[kind], zx_void(), entry->name);
+  operands[2] = sequence_member(r, kind, zx_void(), entry->name);
   out = zx_call(r, entry->other, operands, 3);
   r->roots = roots.parent;
   return out;

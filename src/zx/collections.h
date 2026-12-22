@@ -51,15 +51,14 @@ static const ZxClass collection_classes[] = {
     {"FinalizationRegistry", collection_free, collection_trace}};
 
 int zx_collection_kind(ZxValue value) {
-  if (value.type == ZX_USERDATA) {
-    for (size_t i = 0; i < sizeof collection_classes / sizeof *collection_classes;
-         i++) {
-      if (value.heap->userdata_class == &collection_classes[i]) {
-        return ZX_BUILTIN_MAP + (int)i;
-      }
-    }
+  if (value.type != ZX_USERDATA) {
+    return 0;
   }
-  return 0;
+  uintptr_t offset =
+      (uintptr_t)value.heap->userdata_class - (uintptr_t)collection_classes;
+  return offset < sizeof collection_classes
+             ? ZX_BUILTIN_MAP + (int)(offset / sizeof *collection_classes)
+             : 0;
 }
 
 ZxValue zx_collection_new(ZxRuntime *r, int kind) {
@@ -337,229 +336,221 @@ static ZxValue collection_advance(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   if (more) {
     state[1] = zx_number(cursor);
     ZxValue pair[] = {key, value};
-    item = named(state[2], "keys")     ? key
-           : named(state[2], "values") ? value
-                                       : zx_array(r, pair, 2);
+    item = state[2].number == CORE_TABLE_KEYS     ? key
+           : state[2].number == CORE_TABLE_VALUES ? value
+                                                  : zx_array(r, pair, 2);
   } else {
     state[0] = zx_void();
   }
   return iterator_step(r, !more, item);
 }
 
-static ZxValue collection_iterator(ZxRuntime *r, ZxValue source, ZxValue mode) {
-  ZxValue captures[] = {source, zx_number(0), mode};
+/* CORE is the operation that gives keys, values or pairs of both. */
+static ZxValue collection_iterator(ZxRuntime *r, ZxValue source, unsigned core) {
+  ZxValue captures[] = {source, zx_number(0), zx_number(core)};
   int kind = zx_collection_kind(source) == ZX_BUILTIN_MAP ? ITER_MAP : ITER_SET;
   return iterator_object(r, kind,
                          zx_native_closure(r, collection_advance, captures, 3));
 }
 
 static int iterator_read(ZxRuntime *, ZxValue, ZxValue *);
+static void methods_publish(ZxRuntime *, const char *, ZxValue);
 
-static ZxValue collection_method(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                 size_t count) {
-  return collection_dispatch(r, fn, zx_void(), args, count);
+/* Whether something can have replaced the method ENTRY of this table. */
+static int table_overrides(ZxValue table, const ZxMethodEntry *entry) {
+  return table.heap->items[2].type != ZX_VOID ||
+         table.heap->items[1].type != ZX_OBJECT ||
+         table.heap->items[1].heap != entry->fields;
 }
 
-/* Resolve an own data method without allocation, accessors or prototype walks.
-   Prototype methods carry descriptors for their standard attributes, so the
-   stricter descriptor-free record guard is insufficient here. */
+/* Check the method without allocation, accessors or prototype walks. */
 int zx_trace_map_method(ZxRuntime *r, ZxValue receiver, ZxValue key, int write) {
-  if (r->depth >= 504 || zx_collection_kind(receiver) != ZX_BUILTIN_MAP ||
-      receiver.heap->items[2].type != ZX_VOID || !named(key, write ? "set" : "get")) {
+  if (r->depth >= 504 || zx_collection_kind(receiver) != ZX_BUILTIN_MAP) {
     return 0;
   }
-  ZxValue prototype = receiver.heap->items[1];
-  if (prototype.type != ZX_OBJECT) {
-    return 0;
-  }
-  const ObjectIndex *info = prototype.heap->data;
-  if (info && info->descriptors.type != ZX_VOID) {
-    if (info->descriptors.type != ZX_OBJECT) {
-      return 0;
-    }
-    const ObjectIndex *states = info->descriptors.heap->data;
-    if (states && states->descriptors.type != ZX_VOID) {
-      return 0;
-    }
-    const ZxValue *state = zx_plain_field(info->descriptors, key);
-    if (state && (state->type != ZX_ARRAY || state->heap->length != 3 ||
-                  state->heap->items[0].type != ZX_NUMBER ||
-                  ((int)state->heap->items[0].number & PROP_ACCESSOR))) {
-      return 0;
-    }
-  }
-  for (size_t i = 0; i < prototype.heap->length; ++i) {
-    if (!equal(prototype.heap->keys[i], key)) {
-      continue;
-    }
-    ZxValue method = prototype.heap->items[i];
-    return native_function_is(r, method, collection_method) &&
-           method.heap->length == 2 && method.heap->items[0].type == ZX_NUMBER &&
-           method.heap->items[0].number == ZX_BUILTIN_MAP &&
-           equal(method.heap->items[1], key);
-  }
-  return 0;
+  const ZxMethodEntry *entry = method_find(r, CORE_TABLE / CORE_KIND, key);
+  return entry && entry->core == (write ? CORE_TABLE_SET : CORE_TABLE_GET) &&
+         !table_overrides(receiver, entry) && method_in_place(r, entry);
 }
 
-static ZxValue collection_dispatch(ZxRuntime *r, ZxValue fn, ZxValue receiver,
-                                   const ZxValue *args, size_t count) {
-  if (zx_collection_kind(receiver) != (int)fn.heap->items[0].number) {
+static ZxValue table_put(ZxRuntime *r, ZxValue table, ZxValue key, ZxValue value) {
+  if (((Collection *)table.heap->data)->kind >= ZX_BUILTIN_WEAK_MAP && !weak_key(key)) {
+    property_error(r, "invalid weak collection key");
+  }
+  zx_collection_insert(table, key, value);
+  return table;
+}
+
+static void table_watch(ZxRuntime *r, Collection *c, const ZxValue *args, size_t n) {
+  ZxValue key = n ? args[0] : zx_void(), value = n > 1 ? args[1] : zx_void();
+  ZxValue token = n > 2 ? args[2] : zx_void();
+  if (!weak_key(key) || equal(key, value) ||
+      (token.type != ZX_VOID && !weak_key(token))) {
+    property_error(r, "invalid finalization registration");
+  }
+  collection_append(c, key, value, token);
+}
+
+static int table_unwatch(ZxRuntime *r, Collection *c, ZxValue token) {
+  if (!weak_key(token)) {
+    property_error(r, "invalid unregister token");
+  }
+  size_t before = c->size;
+  for (size_t i = 0; i < c->used; i++) {
+    CollectionEntry *e = &c->entries[i];
+    if (e->live && equal(e->token, token)) {
+      collection_delete(c, e);
+    }
+  }
+  return before != c->size;
+}
+
+/* Calls a function with the value, the key and the table of each entry. */
+static void table_each(ZxRuntime *r, ZxValue table, const ZxValue *args, size_t n) {
+  if (!n || args[0].type != ZX_FUNCTION) {
+    property_error(r, "expected a function to call");
+  }
+  size_t cursor = 0;
+  ZxValue call[] = {zx_void(), zx_void(), table};
+  while (zx_collection_next(table, &cursor, &call[1], &call[0])) {
+    if (n > 1 && args[1].type != ZX_VOID) {
+      invoke_with_receiver(r, args[0], args[1], call, 3);
+    } else {
+      array_callback(r, args[0], call, 3);
+    }
+  }
+}
+
+/* Every class shares one body. It checks the class of the receiver supplied at the
+ * call site, also for borrowed methods. */
+static ZxValue table_core(ZxRuntime *r, unsigned core, ZxValue table,
+                          const ZxValue *args, size_t n) {
+  if (value_kind(table) != (int)(core / CORE_KIND)) {
     property_error(r, "incompatible collection receiver");
   }
-  ZxValue mode = fn.heap->items[1];
-  Collection *c = receiver.heap->data;
-  ZxValue key = count ? args[0] : zx_void(), value = count > 1 ? args[1] : zx_void();
-  if (named(mode, "size")) {
-    return zx_number(c->size);
-  }
-  if (named(mode, "register")) {
-    ZxValue token = count > 2 ? args[2] : zx_void();
-    if (!weak_key(key) || equal(key, value) ||
-        (token.type != ZX_VOID && !weak_key(token))) {
-      property_error(r, "invalid finalization registration");
+  Collection *c = table.heap->data;
+  ZxValue key = n ? args[0] : zx_void();
+  CollectionEntry *e;
+  switch (core % CORE_KIND + CORE_TABLE) {
+  case CORE_TABLE_GET:
+    e = collection_find(c, key);
+    return e ? e->value : zx_void();
+  case CORE_TABLE_SET:
+  case CORE_TABLE_ADD:
+    return table_put(r, table, key, n > 1 ? args[1] : zx_void());
+  case CORE_TABLE_HAS:
+    return zx_boolean(collection_find(c, key) != NULL);
+  case CORE_TABLE_DELETE:
+    e = collection_find(c, key);
+    if (e) {
+      collection_delete(c, e);
     }
-    collection_append(c, key, value, token);
-    return zx_void();
-  }
-  if (named(mode, "unregister")) {
-    if (!weak_key(key)) {
-      property_error(r, "invalid unregister token");
-    }
-    size_t before = c->size;
-    for (size_t i = 0; i < c->used; i++) {
-      CollectionEntry *e = &c->entries[i];
-      if (e->live && equal(e->token, key)) {
-        collection_delete(c, e);
-      }
-    }
-    return zx_boolean(before != c->size);
-  }
-  if (named(mode, "deref")) {
-    return c->size ? c->entries[0].key : zx_void();
-  }
-  if (named(mode, "entries") || named(mode, "keys") || named(mode, "values")) {
-    return collection_iterator(r, receiver, mode);
-  }
-  if (named(mode, "clear")) {
+    return zx_boolean(e != NULL);
+  case CORE_TABLE_CLEAR:
     for (size_t i = 0; i < c->used; i++) {
       if (c->entries[i].live) {
         collection_delete(c, &c->entries[i]);
       }
     }
     return zx_void();
-  }
-  if (named(mode, "forEach")) {
-    if (key.type != ZX_FUNCTION) {
-      property_error(r, "forEach requires a callback");
-    }
-    size_t cursor = 0;
-    ZxValue call[] = {zx_void(), zx_void(), receiver};
-    while (zx_collection_next(receiver, &cursor, &call[1], &call[0])) {
-      array_callback(r, key, call, 3);
-    }
+  case CORE_TABLE_SIZE:
+    return zx_number(c->size);
+  case CORE_TABLE_EACH:
+    table_each(r, table, args, n);
     return zx_void();
+  case CORE_TABLE_KEYS:
+  case CORE_TABLE_VALUES:
+  case CORE_TABLE_ENTRIES:
+    return collection_iterator(r, table, core % CORE_KIND + CORE_TABLE);
+  case CORE_TABLE_DEREF:
+    return c->size ? c->entries[0].key : zx_void();
+  case CORE_TABLE_REGISTER:
+    table_watch(r, c, args, n);
+    return zx_void();
+  default:
+    return zx_boolean(table_unwatch(r, c, key));
   }
-  if (named(mode, "add") || named(mode, "set")) {
-    if ((c->kind == ZX_BUILTIN_WEAK_MAP || c->kind == ZX_BUILTIN_WEAK_SET) &&
-        !weak_key(key)) {
-      property_error(r, "invalid weak collection key");
-    }
-    zx_collection_insert(receiver, key, value);
-    return receiver;
-  }
-  CollectionEntry *e = collection_find(c, key);
-  if (named(mode, "has")) {
-    return zx_boolean(e != NULL);
-  }
-  if (named(mode, "delete")) {
-    if (e) {
-      collection_delete(c, e);
-    }
-    return zx_boolean(e != NULL);
-  }
-  return e ? e->value : zx_void();
 }
 
-/* Methods are shared by the prototype. Each checks the internal slots of
- * the receiver supplied at the call site, including borrowed methods. */
-static void initialize_collection(ZxRuntime *r, ZxValue proto, int kind) {
-  enum {
-    MAP = 1,
-    SET = 2,
-    WEAK_MAP = 4,
-    WEAK_SET = 8,
-    REF = 16,
-    REGISTRY = 32,
-    MAPS = MAP | WEAK_MAP,
-    SETS = SET | WEAK_SET,
-    ITERABLE = MAP | SET
-  };
-
-  static const struct {
-    const char *name;
-    unsigned kinds, arity;
-  } methods[] = {
-      {"get", MAPS, 1},           {"set", MAPS, 2},           {"add", SETS, 1},
-      {"has", MAPS | SETS, 1},    {"delete", MAPS | SETS, 1}, {"clear", ITERABLE, 0},
-      {"forEach", ITERABLE, 1},   {"keys", MAP, 0},           {"values", ITERABLE, 0},
-      {"entries", ITERABLE, 0},   {"deref", REF, 0},          {"register", REGISTRY, 2},
-      {"unregister", REGISTRY, 1}};
-
-  const unsigned mask = 1u << (kind - ZX_BUILTIN_MAP);
-  const int flags = PROP_CONFIG | PROP_WRITE;
-  if (mask & ITERABLE) {
-    ZxValue key = zx_utf8(r, "size");
-    ZxValue capture[] = {zx_number(kind), key};
-    ZxValue get = zx_native_closure(r, collection_method, capture, 2);
-    ZxValue fields = function_fields(r, get, 1);
-    builtin_field(r, fields, "name", zx_utf8(r, "get size"), PROP_CONFIG);
-    builtin_field(r, fields, "length", zx_number(0), PROP_CONFIG);
-    put_field(r, proto, key, zx_void());
-    save_state(r, proto, key,
-               (PropertyState){.flags = PROP_CONFIG | PROP_ACCESSOR, .get = get});
-  }
-  for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
-    if (!(methods[i].kinds & mask)) {
-      continue;
+/* A map repeats its pairs and a set its values, also where no code names these. */
+static void table_methods(ZxRuntime *r, ZxValue proto, int kind) {
+  const char *owner = collection_classes[kind - ZX_BUILTIN_MAP].name;
+  if (kind == ZX_BUILTIN_MAP || kind == ZX_BUILTIN_SET) {
+    int set = kind == ZX_BUILTIN_SET;
+    ZxValue key = zx_utf8(r, set ? "values" : "entries");
+    ZxValue iterator = well_known_key(r, "iterator");
+    int class = CORE_TABLE / CORE_KIND + set;
+    if (!method_find(r, class, key)) {
+      method_register(r, set ? CORE_TABLE_VALUES : CORE_TABLE_ENTRIES, key, 0,
+                      zx_void());
     }
-    ZxValue capture[] = {zx_number(kind), zx_utf8(r, methods[i].name)};
-    ZxValue fn = zx_native_closure(r, collection_method, capture, 2);
-    ZxValue fields = function_fields(r, fn, 1);
-    builtin_field(r, fields, "name", capture[1], PROP_CONFIG);
-    builtin_field(r, fields, "length", zx_number(methods[i].arity), PROP_CONFIG);
-    builtin_field(r, proto, methods[i].name, fn, flags);
-    if ((mask == SET && named(capture[1], "values")) ||
-        (mask == MAP && named(capture[1], "entries"))) {
-      if (mask == SET) {
-        builtin_field(r, proto, "keys", fn, flags);
-      }
-      ZxValue key = well_known_key(r, "iterator");
-      put_field(r, proto, key, fn);
-      save_state(r, proto, key, (PropertyState){.flags = flags});
+    methods_publish(r, owner, proto);
+    ZxValue fn = raw_field(r, proto, key);
+    put_field(r, proto, iterator, fn);
+    save_state(r, proto, iterator, (PropertyState){.flags = PROP_WRITE | PROP_CONFIG});
+    ZxValue keys = zx_utf8(r, "keys");
+    if (set && own_field(r, proto, keys)) {
+      put_field(r, proto, keys, fn);
     }
+    return;
   }
+  methods_publish(r, owner, proto);
+}
+
+/* Whether adding to the new table OUT does what its class does by itself. */
+static int table_plain(ZxRuntime *r, ZxValue out, int kind, const ZxHeap *intrinsic) {
+  int set = kind == ZX_BUILTIN_SET || kind == ZX_BUILTIN_WEAK_SET;
+  ZxValue name = r->table_adders[set], proto = out.heap->items[1];
+  if (proto.type != ZX_OBJECT || proto.heap != intrinsic) {
+    return 0;
+  }
+  if (name.type != ZX_STRING) {
+    return 1; /* No code can have named it. */
+  }
+  const ZxMethodEntry *entry =
+      method_find(r, CORE_TABLE / CORE_KIND + kind - ZX_BUILTIN_MAP, name);
+  return own_field(r, proto, name) &&
+         method_intrinsic(r, raw_field(r, proto, name), entry);
+}
+
+/* Lets the source language continue. RECORD is an open iterator and ITEM what it gave,
+ * or both are nothing and the language opens SOURCE itself. */
+static ZxValue table_fill(ZxRuntime *r, ZxValue out, ZxValue source, ZxValue record,
+                          ZxValue item) {
+  if (r->table_fill.type != ZX_FUNCTION) {
+    property_error(r, record.type == ZX_VOID
+                          ? "this table's own way to add entries is not available here"
+                          : "expected an array of a key and a value");
+  }
+  int kind = zx_collection_kind(out);
+  ZxValue operands[] = {
+      out, source, record, item,
+      zx_boolean(kind == ZX_BUILTIN_MAP || kind == ZX_BUILTIN_WEAK_MAP)};
+  return zx_call(r, r->table_fill, operands, 5);
 }
 
 /* Keep the record reachable across a protected call. iterator_read marks it
  * done on a failed step, so only errors processing a yielded item close it. */
-static ZxValue collection_fill(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                               size_t n) {
+static ZxValue table_collect(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
+  (void)fn;
   (void)n;
-  int id = (int)fn.heap->items[0].number;
-  ZxValue out = args[0], method = args[1], record = args[2];
-  ZxValue item[3] = {zx_void()};
-  ZxRoots roots = {r->roots, item, 3};
+  ZxValue out = args[0], record = args[1], item = zx_void();
+  int kind = zx_collection_kind(out);
+  int pairs = kind == ZX_BUILTIN_MAP || kind == ZX_BUILTIN_WEAK_MAP;
+  ZxRoots roots = {r->roots, &item, 1};
   r->roots = &roots;
-  while (iterator_read(r, record, &item[0])) {
-    if (id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_WEAK_MAP) {
-      if (!proxy_object(item[0])) {
-        property_error(r, "expected a key-value pair");
+  while (iterator_read(r, record, &item)) {
+    if (!pairs) {
+      table_put(r, out, item, zx_void());
+    } else if (dense_array(r, item)) {
+      ZxValue pair[2] = {zx_void(), zx_void()};
+      for (size_t i = 0; i < 2 && i < item.heap->length; i++) {
+        pair[i] = zx_get(r, item, zx_number((double)i));
       }
-      item[1] = zx_get(r, item[0], zx_utf8(r, "0"));
-      item[2] = zx_get(r, item[0], zx_utf8(r, "1"));
-      invoke_with_receiver(r, method, out, item + 1, 2);
+      table_put(r, out, pair[0], pair[1]);
     } else {
-      invoke_with_receiver(r, method, out, item, 1);
+      table_fill(r, out, zx_void(), record, item);
+      break;
     }
   }
   r->roots = roots.parent;
@@ -581,13 +572,12 @@ static ZxValue collection_create(ZxRuntime *r, int id, ZxValue prototype,
   collection_input(r, id, args, n);
   ZxValue input = n ? args[0] : zx_void();
   ZxValue out = zx_collection_new(r, id);
-  /* Get the adder from the resolved newTarget prototype before iteration. */
+  const ZxHeap *intrinsic = out.heap->items[1].heap;
   if (proxy_object(prototype)) {
     out.heap->items[1] = prototype;
   }
-  Collection *c = out.heap->data;
   if (id == ZX_BUILTIN_FINALIZATION_REGISTRY) {
-    c->cleanup = input;
+    ((Collection *)out.heap->data)->cleanup = input;
     return out;
   }
   if (id == ZX_BUILTIN_WEAK_REF) {
@@ -597,22 +587,20 @@ static ZxValue collection_create(ZxRuntime *r, int id, ZxValue prototype,
   if (input.type == ZX_NULL || input.type == ZX_VOID) {
     return out;
   }
-  ZxValue live[] = {out, zx_void(), zx_void()};
-  ZxRoots roots = {r->roots, live, 3};
+  ZxValue live[] = {out, zx_void()}, result;
+  ZxRoots roots = {r->roots, live, 2};
   r->roots = &roots;
-  int map = id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_WEAK_MAP;
-  live[1] = zx_get(r, out, zx_utf8(r, map ? "set" : "add"));
-  if (live[1].type != ZX_FUNCTION) {
-    property_error(r, "collection adder is not callable");
-  }
-  live[2] = iterator_open(r, input, 1);
-  ZxValue kind = zx_number(id), result;
-  ZxValue fill = zx_native_closure(r, collection_fill, &kind, 1);
-  if (!zx_protected_call(r, fill, live, 3, &result)) {
-    close_and_throw(r, live[2], result);
+  if (!table_plain(r, out, id, intrinsic)) {
+    table_fill(r, out, input, zx_void(), zx_void());
+  } else {
+    live[1] = iterator_open(r, input, 1);
+    ZxValue collect = zx_native_closure(r, table_collect, NULL, 0);
+    if (!zx_protected_call(r, collect, live, 2, &result)) {
+      close_and_throw(r, live[1], result);
+    }
   }
   r->roots = roots.parent;
-  return result;
+  return out;
 }
 
 /* Iterate ephemerons to a fixed point: a weak map's value is reachable only

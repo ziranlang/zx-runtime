@@ -317,7 +317,7 @@ static ZxValue view_member(ZxRuntime *r, ZxValue value, ZxValue key) {
   key = iterator ? values : key;
   const ZxMethodEntry *entry = method_find(r, CORE_VIEW / CORE_KIND, key);
   if (entry && (entry->core < CORE_VIEW_BASE64 || as_view(value)->kind == ZX_TA_U8)) {
-    return sequence_member(r, ZX_USERDATA, zx_void(), key);
+    return sequence_member(r, CORE_VIEW / CORE_KIND, zx_void(), key);
   }
   ZxValue root = known_prototype(r, "Object");
   return root.type == ZX_OBJECT ? read_record_as(r, root, key, value) : zx_void();

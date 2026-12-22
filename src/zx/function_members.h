@@ -318,9 +318,6 @@ static ZxValue numeric_member(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue numeric_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *, size_t);
 static ZxValue typed_static(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue typed_create(ZxRuntime *, int, int, ZxValue, const ZxValue *, size_t);
-static ZxValue collection_method(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-static ZxValue collection_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
-                                   size_t);
 
 /* The intrinsic Function prototype is itself callable with an empty body.
  * Its own properties and parent live in the usual function field record. */
@@ -468,9 +465,6 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   }
   if (native_function_is(r, fn, typed_static)) {
     return typed_create(r, 0, (int)fn.heap->items[0].number, receiver, args, n);
-  }
-  if (native_function_is(r, fn, collection_method)) {
-    return collection_dispatch(r, fn, receiver, args, n);
   }
   if (native_function_is(r, fn, error_stack_getter)) {
     return error_kind(receiver) ? raw_field(r, receiver, zx_utf8(r, "stack"))
@@ -620,8 +614,8 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
     if (named(key, "name")) {
       return method;
     }
-    int kind = method_kind((int)fn.heap->items[2].number);
-    if (named(key, "length") && kind >= 0) {
+    int kind = (int)fn.heap->items[2].number;
+    if (named(key, "length")) {
       const ZxMethodEntry *entry = method_find(r, kind, method);
       return zx_number(entry ? entry->length : 0);
     }

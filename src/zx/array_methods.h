@@ -1384,32 +1384,33 @@ static ZxValue call_sequence_method(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   if (receiver.type == ZX_VOID || receiver.type == ZX_NULL) {
     property_error(r, "missing method receiver");
   }
+  int type = kind < CORE_VIEW / CORE_KIND ? method_types[kind] : ZX_USERDATA;
   /* A borrowed method must not look up its name again on the receiver. */
-  const ZxMethodEntry *entry = method_find(r, method_kind(kind), name);
+  const ZxMethodEntry *entry = method_find(r, kind, name);
   if (entry) {
     unsigned core = entry->core;
     int self = core == CORE_TEXT_SELF || core / CORE_KIND == CORE_NUMBER / CORE_KIND;
-    if ((kind == ZX_NUMBER || kind == ZX_STRING) && receiver.type == ZX_OBJECT &&
+    if ((type == ZX_NUMBER || type == ZX_STRING) && receiver.type == ZX_OBJECT &&
         receiver.heap->data && (self || entry->other.type != ZX_FUNCTION)) {
       receiver = ((ObjectIndex *)receiver.heap->data)->boxed;
     }
     /* The source language can make a text of any other receiver. */
-    if (receiver.type != kind && self) {
+    if (receiver.type != type && self) {
       property_error(r, "incompatible method receiver");
     }
     return method_apply(r, entry, receiver, args, n);
   }
-  if (kind == ZX_STRING && !named(name, "toString") && !named(name, "valueOf")) {
+  if (type == ZX_STRING && !named(name, "toString") && !named(name, "valueOf")) {
     receiver = zx_text(r, receiver);
   } else if (receiver.type == ZX_OBJECT && receiver.heap->data) {
     receiver = ((ObjectIndex *)receiver.heap->data)->boxed;
   }
-  if (receiver.type != kind) {
+  if (receiver.type != type) {
     property_error(r, "incompatible method receiver");
   }
   ZxRoots roots = {r->roots, &receiver, 1};
   r->roots = &roots;
-  ZxValue result = kind == ZX_STRING ? zx_method_intrinsic(r, receiver, name, args, n)
+  ZxValue result = type == ZX_STRING ? zx_method_intrinsic(r, receiver, name, args, n)
                                      : zx_method(r, receiver, name, args, n);
   r->roots = roots.parent;
   return result;

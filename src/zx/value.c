@@ -987,7 +987,7 @@ static ZxValue bound_sequence_call(ZxRuntime *r, ZxValue fn, const ZxValue *args
 }
 
 /* A borrowed prototype method keeps its intrinsic even when .call supplies
- * a receiver belonging to a different class. */
+ * a receiver belonging to a different class. KIND is that of its core operation. */
 static ZxValue sequence_member(ZxRuntime *r, int kind, ZxValue receiver, ZxValue key) {
   ZxValue capture[] = {receiver, key, zx_number(kind)};
   return zx_native_closure(r, bound_sequence_call, capture, 3);
@@ -1037,7 +1037,7 @@ static ZxValue zx_method_intrinsic(ZxRuntime *, ZxValue, ZxValue, const ZxValue 
 static int method_intrinsic(ZxRuntime *r, ZxValue method, const ZxMethodEntry *entry) {
   return native_function_is(r, method, bound_sequence_call) &&
          method.heap->length == 3 && method.heap->items[2].type == ZX_NUMBER &&
-         method.heap->items[2].number == method_types[entry->core / CORE_KIND] &&
+         method.heap->items[2].number == entry->core / CORE_KIND &&
          equal(method.heap->items[1], entry->name);
 }
 
@@ -1559,7 +1559,7 @@ static ZxValue object_prototype(ZxRuntime *r, ZxValue value) {
 static ZxValue array_from(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue table_changes(const ZxValue *, size_t);
 static uint32_t text_hash(ZxValue);
-static ZxValue collection_iterator(ZxRuntime *, ZxValue, ZxValue);
+static ZxValue collection_iterator(ZxRuntime *, ZxValue, unsigned);
 
 static ZxValue read_jsx_binding(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                                 size_t n) {
@@ -3414,7 +3414,9 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
   const ZxMethodEntry *entry = method_find(r, value_kind(v), name);
   if (entry) {
     if ((v.type == ZX_ARRAY && (v.heap->data || v.heap->array_prototype)) ||
-        (v.type == ZX_USERDATA && view_overrides(r, v, name)) ||
+        (v.type == ZX_USERDATA &&
+         (typed_array_object(v) ? view_overrides(r, v, name)
+                                : table_overrides(v, entry))) ||
         !method_in_place(r, entry)) {
       ZxValue method = zx_get(r, v, name);
       if (!method_intrinsic(r, method, entry)) {

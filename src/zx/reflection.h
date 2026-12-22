@@ -1230,14 +1230,30 @@ static ZxValue prototype_method(ZxRuntime *r, int setter) {
   return fn;
 }
 
-/* The prototype of a kind of plain value carries the registered methods. */
+/* The prototype of a kind of plain value or table carries the registered methods. */
 static void method_field(ZxRuntime *r, ZxValue proto, ZxMethodEntry *entry) {
   if (!own_field(r, proto, entry->name)) {
-    put_field(r, proto, entry->name,
-              sequence_member(r, method_types[entry->core / CORE_KIND], zx_void(),
-                              entry->name));
-    save_state(r, proto, entry->name,
-               (PropertyState){.flags = PROP_CONFIG | PROP_WRITE});
+    int kind = (int)(entry->core / CORE_KIND);
+    ZxValue fn = sequence_member(r, kind, zx_void(), entry->name);
+    PropertyState state = {.flags = PROP_CONFIG | PROP_WRITE};
+    if (kind >= CORE_TABLE / CORE_KIND &&
+        entry->core % CORE_KIND == CORE_TABLE_SIZE - CORE_TABLE) {
+      ZxRoots roots = {r->roots, &fn, 1};
+      r->roots = &roots;
+      size_t length = entry->name.heap->length;
+      uint16_t *text = allocate((length + 4) * sizeof *text);
+      for (size_t i = 0; i < length + 4; i++) {
+        text[i] = i < 4 ? (uint16_t)"get "[i] : entry->name.heap->text[i - 4];
+      }
+      ZxValue name = zx_string(r, text, length + 4);
+      free(text);
+      builtin_field(r, function_fields(r, fn, 1), "name", name, PROP_CONFIG);
+      r->roots = roots.parent;
+      state = (PropertyState){.flags = PROP_CONFIG | PROP_ACCESSOR, .get = fn};
+      fn = zx_void();
+    }
+    put_field(r, proto, entry->name, fn);
+    save_state(r, proto, entry->name, state);
     entry->prototypes = r->prototypes.heap;
     entry->fields = proto.heap;
     entry->slot = object_key(r, proto.heap, entry->name, NULL);
@@ -1436,7 +1452,7 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
   }
   for (int i = ZX_BUILTIN_MAP; i <= ZX_BUILTIN_FINALIZATION_REGISTRY; i++) {
     if (named(name, collection_classes[i - ZX_BUILTIN_MAP].name)) {
-      initialize_collection(r, proto, i);
+      table_methods(r, proto, i);
       ZxValue tag = well_known_key(r, "toStringTag");
       put_field(r, proto, tag, name);
       save_state(r, proto, tag, (PropertyState){.flags = PROP_CONFIG});

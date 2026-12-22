@@ -390,6 +390,9 @@ struct ZxRuntime {
   ZxValue prototypes, symbol_registry, well_known_symbols;
   /* The methods of plain values that this image has registered. */
   ZxMethodEntry *methods;
+  /* The names under which images registered the operations that add to a table, by
+   * key and value and by key, and the function that applies them by their names. */
+  ZxValue table_adders[2], table_fill;
   size_t method_count, method_capacity;
   ZxValue active_realm;
   ZxValue atomics, atomic_waiters;

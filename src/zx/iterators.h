@@ -165,7 +165,7 @@ static ZxValue iterator_dispatch(ZxRuntime *r, ZxValue source, ZxValue name) {
     if (zx_collection_kind(source) != (map ? ZX_BUILTIN_MAP : ZX_BUILTIN_SET)) {
       property_error(r, "incompatible collection iterator receiver");
     }
-    return collection_iterator(r, source, zx_utf8(r, map ? "entries" : "values"));
+    return collection_iterator(r, source, map ? CORE_TABLE_ENTRIES : CORE_TABLE_VALUES);
   }
   /* The number is the kind of the iterator whose next is called, even if guest
    * code has since changed the prototype. */
