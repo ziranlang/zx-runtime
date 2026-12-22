@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- A call with too few arguments gives undefined for the others, as `Buffer.from(bytes)` needs, and is no error.
 - `PRINT` flushes each line, as Node does, so a running app's log and the lines before a crash are kept.
 - Calling a method of an object takes half the time in the interpreter: the function runs in the same loop, and one that uses its receiver gets it.
 - `PATTERN_MATCH` gives the texts of the groups, all matches at once as offsets or texts, or only whether there is a match.

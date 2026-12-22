@@ -3176,9 +3176,27 @@ static ZxValue run_closure(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t
 #endif
 }
 
+static ZxValue call_closure(ZxRuntime *, ZxValue fn, const ZxValue *args, size_t n);
+
+/* A parameter without an argument is undefined. */
+static ZxValue call_with_missing(ZxRuntime *r, ZxValue fn, const ZxValue *args,
+                                 size_t n, size_t arity) {
+  ZxScratch scratch;
+  ZxValue *all = zx_scratch_begin(r, &scratch, arity);
+  for (size_t i = 0; i < arity; i++) {
+    all[i] = i < n ? args[i] : zx_void();
+  }
+  ZxValue result = call_closure(r, fn, all, arity);
+  zx_scratch_end(r, &scratch);
+  return result;
+}
+
 static ZxValue call_closure(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
   uint32_t index = fn.heap->function;
   ZxFunction *f = &r->program.functions[index];
+  if (n < f->arity) {
+    return call_with_missing(r, fn, args, n, f->arity);
+  }
 #ifdef ZIRAN_POSIX_RUNNER
   if (zx_execution_profile) {
     zx_count_entry(r, index, f->native != NULL);
