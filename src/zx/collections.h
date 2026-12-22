@@ -353,194 +353,7 @@ static ZxValue collection_iterator(ZxRuntime *r, ZxValue source, ZxValue mode) {
                          zx_native_closure(r, collection_advance, captures, 3));
 }
 
-static ZxValue read_field(ZxRuntime *, ZxValue, const char *);
-static ZxValue iterator_direct(ZxRuntime *, ZxValue);
 static int iterator_read(ZxRuntime *, ZxValue, ZxValue *);
-static ZxValue iterator_close(ZxRuntime *, ZxValue);
-
-enum { SL_OTHER, SL_HAS, SL_KEYS, SL_OUT, SL_RECORD, SL_VALUE, SL_COUNT };
-
-static int set_like_has(ZxRuntime *r, ZxValue *live, ZxValue key) {
-  live[SL_VALUE] = key;
-  return zx_truth(
-      invoke_with_receiver(r, live[SL_HAS], live[SL_OTHER], &live[SL_VALUE], 1));
-}
-
-static void set_like_keys(ZxRuntime *r, ZxValue *live) {
-  ZxValue iterator = invoke_with_receiver(r, live[SL_KEYS], live[SL_OTHER], NULL, 0);
-  if (!proxy_object(iterator)) {
-    property_error(r, "set-like keys must return an object");
-  }
-  live[SL_RECORD] = iterator_direct(r, iterator);
-}
-
-static ZxValue set_copy(ZxRuntime *r, Collection *c) {
-  ZxValue out = zx_collection_new(r, ZX_BUILTIN_SET);
-  for (size_t i = 0; i < c->used; i++) {
-    if (c->entries[i].live) {
-      zx_collection_insert(out, c->entries[i].key, c->entries[i].key);
-    }
-  }
-  return out;
-}
-
-static void set_remove(ZxValue set, ZxValue key) {
-  Collection *c = set.heap->data;
-  CollectionEntry *e = collection_find(c, key);
-  if (e) {
-    collection_delete(c, e);
-  }
-}
-
-/* GetSetRecord reads size, has and keys from any set-like argument, then
- * each operation consults the argument through those methods. */
-static ZxValue set_like_operation(ZxRuntime *r, ZxValue receiver, ZxValue mode,
-                                  ZxValue other) {
-  ZxValue live[SL_COUNT] = {other};
-  ZxRoots roots = {r->roots, live, SL_COUNT};
-  r->roots = &roots;
-  if (!proxy_object(other)) {
-    property_error(r, "expected a set-like object");
-  }
-  double size = property_number(r, read_field(r, other, "size"));
-  if (isnan(size)) {
-    property_error(r, "set-like size is not a number");
-  }
-  size = trunc(size);
-  if (size < 0) {
-    numeric_range_error(r, "set-like size is negative");
-  }
-  live[SL_HAS] = read_field(r, other, "has");
-  if (live[SL_HAS].type != ZX_FUNCTION) {
-    property_error(r, "set-like has is not callable");
-  }
-  live[SL_KEYS] = read_field(r, other, "keys");
-  if (live[SL_KEYS].type != ZX_FUNCTION) {
-    property_error(r, "set-like keys is not callable");
-  }
-  Collection *a = receiver.heap->data;
-  int small = (double)a->size <= size;
-  ZxValue result = zx_void(), next;
-  if (named(mode, "isSubsetOf") || (named(mode, "isDisjointFrom") && small)) {
-    int subset = named(mode, "isSubsetOf");
-    result = zx_boolean(!(subset && (double)a->size > size));
-    for (size_t i = 0; zx_truth(result) && i < a->used; i++) {
-      if (a->entries[i].live && set_like_has(r, live, a->entries[i].key) != subset) {
-        result = zx_boolean(0);
-      }
-    }
-  } else if (named(mode, "isSupersetOf") || named(mode, "isDisjointFrom")) {
-    int superset = named(mode, "isSupersetOf");
-    result = zx_boolean(!(superset && (double)a->size < size));
-    if (zx_truth(result)) {
-      set_like_keys(r, live);
-      while (iterator_read(r, live[SL_RECORD], &next)) {
-        if ((collection_find(a, next) != NULL) != superset) {
-          iterator_close(r, live[SL_RECORD]);
-          result = zx_boolean(0);
-          break;
-        }
-      }
-    }
-  } else if (named(mode, "intersection") && small) {
-    live[SL_OUT] = zx_collection_new(r, ZX_BUILTIN_SET);
-    for (size_t i = 0; i < a->used; i++) {
-      if (a->entries[i].live) {
-        ZxValue key = a->entries[i].key;
-        if (set_like_has(r, live, key)) {
-          zx_collection_insert(live[SL_OUT], key, key);
-        }
-      }
-    }
-    result = live[SL_OUT];
-  } else if (named(mode, "difference") && small) {
-    live[SL_OUT] = set_copy(r, a);
-    for (size_t i = 0; i < a->used; i++) {
-      if (a->entries[i].live && set_like_has(r, live, a->entries[i].key)) {
-        set_remove(live[SL_OUT], a->entries[i].key);
-      }
-    }
-    result = live[SL_OUT];
-  } else {
-    int intersection = named(mode, "intersection"),
-        difference = named(mode, "difference"), combine = named(mode, "union");
-    live[SL_OUT] = intersection ? zx_collection_new(r, ZX_BUILTIN_SET) : set_copy(r, a);
-    set_like_keys(r, live);
-    while (iterator_read(r, live[SL_RECORD], &next)) {
-      if (next.type == ZX_NUMBER && next.number == 0) {
-        next = zx_number(0);
-      }
-      live[SL_VALUE] = next;
-      int here = collection_find(a, next) != NULL;
-      if (combine || (intersection && here)) {
-        zx_collection_insert(live[SL_OUT], next, next);
-      } else if (difference && here) {
-        set_remove(live[SL_OUT], next);
-      } else if (!combine && !intersection && !difference) {
-        if (here) {
-          set_remove(live[SL_OUT], next);
-        } else {
-          zx_collection_insert(live[SL_OUT], next, next);
-        }
-      }
-    }
-    result = live[SL_OUT];
-  }
-  r->roots = roots.parent;
-  return result;
-}
-
-static ZxValue set_operation(ZxRuntime *r, ZxValue receiver, ZxValue mode,
-                             ZxValue other) {
-  int kind = zx_collection_kind(other);
-  if (kind != ZX_BUILTIN_SET && kind != ZX_BUILTIN_MAP) {
-    return set_like_operation(r, receiver, mode, other);
-  }
-  Collection *a = receiver.heap->data, *b = other.heap->data;
-  int subset = named(mode, "isSubsetOf"), superset = named(mode, "isSupersetOf"),
-      disjoint = named(mode, "isDisjointFrom"),
-      intersection = named(mode, "intersection");
-  if ((subset && a->size > b->size) || (superset && b->size > a->size)) {
-    return zx_boolean(0);
-  }
-  if (superset || ((intersection || disjoint) && b->size < a->size)) {
-    Collection *swap = a;
-    a = b;
-    b = swap;
-  }
-  int test = subset || superset || disjoint;
-  int combine = named(mode, "union"), symmetric = named(mode, "symmetricDifference");
-  ZxValue out = test ? zx_void() : zx_collection_new(r, ZX_BUILTIN_SET);
-  for (size_t i = 0; i < a->used; i++) {
-    if (!a->entries[i].live) {
-      continue;
-    }
-    ZxValue key = a->entries[i].key;
-    int present = collection_find(b, key) != NULL;
-    if (test) {
-      if (disjoint ? present : !present) {
-        return zx_boolean(0);
-      }
-    } else if (combine || (intersection ? present : !present)) {
-      zx_collection_insert(out, key, key);
-    }
-  }
-  if (test) {
-    return zx_boolean(1);
-  }
-  if (combine || symmetric) {
-    for (size_t i = 0; i < b->used; i++) {
-      if (!b->entries[i].live) {
-        continue;
-      }
-      ZxValue key = b->entries[i].key;
-      if (!collection_find(a, key)) {
-        zx_collection_insert(out, key, key);
-      }
-    }
-  }
-  return out;
-}
 
 static ZxValue collection_method(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                                  size_t count) {
@@ -664,30 +477,7 @@ static ZxValue collection_dispatch(ZxRuntime *r, ZxValue fn, ZxValue receiver,
     }
     return zx_boolean(e != NULL);
   }
-  if (named(mode, "get")) {
-    return e ? e->value : zx_void();
-  }
-  int computed = named(mode, "getOrInsertComputed");
-  if (computed || named(mode, "getOrInsert")) {
-    if (computed && value.type != ZX_FUNCTION) {
-      property_error(r, "expected a callable initializer");
-    }
-    if (c->kind == ZX_BUILTIN_WEAK_MAP && !weak_key(key)) {
-      property_error(r, "invalid weak collection key");
-    }
-    if (e) {
-      return e->value;
-    }
-    if (computed) {
-      if (key.type == ZX_NUMBER && key.number == 0) {
-        key = zx_number(0);
-      }
-      value = invoke_with_receiver(r, value, zx_void(), &key, 1);
-    }
-    zx_collection_insert(receiver, key, value);
-    return value;
-  }
-  return set_operation(r, receiver, mode, key);
+  return e ? e->value : zx_void();
 }
 
 /* Methods are shared by the prototype. Each checks the internal slots of
@@ -708,17 +498,12 @@ static void initialize_collection(ZxRuntime *r, ZxValue proto, int kind) {
   static const struct {
     const char *name;
     unsigned kinds, arity;
-  } methods[] = {{"get", MAPS, 1},           {"set", MAPS, 2},
-                 {"getOrInsert", MAPS, 2},   {"getOrInsertComputed", MAPS, 2},
-                 {"add", SETS, 1},           {"has", MAPS | SETS, 1},
-                 {"delete", MAPS | SETS, 1}, {"clear", ITERABLE, 0},
-                 {"forEach", ITERABLE, 1},   {"keys", MAP, 0},
-                 {"values", ITERABLE, 0},    {"entries", ITERABLE, 0},
-                 {"union", SET, 1},          {"difference", SET, 1},
-                 {"intersection", SET, 1},   {"symmetricDifference", SET, 1},
-                 {"isDisjointFrom", SET, 1}, {"isSubsetOf", SET, 1},
-                 {"isSupersetOf", SET, 1},   {"deref", REF, 0},
-                 {"register", REGISTRY, 2},  {"unregister", REGISTRY, 1}};
+  } methods[] = {
+      {"get", MAPS, 1},           {"set", MAPS, 2},           {"add", SETS, 1},
+      {"has", MAPS | SETS, 1},    {"delete", MAPS | SETS, 1}, {"clear", ITERABLE, 0},
+      {"forEach", ITERABLE, 1},   {"keys", MAP, 0},           {"values", ITERABLE, 0},
+      {"entries", ITERABLE, 0},   {"deref", REF, 0},          {"register", REGISTRY, 2},
+      {"unregister", REGISTRY, 1}};
 
   const unsigned mask = 1u << (kind - ZX_BUILTIN_MAP);
   const int flags = PROP_CONFIG | PROP_WRITE;
@@ -762,22 +547,11 @@ static ZxValue collection_fill(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   (void)n;
   int id = (int)fn.heap->items[0].number;
   ZxValue out = args[0], method = args[1], record = args[2];
-  Collection *c = out.heap->data;
   ZxValue item[3] = {zx_void()};
   ZxRoots roots = {r->roots, item, 3};
   r->roots = &roots;
-  size_t index = 0;
   while (iterator_read(r, record, &item[0])) {
-    if (id == ZX_BUILTIN_MAP_GROUP_BY) {
-      ZxValue call[] = {item[0], zx_number(index++)};
-      item[1] = array_callback(r, method, call, 2);
-      CollectionEntry *entry = collection_find(c, item[1]);
-      ZxValue bucket = entry ? entry->value : zx_array(r, NULL, 0);
-      if (!entry) {
-        zx_collection_insert(out, item[1], bucket);
-      }
-      put_array_index(r, bucket, bucket.heap->length, item[0]);
-    } else if (id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_WEAK_MAP) {
+    if (id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_WEAK_MAP) {
       if (!proxy_object(item[0])) {
         property_error(r, "expected a key-value pair");
       }
@@ -806,8 +580,7 @@ static ZxValue collection_create(ZxRuntime *r, int id, ZxValue prototype,
                                  const ZxValue *args, size_t n) {
   collection_input(r, id, args, n);
   ZxValue input = n ? args[0] : zx_void();
-  int group = id == ZX_BUILTIN_MAP_GROUP_BY;
-  ZxValue out = zx_collection_new(r, group ? ZX_BUILTIN_MAP : id);
+  ZxValue out = zx_collection_new(r, id);
   /* Get the adder from the resolved newTarget prototype before iteration. */
   if (proxy_object(prototype)) {
     out.heap->items[1] = prototype;
@@ -821,23 +594,16 @@ static ZxValue collection_create(ZxRuntime *r, int id, ZxValue prototype,
     zx_collection_insert(out, input, zx_void());
     return out;
   }
-  if (!group && (input.type == ZX_NULL || input.type == ZX_VOID)) {
+  if (input.type == ZX_NULL || input.type == ZX_VOID) {
     return out;
-  }
-  if (group && (n < 2 || args[1].type != ZX_FUNCTION)) {
-    property_error(r, "Map.groupBy requires a callback");
   }
   ZxValue live[] = {out, zx_void(), zx_void()};
   ZxRoots roots = {r->roots, live, 3};
   r->roots = &roots;
-  if (group) {
-    live[1] = args[1];
-  } else {
-    int map = id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_WEAK_MAP;
-    live[1] = zx_get(r, out, zx_utf8(r, map ? "set" : "add"));
-    if (live[1].type != ZX_FUNCTION) {
-      property_error(r, "collection adder is not callable");
-    }
+  int map = id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_WEAK_MAP;
+  live[1] = zx_get(r, out, zx_utf8(r, map ? "set" : "add"));
+  if (live[1].type != ZX_FUNCTION) {
+    property_error(r, "collection adder is not callable");
   }
   live[2] = iterator_open(r, input, 1);
   ZxValue kind = zx_number(id), result;
@@ -847,13 +613,6 @@ static ZxValue collection_create(ZxRuntime *r, int id, ZxValue prototype,
   }
   r->roots = roots.parent;
   return result;
-}
-
-static ZxValue collection_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
-  if (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) {
-    property_error(r, "collection constructor requires new");
-  }
-  return collection_create(r, id, zx_void(), args, n);
 }
 
 /* Iterate ephemerons to a fixed point: a weak map's value is reachable only

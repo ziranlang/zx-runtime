@@ -1614,7 +1614,6 @@ static ZxValue object_prototype(ZxRuntime *r, ZxValue value) {
 }
 
 static ZxValue array_from(ZxRuntime *, const ZxValue *, size_t);
-static ZxValue collection_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue table_changes(const ZxValue *, size_t);
 static uint32_t text_hash(ZxValue);
 static ZxValue collection_iterator(ZxRuntime *, ZxValue, ZxValue);
@@ -2443,8 +2442,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   if (id == ZX_BUILTIN_PROTOTYPE && n == 1 && args[0].type == ZX_STRING) {
     return intrinsic_prototype(r, args[0]);
   }
-  if (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_MAP_GROUP_BY) {
-    return collection_builtin(r, id, args, n);
+  if (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) {
+    property_error(r, "collection constructor requires new");
   }
   if (id == ZX_BUILTIN_ARRAY && n == 1 && args[0].type == ZX_NUMBER) {
     size_t length = checked_array_length(r, args[0]);

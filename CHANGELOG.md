@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The set operations of `Set`, `Map.groupBy` and `getOrInsert` are gone from the runner; `ziran/javascript/collections` has them.
 - `zx_async_stuck` tells a host that nothing in the program can continue its waiting bodies; `zx_async_check_root` ends such a program with an error.
 - A refused image says what to do: update the app or build it again. The exact fault follows.
 - `STATE_SET` can make an object with a parent and a state, much faster than three calls.
