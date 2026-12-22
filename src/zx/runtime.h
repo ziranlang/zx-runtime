@@ -398,6 +398,9 @@ struct ZxRuntime {
   ZxValue (*monitor_bounds)(ZxRuntime *);
   int (*window_bounds)(ZxRuntime *, int x, int y, int width, int height);
   int (*window_close)(ZxRuntime *, int force);
+  /* Set by hosts that move animated views on while the program is busy: stops
+   * those of one value until the next picture and returns the frame time they show. */
+  double (*hold_motion)(int owner);
   ZxValue (*bounds)(ZxRuntime *, const char *);
   ZxValue (*dropped)(ZxRuntime *);
   void (*focus)(ZxRuntime *, const char *, int caret, int has_caret);
