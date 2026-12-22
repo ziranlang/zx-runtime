@@ -33,7 +33,8 @@ double zx_numeric_apply(unsigned id, double x, double y);
 static inline unsigned zx_builtin_arity(unsigned id) {
   if (id >= ZX_BUILTIN_SAME_VALUE && id < ZX_BUILTIN_COUNT) {
     if (id == ZX_BUILTIN_FIBER_RESUME || id == ZX_BUILTIN_HANDLE_CALL ||
-        id == ZX_BUILTIN_JOB_ENQUEUE || id == ZX_BUILTIN_DIGITS) {
+        id == ZX_BUILTIN_JOB_ENQUEUE || id == ZX_BUILTIN_DIGITS ||
+        id == ZX_BUILTIN_PATTERN_COMPILE) {
       return 2;
     }
     if (id == ZX_BUILTIN_AWAITABLE_SETTLE) {
@@ -58,7 +59,8 @@ static inline unsigned zx_builtin_arity(unsigned id) {
       return 2;
     }
     if (id == ZX_BUILTIN_PROPERTY_SET || id == ZX_BUILTIN_EXOTIC_NEW ||
-        id == ZX_BUILTIN_STATE_SET || id == ZX_BUILTIN_RECEIVER_FUNCTION) {
+        id == ZX_BUILTIN_STATE_SET || id == ZX_BUILTIN_RECEIVER_FUNCTION ||
+        id == ZX_BUILTIN_PATTERN_MATCH) {
       return 4;
     }
     if (id == ZX_BUILTIN_CALL_WITH_RECEIVER || id == ZX_BUILTIN_PROPERTY_GET ||
