@@ -1127,42 +1127,6 @@ static int is_array_object(ZxRuntime *r, ZxValue target) {
   return target.type == ZX_ARRAY;
 }
 
-static ZxValue array_species_create(ZxRuntime *r, ZxValue source, size_t length) {
-  if (is_array_object(r, source) &&
-      (is_exotic(source) || source.heap->data || source.heap->array_prototype)) {
-    ZxValue ctor = read_field(r, source, "constructor");
-    /* A foreign intrinsic Array constructor does not provide species for
-     * an array created in the active realm. */
-    if (ctor.type == ZX_FUNCTION && ctor.heap->builtin == ZX_BUILTIN_ARRAY &&
-        ctor.heap != zx_builtin(r, ZX_BUILTIN_ARRAY).heap) {
-      ctor = zx_void();
-    }
-    if (proxy_object(ctor)) {
-      ZxRoots roots = {r->roots, &ctor, 1};
-      r->roots = &roots;
-      ctor = zx_get(r, ctor, well_known_key(r, "species"));
-      r->roots = roots.parent;
-      if (ctor.type == ZX_NULL) {
-        ctor = zx_void();
-      }
-    }
-    if (ctor.type != ZX_VOID) {
-      ZxValue size = zx_number(length);
-      ZxValue args[] = {ctor, zx_array(r, &size, 1)};
-      ZxRoots roots = {r->roots, args, 2};
-      r->roots = &roots;
-      ZxValue result = construct_value(r, args[0], args[1], args[0]);
-      r->roots = roots.parent;
-      return result;
-    }
-  }
-  if (length > UINT32_MAX) {
-    numeric_range_error(r, "invalid array length");
-  }
-  ZxValue size = zx_number(length);
-  return builtin_call(r, ZX_BUILTIN_ARRAY, &size, 1);
-}
-
 static void initialize_regexp_prototype(ZxRuntime *, ZxValue);
 
 /* Standalone native programs have no Document. Their Function intrinsic
@@ -1265,27 +1229,33 @@ static ZxValue prototype_method(ZxRuntime *r, int setter) {
 }
 
 /* The prototype of a kind of plain value carries the registered methods. */
-static void method_field(ZxRuntime *r, ZxValue proto, const ZxMethodEntry *entry) {
+static void method_field(ZxRuntime *r, ZxValue proto, ZxMethodEntry *entry) {
   if (!own_field(r, proto, entry->name)) {
     put_field(r, proto, entry->name,
               sequence_member(r, method_types[entry->core / CORE_KIND], zx_void(),
                               entry->name));
     save_state(r, proto, entry->name,
                (PropertyState){.flags = PROP_CONFIG | PROP_WRITE});
+    entry->prototypes = r->prototypes.heap;
+    entry->fields = proto.heap;
+    entry->slot = object_key(r, proto.heap, entry->name, NULL);
   }
 }
 
 static void methods_publish(ZxRuntime *r, int kind, ZxValue proto) {
   for (size_t i = 0; i < r->method_capacity; i++) {
-    const ZxMethodEntry *entry = &r->methods[i];
+    ZxMethodEntry *entry = &r->methods[i];
     if (entry->name.type == ZX_STRING && (int)(entry->core / CORE_KIND) == kind) {
       method_field(r, proto, entry);
     }
   }
 }
 
-static void method_publish(ZxRuntime *r, int kind, const ZxMethodEntry *entry) {
+static void method_publish(ZxRuntime *r, int kind, ZxMethodEntry *entry) {
   ZxValue proto = known_prototype(r, method_owners[kind]);
+  if (proto.type == ZX_ARRAY) {
+    proto = array_fields(r, proto, 1);
+  }
   if (proto.type == ZX_OBJECT) {
     method_field(r, proto, entry);
   }
@@ -1296,17 +1266,15 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
   if (proto.type == ZX_ARRAY) {
     ZxValue fields = array_fields(r, proto, 1);
     builtin_field(r, fields, "constructor", zx_builtin(r, ZX_BUILTIN_ARRAY), method);
-    for (size_t i = 0; i < sizeof array_method_names / sizeof *array_method_names;
-         ++i) {
-      const char *key = array_method_names[i];
-      ZxValue fn = sequence_member(r, ZX_ARRAY, zx_void(), zx_utf8(r, key));
-      builtin_field(r, fields, key, fn, method);
-      if (!strcmp(key, "values")) {
-        ZxValue iterator = well_known_key(r, "iterator");
-        put_field(r, fields, iterator, fn);
-        save_state(r, fields, iterator, (PropertyState){.flags = method});
-      }
+    /* Every array has an iterator, also where no code names its method. */
+    ZxValue key = zx_utf8(r, "values");
+    if (!method_find(r, CORE_ARRAY / CORE_KIND, key)) {
+      method_register(r, CORE_ARRAY_VALUES, key, 0, zx_void());
     }
+    methods_publish(r, CORE_ARRAY / CORE_KIND, fields);
+    ZxValue iterator = well_known_key(r, "iterator");
+    put_field(r, fields, iterator, raw_field(r, fields, key));
+    save_state(r, fields, iterator, (PropertyState){.flags = method});
     return;
   }
   if (named(name, "Function")) {

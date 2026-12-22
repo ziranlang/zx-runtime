@@ -45,29 +45,74 @@ enum {
   CORE_TEXT_MATCH, /* No core: a pattern belongs to the source language. */
   CORE_TEXT_MATCH_ALL,
   CORE_TEXT_SEARCH,
-  CORE_KINDS = 2
+  CORE_ARRAY = 2 * CORE_KIND, /* A method that only the source language has. */
+  CORE_ARRAY_KEYS,
+  CORE_ARRAY_VALUES,
+  CORE_ARRAY_ENTRIES,
+  CORE_ARRAY_AT,
+  CORE_ARRAY_SLICE,
+  CORE_ARRAY_INCLUDES,
+  CORE_ARRAY_INDEX,
+  CORE_ARRAY_LAST_INDEX,
+  CORE_ARRAY_FIND,
+  CORE_ARRAY_FIND_LAST,
+  CORE_ARRAY_FIND_INDEX,
+  CORE_ARRAY_FIND_LAST_INDEX,
+  CORE_ARRAY_EVERY,
+  CORE_ARRAY_SOME,
+  CORE_ARRAY_FILTER,
+  CORE_ARRAY_EACH,
+  CORE_ARRAY_MAP,
+  CORE_ARRAY_FLAT_MAP,
+  CORE_ARRAY_REDUCE,
+  CORE_ARRAY_REDUCE_RIGHT,
+  CORE_ARRAY_FLAT,
+  CORE_ARRAY_CONCAT,
+  CORE_ARRAY_WITH,
+  CORE_ARRAY_TO_REVERSED,
+  CORE_ARRAY_TO_SORTED,
+  CORE_ARRAY_TO_SPLICED,
+  CORE_ARRAY_POP, /* From here to COPY_WITHIN an operation changes the array. */
+  CORE_ARRAY_SHIFT,
+  CORE_ARRAY_PUSH,
+  CORE_ARRAY_UNSHIFT,
+  CORE_ARRAY_SPLICE,
+  CORE_ARRAY_REVERSE,
+  CORE_ARRAY_SORT,
+  CORE_ARRAY_FILL,
+  CORE_ARRAY_COPY_WITHIN,
+  CORE_ARRAY_JOIN,
+  CORE_ARRAY_TEXT,
+  CORE_KINDS = 3
 };
 
-static const char *const method_owners[] = {"Number", "String"};
-static const int method_types[] = {ZX_NUMBER, ZX_STRING};
+static const char *const method_owners[] = {"Number", "String", "Array"};
+static const int method_types[] = {ZX_NUMBER, ZX_STRING, ZX_ARRAY};
 
+/* PROTOTYPES tells in which realm FIELDS holds the method at SLOT. */
 struct ZxMethodEntry {
   ZxValue name, other;
   unsigned core, length;
+  const ZxHeap *prototypes, *fields;
+  size_t slot;
 };
 
 ZxValue zx_radix_string(ZxRuntime *, double, double);
 ZxValue zx_number_string(ZxRuntime *, double, double, int, int);
-static void method_publish(ZxRuntime *, int kind, const ZxMethodEntry *);
+static void method_publish(ZxRuntime *, int kind, ZxMethodEntry *);
 static ZxValue sequence_member(ZxRuntime *, int, ZxValue, ZxValue);
 static int text_core(ZxRuntime *, unsigned, ZxValue, const ZxValue *, size_t,
                      ZxValue *);
+static int array_core(ZxRuntime *, unsigned, ZxValue, const ZxValue *, size_t,
+                      ZxValue *);
+static ZxValue array_iterator(ZxRuntime *, unsigned, ZxValue);
 static int text_pattern(ZxRuntime *, unsigned, ZxValue, ZxValue, const ZxValue *,
                         size_t, ZxValue *);
 
 static int method_kind(int type) {
   return type == ZX_NUMBER   ? CORE_NUMBER / CORE_KIND
          : type == ZX_STRING ? CORE_TEXT / CORE_KIND
+         : type == ZX_ARRAY  ? CORE_ARRAY / CORE_KIND
                              : -1;
 }
 
@@ -208,14 +253,20 @@ static ZxValue method_apply(ZxRuntime *r, const ZxMethodEntry *entry, ZxValue re
                             const ZxValue *args, size_t n) {
   ZxValue out = zx_void();
   int kind = (int)(entry->core / CORE_KIND);
-  if (receiver.type == method_types[kind]) {
-    if (kind ? text_core(r, entry->core, receiver, args, n, &out)
-             : number_core(r, entry->core, receiver.number, args, n, &out)) {
+  if (receiver.type == ZX_ARRAY && method_types[kind] == ZX_ARRAY) {
+    if (array_core(r, entry->core, receiver, args, n, &out)) {
       return out;
     }
-    if (kind && text_pattern(r, entry->core, receiver, entry->name, args, n, &out)) {
+  } else if (receiver.type == method_types[kind]) {
+    if (receiver.type == ZX_STRING
+            ? text_core(r, entry->core, receiver, args, n, &out) ||
+                  text_pattern(r, entry->core, receiver, entry->name, args, n, &out)
+            : number_core(r, entry->core, receiver.number, args, n, &out)) {
       return out;
     }
+  } else if (entry->core >= CORE_ARRAY_KEYS && entry->core <= CORE_ARRAY_ENTRIES) {
+    /* The iterator reads any object by its length and its positions. */
+    return array_iterator(r, entry->core, receiver);
   }
   if (entry->other.type != ZX_FUNCTION) {
     char *name = zx_to_utf8(r, entry->name);
