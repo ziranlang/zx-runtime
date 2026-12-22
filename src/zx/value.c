@@ -1504,7 +1504,6 @@ ZxValue zx_number_string(ZxRuntime *, double, double, int, int);
 static ZxValue reflection_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue object_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue builtin_call(ZxRuntime *, int, const ZxValue *, size_t);
-static ZxValue mapping_builtin(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue first_locale(ZxRuntime *, ZxValue);
 #include "zone_name.h"
 
@@ -1615,6 +1614,8 @@ static ZxValue object_prototype(ZxRuntime *r, ZxValue value) {
 
 static ZxValue array_from(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue collection_builtin(ZxRuntime *, int, const ZxValue *, size_t);
+static ZxValue table_changes(const ZxValue *, size_t);
+static uint32_t text_hash(ZxValue);
 static ZxValue collection_iterator(ZxRuntime *, ZxValue, ZxValue);
 
 static ZxValue read_jsx_binding(ZxRuntime *r, ZxValue fn, const ZxValue *args,
@@ -2020,9 +2021,6 @@ ZxValue zx_string_units(ZxRuntime *r, ZxValue text, double first, double limit) 
 }
 
 static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
-  if (id == ZX_BUILTIN_MAPPING) {
-    return mapping_builtin(r, args, n);
-  }
   /* Neutral value machinery for compatibility modules. Each entry wraps one
      engine primitive; language rules stay in the module. */
   if (id >= ZX_BUILTIN_SAME_VALUE && id < ZX_BUILTIN_COUNT) {
@@ -2237,6 +2235,13 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       }
       return zx_number(
           units_find(args[0], args[1], args[2].number, args[3].number == 1));
+    case ZX_BUILTIN_TEXT_HASH:
+      if (n != 1 || args[0].type != ZX_STRING) {
+        zx_error("a text hash requires a string");
+      }
+      return zx_number(text_hash(args[0]));
+    case ZX_BUILTIN_TABLE_CHANGES:
+      return table_changes(args, n);
     case ZX_BUILTIN_PROPERTY_GET:
     case ZX_BUILTIN_PROPERTY_SET:
     case ZX_BUILTIN_PROPERTY_HAS:
@@ -3426,7 +3431,6 @@ ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
 #include "array_methods.h"
 #include "collections.h"
 #include "iterators.h"
-#include "mapping.h"
 #include "object_ops.h"
 #include "reflection.h"
 #include "realm.h"

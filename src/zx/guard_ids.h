@@ -31,8 +31,7 @@ enum {
   ZX_GUARD_MAX,
   /* 22 was polymorphic length. */
   ZX_GUARD_MAP_GET = 24,
-  ZX_GUARD_MAP_GET_DEFAULT,
-  /* 26..29 are retired Python method/conversion selectors. */
+  /* 25..29 are retired Python method/conversion selectors. */
   ZX_GUARD_BIT_AND = 30,
   ZX_GUARD_BIT_OR,
   ZX_GUARD_BIT_XOR,

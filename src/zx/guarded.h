@@ -209,9 +209,6 @@ static inline void zx_accumulate(ZxAccumulator *a, int64_t x) {
 ZxValue *zx_map_slot(ZxValue, ZxValue);
 int zx_map_read(ZxValue, ZxValue, ZxValue *);
 int zx_trace_map_method(ZxRuntime *, ZxValue, ZxValue, int);
-int zx_mapping_binding(ZxRuntime *, ZxValue, ZxValue, int);
-unsigned zx_mapping_prefix(ZxValue, const ZxHeap *, size_t, unsigned);
-void zx_mapping_finish(ZxValue);
 ZxValue zx_iterator_value(ZxRuntime *, ZxValue, ZxValue);
 ZxValue *zx_iterator_values(ZxRuntime *, ZxValue, ZxValue);
 

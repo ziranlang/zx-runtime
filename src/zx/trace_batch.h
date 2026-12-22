@@ -68,8 +68,7 @@ static inline int zx_trace_update_map(const ZxScalarTrace *t, ZxHeap *map,
   unsigned input = ZX_TRACE_REGS + t->invariant;
   const ZxTraceStep *pull = t->steps + t->invariant, *load = pull + 1, *op = load + 1;
   if (pull->op != ZX_TRACE_KEY_NEXT || t->key != input ||
-      (load->op != ZX_GUARD_MAP_GET && load->op != ZX_GUARD_MAP_GET_DEFAULT &&
-       load->op != ZX_GUARD_INDEX) ||
+      (load->op != ZX_GUARD_MAP_GET && load->op != ZX_GUARD_INDEX) ||
       load->left + 1u != t->store || load->right != input) {
     return 0;
   }
@@ -211,30 +210,6 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
       return 0;
     }
   }
-  ZxValue mapping = zx_void();
-  unsigned mapping_limit = ZX_TRACE_BATCH;
-  if (t->mapping_count) {
-    if (!state || !t->store || fork != ZX_TRACE_STEPS) {
-      return 0;
-    }
-    for (unsigned i = 0; i < t->mapping_count; ++i) {
-      const ZxTraceMapping *m = t->mappings + i;
-      ZxValue object = m->object < frame->nregisters
-                           ? regs[m->object]
-                           : *extra[m->object - frame->nregisters];
-      const ZxValue *globals = r->program.modules[m->module].globals;
-      if (!globals || !zx_mapping_binding(r, globals[m->slot], object, m->write) ||
-          (mapping.type != ZX_VOID &&
-           (mapping.type != object.type || mapping.heap != object.heap))) {
-        return 0;
-      }
-      mapping = object;
-    }
-    mapping_limit = zx_mapping_prefix(mapping, state[0].heap, cursor, ZX_TRACE_BATCH);
-    if (mapping_limit < 2) {
-      return 0;
-    }
-  }
   if (t->binding_count && !zx_trace_bindings(r, frame, t->bindings, t->binding_count)) {
     return 0;
   }
@@ -260,7 +235,7 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
 #else
   int portable = 1;
 #endif
-  if (!t->mapping_count && portable && (primary->carried || destination) &&
+  if (portable && (primary->carried || destination) &&
       (primary->count <= ZX_REDUCE_STEPS || primary->unrolled)) {
     int reduced = zx_trace_columns(primary, other, fork, frame, extra, v, state, cursor,
                                    destination);
@@ -283,9 +258,6 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
       ZxHeap *target = t->store ? zx_trace_container(frame, extra, t->store - 1) : NULL;
       output.capacity =
           zx_loop_slots(code, target, state[0].heap, cursor, output.slots);
-      if (output.capacity > mapping_limit) {
-        output.capacity = mapping_limit;
-      }
       if (!output.capacity) {
         return 0;
       }
@@ -344,9 +316,6 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
           id < frame->nregisters ? regs + id : extra[id - frame->nregisters];
       value->number = t->commit ? v[id] : previous[j];
     }
-    if (mapping.type != ZX_VOID) {
-      zx_mapping_finish(mapping);
-    }
     return t->commit ? ZX_TRACE_COMMITTED : (completed > 1 ? ZX_TRACE_REPLAY : 0);
   }
 #else
@@ -364,9 +333,6 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
   double last[ZX_TRACE_EXTRA];
   unsigned iteration = 0;
   unsigned limit = zx_trace_limit(primary);
-  if (limit > mapping_limit) {
-    limit = mapping_limit;
-  }
 #ifdef ZX_TRACE_LLVM
   limit = zx_loop_trial(compiler, r, initial, limit, primary->commit);
 #endif
@@ -542,8 +508,7 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
         break;
       case ZX_TRACE_KEY_AT:
       case ZX_GUARD_INDEX:
-      case ZX_GUARD_MAP_GET:
-      case ZX_GUARD_MAP_GET_DEFAULT: {
+      case ZX_GUARD_MAP_GET: {
         ZxValue key = zx_trace_boxed_key(t, s->right)
                           ? *keys[s->right - ZX_TRACE_REGS]
                           : (ZxValue){ZX_NUMBER, .number = v[s->right]};
@@ -556,8 +521,8 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
           if (!zx_trace_index(h, key, out)) {
             goto done;
           }
-        } else if (!zx_trace_get(h, key, s->op == ZX_GUARD_MAP_GET_DEFAULT, s->bits,
-                                 out, t->store == s->left + 1u ? cache : NULL)) {
+        } else if (!zx_trace_get(h, key, out,
+                                 t->store == s->left + 1u ? cache : NULL)) {
           goto done;
         }
         break;
@@ -651,9 +616,6 @@ done:
     }
   }
   zx_trace_restore(undo);
-  if (mapping.type != ZX_VOID) {
-    zx_mapping_finish(mapping);
-  }
   return iteration > 1 ? ZX_TRACE_REPLAY : 0;
 }
 

@@ -95,10 +95,6 @@ typedef struct {
 } ZxTraceMapMethod;
 
 typedef struct {
-  unsigned object, module, slot, write;
-} ZxTraceMapping;
-
-typedef struct {
   ZxTraceStep steps[ZX_TRACE_STEPS];
   unsigned char type[ZX_TRACE_FIRST_LIST + ZX_TRACE_LISTS];
   unsigned char alias[ZX_TRACE_REGS], read[ZX_TRACE_REGS], carry[ZX_TRACE_REGS];
@@ -113,8 +109,6 @@ typedef struct {
   ZxTraceMapMethod map_methods[ZX_TRACE_CALLEES];
   unsigned callee_count;
   ZxTraceCallee callees[ZX_TRACE_CALLEES];
-  unsigned mapping_count;
-  ZxTraceMapping mappings[2];
   unsigned store, key;      /* one plus the container register, numeric index */
   unsigned append, element; /* one plus the array register, 255 skips this append */
   unsigned reads_array, commit, unrolled, sampled;
@@ -399,10 +393,9 @@ static inline void zx_trace_hoist(ZxScalarTrace *t) {
     }
     int pure = op <= ZX_GUARD_TRUTH || zx_guard_bits(op) || op == ZX_TRACE_REMAINDER ||
                (op >= ZX_TRACE_PLAIN && op < ZX_TRACE_PLAIN + 4) || op == ZX_TRACE_NOT;
-    int load = readonly &&
-               (op == ZX_TRACE_LEN || op == ZX_TRACE_ITEM || op == ZX_TRACE_JS_ITEM ||
-                op == ZX_GUARD_INDEX || op == ZX_TRACE_KEY_AT ||
-                op == ZX_GUARD_MAP_GET || op == ZX_GUARD_MAP_GET_DEFAULT);
+    int load = readonly && (op == ZX_TRACE_LEN || op == ZX_TRACE_ITEM ||
+                            op == ZX_TRACE_JS_ITEM || op == ZX_GUARD_INDEX ||
+                            op == ZX_TRACE_KEY_AT || op == ZX_GUARD_MAP_GET);
     if (op == ZX_TRACE_CONSTANT ||
         ((pure || load) && stable[s->left] &&
          (op == ZX_TRACE_LEN || op == ZX_TRACE_NOT || stable[s->right]))) {
@@ -526,28 +519,6 @@ static inline int zx_trace_globals(ZxScalarTrace *t, const ZxProgram *p,
     }
   }
   t->field_count = t->globals;
-  return 1;
-}
-
-/* Predict a private dispatch closure from its actual live value. Entry
-   authenticates the native entry and its private adapter captures again. */
-static inline int zx_trace_mapping(ZxScalarTrace *t, const ZxProgram *p,
-                                   const uint32_t *global, unsigned object,
-                                   unsigned write) {
-  unsigned module = global[1], slot = global[2];
-  const ZxValue *globals = p->modules[module].globals;
-  if (!globals || object >= t->slots || t->mapping_count == 2) {
-    return 0;
-  }
-  ZxValue fn = globals[slot];
-  if (fn.type != ZX_FUNCTION || fn.heap->builtin != ZX_HEAP_NATIVE ||
-      fn.heap->length != 2 || fn.heap->items[0].type != ZX_FUNCTION ||
-      fn.heap->items[1].type != ZX_BOOLEAN || !!fn.heap->items[1].number != !!write ||
-      !zx_trace_expect(t, object, ZX_TRACE_INDEXABLE)) {
-    return 0;
-  }
-  t->mappings[t->mapping_count++] = (ZxTraceMapping){object, module, slot, write};
-  t->read[object] = 1;
   return 1;
 }
 
@@ -1129,39 +1100,6 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
     case ZX_OP_CALL:
       if (ins->op == ZX_OP_DIRECT) {
         return 0;
-      }
-      if (ins->count == 5 && f->result != ZX_RESULT_PACK && a[1] < regs && path[a[1]] &&
-          path[a[1]] <= ZX_TRACE_STEPS && a[2] < regs && a[3] < regs && a[4] < regs &&
-          t->mapping_count == 1) {
-        unsigned map = t->alias[a[2]], key = t->alias[a[3]], value = t->alias[a[4]];
-        const ZxInstruction *global = f->code + top + path[a[1]] - 1;
-        if (global->op == ZX_OP_GLOBAL_GET && map == t->mappings[0].object &&
-            zx_trace_mapping(t, program, global->args, map, 1)) {
-          if (t->store || t->append || !zx_trace_plan_key(t, key) ||
-              !zx_trace_expect(t, value, ZX_NUMBER)) {
-            return 0;
-          }
-          unsigned matching = 0;
-          for (unsigned i = 0; i < t->count; ++i) {
-            const ZxTraceStep *s = t->steps + i;
-            if (s->op == ZX_GUARD_MAP_GET_DEFAULT && s->left == map &&
-                s->right == key) {
-              matching++;
-            }
-          }
-          if (matching != 1) {
-            return 0;
-          }
-          if (value < ZX_TRACE_REGS) {
-            t->read[value] = 1;
-          }
-          t->store = map + 1;
-          t->key = key;
-          t->element = value;
-          t->alias[dst] = 255;
-          path[dst] = 0;
-          continue;
-        }
       }
       if (ins->count == 5 && a[1] < regs && path[a[1]] == APPLY_FN &&
           applied_method > 128 && a[3] < regs && a[4] < regs) {
@@ -1746,10 +1684,6 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
       t->type[result] =
           (op == ZX_GUARD_INDEX || op == ZX_TRACE_NEXT) ? ZX_TRACE_FLEX_ITEM : kind;
     }
-  }
-  if (t->mapping_count && (t->mapping_count != 2 || !t->store || !t->iterator ||
-                           t->forks || t->append || !zx_trace_boxed_key(t, t->key))) {
-    return 0;
   }
   /* Only whole, side-effect-free rows can restart at the outer header.
      No delayed write or partial iterator advance crosses the inner loop. */

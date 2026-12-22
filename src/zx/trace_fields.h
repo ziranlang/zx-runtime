@@ -157,17 +157,13 @@ static inline ZxValue *zx_trace_map_slot(const ZxHeap *h, ZxValue key,
   return slot;
 }
 
-static inline int zx_trace_get(const ZxHeap *h, ZxValue key, int optional,
-                               uint64_t bits, double *out, ZxTraceMapSlot *slots) {
+static inline int zx_trace_get(const ZxHeap *h, ZxValue key, double *out,
+                               ZxTraceMapSlot *slots) {
   if (h->type != ZX_USERDATA || h->items[2].type != ZX_VOID) {
     return 0;
   }
   const ZxValue *slot = zx_trace_map_slot(h, key, slots);
-  if (!slot) {
-    *out = zx_scalar_constant(bits);
-    return optional;
-  }
-  if (slot->type != ZX_NUMBER) {
+  if (!slot || slot->type != ZX_NUMBER) {
     return 0;
   }
   *out = slot->number;

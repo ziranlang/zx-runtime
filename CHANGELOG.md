@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The rules for Python dictionaries are gone from the runner; `ziran/python/dictionary` has them. `TEXT_HASH` and `TABLE_CHANGES` are new.
 - `Temporal` is gone from the runner; `ziran/javascript/temporal` supplies it.
 - `Date` is gone from the runner; `ziran/javascript/date` supplies it. `LOCAL_TIME` can give one part, such as the zone.
 - Naming the local time zone no longer leaks memory.

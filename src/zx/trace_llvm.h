@@ -298,8 +298,7 @@ static int llvm_loop_path(ZxLoopIR *b, const ZxScalarTrace *t, unsigned first,
         fprintf(b->out, "  store ptr %%n%u, ptr %%element\n", pointer);
       }
 
-    } else if (s->op == ZX_GUARD_INDEX || s->op == ZX_GUARD_MAP_GET ||
-               s->op == ZX_GUARD_MAP_GET_DEFAULT) {
+    } else if (s->op == ZX_GUARD_INDEX || s->op == ZX_GUARD_MAP_GET) {
       if (!t->store || !pulled || (s->left + 1u != t->store || s->right != t->key)) {
         return 0;
       }
@@ -542,7 +541,7 @@ zx_jit_compile(ZxLoopCompiler *compiler, ZxLoopCode *code, const ZxScalarTrace *
   if (t->store) {
     for (unsigned i = 0; i < t->count; ++i) {
       unsigned op = t->steps[i].op;
-      job->map_only |= op == ZX_GUARD_MAP_GET || op == ZX_GUARD_MAP_GET_DEFAULT;
+      job->map_only |= op == ZX_GUARD_MAP_GET;
     }
   }
   job->refs = 2;

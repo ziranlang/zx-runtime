@@ -95,8 +95,8 @@ static inline unsigned zx_builtin_arity(unsigned id) {
   }
   return id == ZX_BUILTIN_C_TERMINATE || id == ZX_BUILTIN_C_STREAM ||
                  id == ZX_BUILTIN_PARSE_INT || zx_fixed_numeric_arity(id) == 2 ||
-                 id == ZX_BUILTIN_HYPOT || id == ZX_BUILTIN_MAPPING ||
-                 id == ZX_BUILTIN_BIGINT_AS_INT_N || id == ZX_BUILTIN_BIGINT_AS_UINT_N
+                 id == ZX_BUILTIN_HYPOT || id == ZX_BUILTIN_BIGINT_AS_INT_N ||
+                 id == ZX_BUILTIN_BIGINT_AS_UINT_N
              ? 2
              : 1;
 }

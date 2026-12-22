@@ -11,13 +11,10 @@ typedef struct Collection Collection;
 struct Collection {
   CollectionEntry *entries;
   size_t *buckets, capacity, used, size;
-  /* Raised by every write, so an adapter can tell whether a copy is current. */
+  /* Raised by every write, so a copy can tell whether it is current. */
   uint64_t changes;
   int kind;
   ZxValue cleanup;
-  /* Private ordered-map adapter; never exposed as a guest property. */
-  ZxValue mapping_bridge;
-  int mapping_ambiguous;
   Collection *weak_next;
 };
 
@@ -31,7 +28,6 @@ static void collection_free(void *data) {
 static void collection_trace(void *data, void (*mark)(ZxValue)) {
   Collection *c = data;
   mark(c->cleanup);
-  mark(c->mapping_bridge);
   for (size_t i = 0; i < c->used; i++) {
     CollectionEntry *e = &c->entries[i];
     if (!e->live) {
@@ -93,6 +89,24 @@ static size_t collection_hash(ZxValue key) {
   bits ^= bits >> 33;
   bits *= UINT64_C(0xff51afd7ed558ccd);
   return (size_t)(bits ^ (bits >> 33));
+}
+
+/* FNV-1a over code points. A lone surrogate counts as itself, and the empty text
+ * has the hash 0. */
+static uint32_t text_hash(ZxValue text) {
+  uint32_t hash = text.heap->length ? UINT32_C(2166136261) : 0;
+  for (size_t i = 0; i < text.heap->length; ++i) {
+    uint32_t code = text.heap->text[i];
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.heap->length) {
+      uint32_t low = text.heap->text[i + 1];
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
+        ++i;
+      }
+    }
+    hash = (hash ^ code) * UINT32_C(16777619);
+  }
+  return hash;
 }
 
 static int same_key(ZxValue a, ZxValue b) {
@@ -253,6 +267,13 @@ void zx_map_undo_insert(ZxHeap *h) {
     c->buckets[collection_hash(e->key) & (c->capacity - 1)] = e->next;
   }
   --c->size;
+}
+
+static ZxValue table_changes(const ZxValue *args, size_t n) {
+  if (n != 1 || !zx_collection_kind(args[0])) {
+    zx_error("a change count requires a Map or Set");
+  }
+  return zx_number((double)((Collection *)args[0].heap->data)->changes);
 }
 
 static int weak_key(ZxValue key) {
