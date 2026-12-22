@@ -1004,11 +1004,11 @@ static const char *const array_method_names[] = {
     "splice",   "reverse",       "sort",    "fill",     "copyWithin", "join",
     "toString", "toLocaleString"};
 
-static int sequence_method_name(int type, ZxValue key) {
+#include "methods.h"
+
+static int sequence_method_name(const ZxRuntime *r, int type, ZxValue key) {
   if (type == ZX_NUMBER) {
-    return named(key, "toString") || named(key, "valueOf") ||
-           named(key, "toLocaleString") || named(key, "toFixed") ||
-           named(key, "toPrecision") || named(key, "toExponential");
+    return named(key, "toLocaleString") || method_find(r, CORE_NUMBER / CORE_KIND, key);
   }
   if (type == ZX_STRING) {
     for (size_t i = 0; i < sizeof zx_string_api / sizeof *zx_string_api; i++) {
@@ -1058,6 +1058,14 @@ static ZxValue function_member(ZxRuntime *, ZxValue, ZxValue);
 static ZxValue zx_method_intrinsic(ZxRuntime *, ZxValue, ZxValue, const ZxValue *,
                                    size_t);
 
+/* The value that reading a registered name gives, before anything replaced it. */
+static int method_intrinsic(ZxRuntime *r, ZxValue method, const ZxMethodEntry *entry) {
+  return native_function_is(r, method, bound_sequence_call) &&
+         method.heap->length == 3 && method.heap->items[2].type == ZX_NUMBER &&
+         method.heap->items[2].number == ZX_NUMBER &&
+         equal(method.heap->items[1], entry->name);
+}
+
 static int string_intrinsic(ZxRuntime *r, ZxValue method, ZxValue name) {
   return native_function_is(r, method, bound_sequence_call) &&
          method.heap->length == 3 && method.heap->items[2].type == ZX_NUMBER &&
@@ -1101,7 +1109,7 @@ static void ensure_array_member(ZxRuntime *r, ZxValue key) {
     return;
   }
   if (known_prototype(r, "Array").type == ZX_VOID &&
-      (sequence_method_name(ZX_ARRAY, key) || named(key, "constructor") ||
+      (sequence_method_name(r, ZX_ARRAY, key) || named(key, "constructor") ||
        (zx_is_symbol(key) && equal(key, well_known_key(r, "iterator"))))) {
     intrinsic_prototype(r, zx_utf8(r, "Array"));
   }
@@ -1160,7 +1168,7 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
     return zx_number((double)v.heap->length);
   }
   if (v.type == ZX_STRING && key.type == ZX_STRING &&
-      sequence_method_name(v.type, key)) {
+      sequence_method_name(r, v.type, key)) {
     ZxValue prototype = known_prototype(r, "String");
     if (prototype.type != ZX_VOID) {
       ZxValue method = read_record_as(r, prototype, key, v);
@@ -1497,8 +1505,6 @@ static ZxValue shadow_intrinsic(ZxRuntime *);
 static ZxValue shadow_link(ZxRuntime *, ZxValue, ZxValue);
 #include "function_members.h"
 ZxValue zx_parse_number(ZxValue, int, uint32_t);
-ZxValue zx_radix_string(ZxRuntime *, double, double);
-ZxValue zx_number_string(ZxRuntime *, double, double, int, int);
 
 #include "typed_array.h"
 #include "atomics.h"
@@ -2349,6 +2355,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
                             zx_array(r, args[2].heap->items, args[2].heap->length)};
       return zx_native_closure(r, call_bound_function, captures, 3);
     }
+    case ZX_BUILTIN_METHOD_DEFINE:
+      return method_define(r, args, n);
     default:
       zx_error("invalid value builtin");
     }
@@ -3474,7 +3482,7 @@ static ZxValue big_locale(ZxRuntime *r, ZxValue value, const ZxValue *args, size
 
 ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
                   size_t n) {
-  if (v.type == ZX_STRING && sequence_method_name(ZX_STRING, name)) {
+  if (v.type == ZX_STRING && sequence_method_name(r, ZX_STRING, name)) {
     ZxValue prototype = known_prototype(r, "String");
     if (prototype.type != ZX_VOID) {
       ZxValue method = read_record_as(r, prototype, name, v);
@@ -3482,6 +3490,17 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
         return invoke_with_receiver(r, method, v, args, n);
       }
     }
+  }
+  const ZxMethodEntry *entry = method_find(r, method_kind(v), name);
+  if (entry) {
+    ZxValue prototype = known_prototype(r, "Number");
+    if (prototype.type != ZX_VOID) {
+      ZxValue method = read_record_as(r, prototype, name, v);
+      if (!method_intrinsic(r, method, entry)) {
+        return invoke_with_receiver(r, method, v, args, n);
+      }
+    }
+    return method_apply(r, entry, v, args, n);
   }
   return zx_method_intrinsic(r, v, name, args, n);
 }
@@ -3501,22 +3520,6 @@ static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
     if (named(name, "toLocaleString")) {
       DecimalFormat format = decimal_format(r, args, n);
       return decimal_number(r, v.number, &format);
-    }
-    if (named(name, "valueOf")) {
-      return v;
-    }
-    int fixed = named(name, "toFixed"), exponential = named(name, "toExponential");
-    if (fixed || exponential || named(name, "toPrecision") || named(name, "toString")) {
-      int omitted = !n || args[0].type == ZX_VOID;
-      double digits = omitted ? 0 : property_number(r, args[0]);
-      if (named(name, "toString")) {
-        return zx_radix_string(r, v.number, omitted ? 10 : digits);
-      }
-      if (omitted && !fixed && !exponential) {
-        return zx_text(r, v);
-      }
-      return zx_number_string(r, v.number, digits, fixed,
-                              exponential ? (omitted ? -1 : 1) : 0);
     }
   }
   if (as_view(v)) {
@@ -3539,7 +3542,7 @@ static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
   if (named(name, "toString") && !n) {
     return zx_text(r, v);
   }
-  if (object_method_name(name) && !sequence_method_name(v.type, name)) {
+  if (object_method_name(name) && !sequence_method_name(r, v.type, name)) {
     ZxValue method = zx_get(r, v, name);
     if (method.type != ZX_FUNCTION) {
       property_error(r, "object method must be callable");
@@ -3610,7 +3613,7 @@ static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
       v.type == ZX_STRING || v.type == ZX_USERDATA || v.type == ZX_PROMISE ||
       v.type == ZX_FUNCTION) {
     ZxValue method = zx_get(r, v, name);
-    if (method.type == ZX_FUNCTION && !sequence_method_name(v.type, name)) {
+    if (method.type == ZX_FUNCTION && !sequence_method_name(r, v.type, name)) {
       return invoke_with_receiver(r, method, v, args, n);
     }
   }
@@ -3711,6 +3714,7 @@ void zx_collect(ZxRuntime *r) {
   mark(r->retained);
   mark(r->styles);
   mark(r->prototypes);
+  methods_mark(r, mark);
   mark(r->active_realm);
   mark(r->symbol_registry);
   mark(r->well_known_symbols);
@@ -3875,6 +3879,7 @@ void zx_dispose(ZxRuntime *r) {
   for (uint32_t i = 0; i < r->program.function_count; i++) {
     zx_dispose_function(&r->program.functions[i]);
   }
+  free(r->methods);
   free(r->program.functions);
   for (uint32_t i = 0; i < r->program.module_count; i++) {
     free(r->program.modules[i].exports);

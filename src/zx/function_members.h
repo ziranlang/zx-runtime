@@ -684,7 +684,8 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
       return method;
     }
     if (named(key, "length") && fn.heap->items[2].number == ZX_NUMBER) {
-      return zx_number(!named(method, "valueOf") && !named(method, "toLocaleString"));
+      const ZxMethodEntry *entry = method_find(r, CORE_NUMBER / CORE_KIND, method);
+      return zx_number(entry ? entry->length : 0);
     }
     if (named(key, "length") && fn.heap->items[2].number == ZX_STRING) {
       for (size_t i = 0; i < sizeof zx_string_api / sizeof *zx_string_api; i++) {
