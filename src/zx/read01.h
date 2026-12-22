@@ -1868,7 +1868,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
       layout->module_offsets[i] = in->at;
     }
     ZxModule *m = &p->modules[i];
-    m->id = index01(in, text);
+    m->source = m->id = index01(in, text);
     name01(in, p, m->id, identities, p->module_count);
     m->init = word(in);
     uint32_t deps = vector01(in, 4);
@@ -2130,8 +2130,18 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
             (p->entry == -1 || (uint32_t)p->entry < slots) &&
                 (p->view == -1 || (uint32_t)p->view < slots),
             "invalid entry");
-  require01(in, !word(in) && in->at == in->length,
-            "unsupported locations or trailing bytes");
+  uint32_t locations = vector01(in, 28), previous = 0;
+  for (uint32_t i = 0; i < locations; i++) {
+    uint32_t fn = index01(in, p->function_count);
+    ZxModule *owner = &p->modules[p->functions[fn].module];
+    require01(in, (!i || previous < fn) && owner->init == fn && !word(in) &&
+                      !word(in), "invalid module source anchor");
+    owner->source = index01(in, text);
+    require01(in, word(in) == 1 && word(in) == 1 && !word(in),
+              "invalid module source position");
+    previous = fn;
+  }
+  require01(in, in->at == in->length, "trailing bytes");
   if (layout) {
     layout->end = in->at;
   }

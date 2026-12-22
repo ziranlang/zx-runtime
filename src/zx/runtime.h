@@ -281,6 +281,8 @@ struct ZxModule {
   ZxValue *globals;
   /* Portable type of each slot, or NULL when every slot is dynamic. */
   unsigned char *types;
+  /* String index of the module's source identity, for diagnostics. */
+  uint32_t source;
 };
 
 struct ZxProgram {

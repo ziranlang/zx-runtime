@@ -1808,7 +1808,7 @@ static ZxValue code_reflection_builtin(ZxRuntime *r, int id, const ZxValue *args
     double first = f->debug_info ? f->debug_info[0] : f->source_line;
     double last = f->debug_info && f->debug_info_count > 1 ? f->debug_info[1] : first;
     const ZxModule *module = &r->program.modules[f->module];
-    ZxValue items[] = {r->program.strings[module->id],
+    ZxValue items[] = {r->program.strings[module->source],
                        zx_number(first),
                        zx_number(last),
                        zx_number(f->debug_info ? 2 : 1),

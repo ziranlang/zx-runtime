@@ -151,7 +151,7 @@ void zx_report_unbox(ZxRuntime *r, ZxFrame *frame, const ZxInstruction *code,
   if (frame && frame->closure.type == ZX_FUNCTION &&
       frame->closure.heap->builtin == ZX_HEAP_CLOSURE) {
     ZxFunction *f = &r->program.functions[frame->closure.heap->function];
-    char *module = zx_to_utf8(r, r->program.strings[r->program.modules[f->module].id]);
+    char *module = zx_to_utf8(r, r->program.strings[r->program.modules[f->module].source]);
     char *name = zx_to_utf8(r, r->program.strings[f->name]);
     /* Images do not carry per-function source lines yet; omit the line
        rather than print a meaningless zero. */

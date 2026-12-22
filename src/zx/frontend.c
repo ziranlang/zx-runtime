@@ -29,7 +29,7 @@ static size_t neutral_locate(ZxRuntime *r, unsigned level, char *out, size_t siz
     return 0;
   }
   ZxFunction *f = closure_function(r, frame);
-  char *module = zx_to_utf8(r, r->program.strings[r->program.modules[f->module].id]);
+  char *module = zx_to_utf8(r, r->program.strings[r->program.modules[f->module].source]);
   int written = snprintf(out, size, "%s:%u:", module, frame->line);
   free(module);
   return written > 0 ? (size_t)written : 0;
@@ -47,7 +47,7 @@ static void neutral_traceback(ZxRuntime *r) {
     if (!f) {
       continue;
     }
-    char *module = zx_to_utf8(r, r->program.strings[r->program.modules[f->module].id]);
+    char *module = zx_to_utf8(r, r->program.strings[r->program.modules[f->module].source]);
     char *name = zx_to_utf8(r, r->program.strings[f->name]);
     if (!header) {
       fputs("stack traceback:\n", stderr);

@@ -86,6 +86,7 @@ static const uint32_t zx_native_layout[] = {
     FIELD(ZxModule, export_count),
     FIELD(ZxModule, exports),
     FIELD(ZxModule, globals),
+    FIELD(ZxModule, source),
     sizeof(ZxFrame),
     FIELD(ZxFrame, parent),
     FIELD(ZxFrame, closure),
