@@ -1724,11 +1724,8 @@ static ZxFunction *reflected_function(ZxRuntime *r, ZxValue fn) {
       fn.heap->function >= r->program.function_count) {
     return NULL;
   }
-  if (r->program.functions[fn.heap->function].body) {
-    /* A resident image decodes a body, and its source records, on first use;
-       initializers and called functions are decoded already. */
-    zx_lazy_function(r, fn.heap->function);
-  }
+  /* The source records belong to the body. */
+  zx_ready_function(r, fn.heap->function);
   return &r->program.functions[fn.heap->function];
 }
 
@@ -2971,10 +2968,7 @@ ZxValue *zx_stack_values(ZxRuntime *r, size_t count) {
 
 ZxFrame zx_frame(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t n) {
   ZxFunction *f = &r->program.functions[closure.heap->function];
-  if (f->body) {
-    /* Resident image: this function's body decodes on first call. */
-    zx_lazy_function(r, closure.heap->function);
-  }
+  zx_ready_function(r, closure.heap->function);
   return zx_native_frame(r, closure, args, n, f->registers);
 }
 
@@ -3091,12 +3085,7 @@ ZxValue zx_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
 
 static ZxValue run_closure(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n,
                            ZxFunction *f) {
-  if (f->body) {
-    /* Resident image: this function's body decodes on first call. */
-    zx_lazy_function(r, fn.heap->function);
-    if (!f->body) {
-    }
-  }
+  zx_ready_function(r, fn.heap->function);
   if (f->native) {
     return f->native(r, fn, args, n);
   }
@@ -3805,6 +3794,7 @@ void zx_dispose(ZxRuntime *r) {
   free(r->heap_pool);
   zx_natives_dispose(r);
   zx_stack_dispose(r->stack_base);
+  zx_steps_dispose(r);
   memset(r, 0, sizeof *r);
 }
 

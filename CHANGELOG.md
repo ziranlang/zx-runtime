@@ -10,9 +10,12 @@
 - Frontend callbacks belong to each runtime through `runtime->frontend`, which native ABI checks include.
 - Builtin slots 139–141 are retired without renumbering.
 - A function body is checked on its first call even when a launch record trusts the image.
+- A function refused on its first call stays refused, on every thread; a second call could write outside its memory.
 - Images list linked namespace exports in UTF-16 order; rebuild JavaScript images with the matching compiler.
 - Obsolete features, alternate encodings, malformed framing and `convert` mode 9 are rejected.
 - Loading allocates less, and ordinary array reads, writes and numeric table scans are faster.
+- Repeated functions and loops run faster: calls stay in one loop, and line markers and constants cost no step of their own.
+- C programs that print no longer clear 2 MB of memory at startup.
 - Errors thrown from native methods no longer leak memory, and protected calls restore the caller's error context.
 - Fixed: a rare wrong result when memory was cleaned up during `finally`.
 - An error thrown in `finally` replaces the error or result before it.

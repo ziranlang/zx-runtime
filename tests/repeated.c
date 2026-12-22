@@ -1,0 +1,196 @@
+/* Functions and loops that keep running switch to a second form of their
+   code. Results, collection, errors and unwinding must not change with it. */
+#include "zx/heap.h"
+#include "zx/ops01.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#define WORDS(...)                                                                     \
+  (uint32_t[]) {                                                                       \
+    __VA_ARGS__                                                                        \
+  }
+#define I(op, ...)                                                                     \
+  {op, sizeof WORDS(__VA_ARGS__) / sizeof(uint32_t), WORDS(__VA_ARGS__)}
+
+/* High words of small Numbers. The low word is zero. */
+enum { ONE = 0x3ff00000, TWO = 0x40000000, NINE = 0x40220000 };
+
+enum { LESS = 2 };
+
+enum { FIB, LOOP, FAIL, OUTER, KEEP, REASSIGN, ENDLESS, FUNCTIONS };
+
+static ZxInstruction fib[] = {
+    I(ZX_OP_LINE, 10),
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_NUMBER, 1, 0, TWO),
+    I(ZX_OP_I32, 2, ZX01_COMPARE, LESS, 0, 1),
+    I(ZX_OP_BRANCH, 2, 6),
+    I(ZX_OP_RETURN, 0),
+    I(ZX_OP_NUMBER, 1, 0, ONE),
+    I(ZX_OP_I32, 3, ZX01_SUB, 0, 0, 1),
+    I(ZX_OP_DIRECT, 4, FIB, 3),
+    I(ZX_OP_NUMBER, 1, 0, TWO),
+    I(ZX_OP_I32, 3, ZX01_SUB, 0, 0, 1),
+    I(ZX_OP_DIRECT, 5, FIB, 3),
+    I(ZX_OP_I32, 6, ZX01_ADD, 0, 4, 5),
+    I(ZX_OP_RETURN, 6),
+};
+/* for (i = 0; i < n; i++) sum = (sum - 2 + i) * 9; */
+static ZxInstruction loop[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_NUMBER, 1, 0, 0),
+    I(ZX_OP_NUMBER, 2, 0, 0),
+    I(ZX_OP_LINE, 20),
+    I(ZX_OP_I32, 3, ZX01_COMPARE, LESS, 1, 0),
+    I(ZX_OP_BRANCH, 3, 15),
+    I(ZX_OP_NUMBER, 4, 0, TWO),
+    I(ZX_OP_I32, 5, ZX01_SUB, 0, 2, 4),
+    I(ZX_OP_I32, 5, ZX01_ADD, 0, 5, 1),
+    I(ZX_OP_NUMBER, 4, 0, NINE),
+    I(ZX_OP_I32, 2, ZX01_MUL, 0, 5, 4),
+    I(ZX_OP_NUMBER, 4, 0, ONE),
+    I(ZX_OP_I32, 6, ZX01_ADD, 0, 1, 4),
+    I(ZX_OP_MOVE, 1, 6),
+    I(ZX_OP_JUMP, 3),
+    I(ZX_OP_RETURN, 2),
+};
+/* Throws its argument unless it is a Number. */
+static ZxInstruction fail[] = {
+    I(ZX_OP_ARGUMENT, 0, 0), I(ZX_OP_NUMBER, 1, 0, 0), I(ZX_OP_BINARY, 2, 6, 1, 0),
+    I(ZX_OP_BRANCH, 2, 5),   I(ZX_OP_RETURN, 0),       I(ZX_OP_LINE, 31),
+    I(ZX_OP_THROW, 0),       I(ZX_OP_RETURN, 0),
+};
+/* Calls the closure in its first argument with the second. */
+static ZxInstruction outer[] = {
+    I(ZX_OP_ARGUMENT, 0, 0), I(ZX_OP_ARGUMENT, 1, 1), I(ZX_OP_LINE, 40),
+    I(ZX_OP_CALL, 2, 0, 1),  I(ZX_OP_RETURN, 2),
+};
+/* keep(n): n ? [n, keep(n - 1)] : n */
+static ZxInstruction keep[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),     I(ZX_OP_BRANCH, 0, 7),
+    I(ZX_OP_NUMBER, 1, 0, ONE),  I(ZX_OP_I32, 1, ZX01_SUB, 0, 0, 1),
+    I(ZX_OP_DIRECT, 2, KEEP, 1), I(ZX_OP_ARRAY, 3, 0, 2),
+    I(ZX_OP_RETURN, 3),          I(ZX_OP_RETURN, 0),
+};
+/* A parameter slot changes, while ARGUMENT still reads what was passed. */
+static ZxInstruction reassign[] = {
+    I(ZX_OP_NUMBER, 0, 0, NINE), I(ZX_OP_LOCAL_SET, 0, 0), I(ZX_OP_ARGUMENT, 1, 0),
+    I(ZX_OP_LOCAL_GET, 2, 0),    I(ZX_OP_ARRAY, 3, 1, 2),  I(ZX_OP_RETURN, 3),
+};
+static ZxInstruction endless[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_DIRECT, 1, ENDLESS, 0),
+    I(ZX_OP_RETURN, 1),
+};
+
+static ZxValue call(ZxRuntime *r, uint32_t id, ZxValue a, ZxValue b, size_t n) {
+  ZxValue args[] = {a, b};
+  return zx_call_values(r, zx_direct_closure(r, id), args, n);
+}
+
+static int caught(ZxRuntime *r, uint32_t id, ZxValue a, ZxValue b, size_t n,
+                  ZxValue *result) {
+  ZxValue args[] = {a, b};
+  unsigned depth = r->depth;
+  size_t used = r->stack->used;
+  int ok = zx_protected_call(r, zx_direct_closure(r, id), args, n, result);
+  assert(!r->frame && r->depth == depth && r->stack->used == used);
+  return !ok;
+}
+
+/* The message starts with the line of the instruction that failed. */
+static void failed_at(ZxRuntime *r, ZxValue message, const char *place) {
+  char *text = zx_to_utf8(r, message);
+  assert(!strncmp(text, place, strlen(place)));
+  free(text);
+}
+
+static double chain(ZxValue value) {
+  double sum = 0;
+  while (value.type == ZX_ARRAY) {
+    assert(value.heap->length == 2);
+    sum += value.heap->items[0].number;
+    value = value.heap->items[1];
+  }
+  return sum;
+}
+
+int main(void) {
+  unsigned char any[] = {255, 255}, number[] = {ZX_NUMBER};
+#define FUNCTION(body, count, types)                                                   \
+  {.arity = count,                                                                     \
+   .locals = count,                                                                    \
+   .registers = 7,                                                                     \
+   .length = sizeof body / sizeof *body,                                               \
+   .code = body,                                                                       \
+   .parameters = types}
+  ZxFunction functions[FUNCTIONS] = {
+      [FIB] = FUNCTION(fib, 1, number),         [LOOP] = FUNCTION(loop, 1, number),
+      [FAIL] = FUNCTION(fail, 1, any),          [OUTER] = FUNCTION(outer, 2, any),
+      [KEEP] = FUNCTION(keep, 1, number),       [REASSIGN] = FUNCTION(reassign, 1, any),
+      [ENDLESS] = FUNCTION(endless, 1, number),
+  };
+  ZxRuntime r = {0};
+  ZxValue name = zx_string(&r, u"main", 4);
+  ZxModule module = {0};
+  r.program = (ZxProgram){.strings = &name,
+                          .string_count = 1,
+                          .modules = &module,
+                          .module_count = 1,
+                          .functions = functions,
+                          .function_count = FUNCTIONS};
+  ZxValue none = zx_void(), result;
+
+  assert(call(&r, FIB, zx_number(3), none, 1).number == 2);
+  assert(!r.steps->sites[FIB].steps);
+  assert(call(&r, FIB, zx_number(20), none, 1).number == 6765);
+  assert(r.steps->sites[FIB].steps);
+
+  /* One entry is enough for a loop. Words wrap below zero and above 2^32. */
+  uint32_t expected = 0;
+  for (uint32_t i = 0; i < 1000; i++) {
+    expected = (expected - 2 + i) * 9;
+  }
+  assert(call(&r, LOOP, zx_number(1000), none, 1).number == expected);
+  assert(r.steps->sites[LOOP].steps);
+  assert(call(&r, LOOP, zx_number(1000), none, 1).number == expected);
+
+  /* Collect at every chance while each level holds a live array. */
+  for (int i = 0; i < 12; i++) {
+    r.next_collection = 0;
+    assert(chain(call(&r, KEEP, zx_number(100), none, 1)) == 5050);
+  }
+
+  /* An error leaves every nested frame, and the next call starts clean. */
+  ZxValue thrower = zx_direct_closure(&r, FAIL), text = zx_boolean(1);
+  for (int i = 0; i < 20; i++) {
+    assert(call(&r, OUTER, thrower, zx_number(0), 2).number == 0);
+    assert(caught(&r, OUTER, thrower, text, 2, &result));
+    assert(result.type == ZX_BOOLEAN && result.number == 1);
+  }
+  assert(r.steps->sites[OUTER].steps && r.steps->sites[FAIL].steps);
+
+  /* A closure call still checks argument types and counts. */
+  ZxValue typed = zx_direct_closure(&r, FIB);
+  assert(call(&r, OUTER, typed, zx_number(10), 2).number == 55);
+  assert(caught(&r, OUTER, typed, text, 2, &result));
+  failed_at(&r, result, "main:40:");
+  assert(caught(&r, OUTER, zx_number(1), text, 2, &result));
+
+  ZxValue changes = zx_direct_closure(&r, REASSIGN);
+  for (int i = 0; i < 20; i++) {
+    result = call(&r, OUTER, changes, zx_number(i), 2);
+    assert(result.heap->items[0].number == i && result.heap->items[1].number == 9);
+  }
+
+  /* The call limit is the same however often a function has run. */
+  for (int i = 0; i < 3; i++) {
+    assert(caught(&r, ENDLESS, zx_number(0), none, 1, &result));
+    assert(call(&r, FIB, zx_number(15), none, 1).number == 610);
+  }
+  r.program = (ZxProgram){0};
+  zx_dispose(&r);
+  puts("PASS repeated functions, loops, collection, errors and call limits");
+  return 0;
+}

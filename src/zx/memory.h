@@ -44,15 +44,28 @@ static inline void zx_memory_grow(ZxMemory *m, uint64_t needed) {
   if (size > UINT32_MAX - ZX_MEMORY_PAGE) {
     size = UINT32_MAX - ZX_MEMORY_PAGE;
   }
-  unsigned char *base = realloc(m->base, (size_t)size);
-  unsigned char *pages = realloc(m->ref_pages, (size_t)(size / ZX_MEMORY_PAGE));
-  if (!base || !pages) {
+  /* The shadow stack reserves far more than most programs touch. Take such a
+     jump as new zeroed storage, whose pages cost nothing until they are used,
+     and extend storage that is already mostly in use in place. */
+  int fresh = m->size <= size / 4;
+  unsigned char *base =
+      fresh ? calloc(1, (size_t)size) : realloc(m->base, (size_t)size);
+  if (!base) {
     zx_error("out of memory");
   }
-  memset(base + m->size, 0, (size_t)(size - m->size));
+  if (!fresh) {
+    memset(base + m->size, 0, (size_t)(size - m->size));
+  } else if (m->base) {
+    memcpy(base, m->base, m->size);
+    free(m->base);
+  }
+  m->base = base;
+  unsigned char *pages = realloc(m->ref_pages, (size_t)(size / ZX_MEMORY_PAGE));
+  if (!pages) {
+    zx_error("out of memory");
+  }
   memset(pages + m->size / ZX_MEMORY_PAGE, 0,
          (size_t)((size - m->size) / ZX_MEMORY_PAGE));
-  m->base = base;
   m->ref_pages = pages;
   m->size = (uint32_t)size;
   if (!m->top) {

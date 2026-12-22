@@ -93,28 +93,44 @@ void zx_load_resident_trusted(ZxRuntime *r, const unsigned char *bytes, size_t s
 /* Decodes an undecoded resident-image function before its first call runs
    it. The gate keeps concurrent first calls from decoding twice: the winner
    decodes under its own protection frame so a failure releases the gate, and
-   waiters spin only for the short, guest-code-free decode. */
+   waiters spin only for the short, guest-code-free decode. A function returns
+   from here decoded or not at all: after a failure each waiter decodes it
+   again and reports the failure itself. */
 void zx_lazy_function(ZxRuntime *r, uint32_t index) {
   ZxProgram *p = &r->program;
   if (!p->reader) {
     return;
   }
   ZxFunction *f = &p->functions[index];
-  uint32_t expected = 0;
-  if (__atomic_compare_exchange_n(&f->decode_gate, &expected, 1, 0, __ATOMIC_ACQ_REL,
-                                  __ATOMIC_ACQUIRE)) {
-    if (zx_protected_lazy_decode(r, index)) {
-      f->body = 0;
+  for (;;) {
+    uint32_t state = 0;
+    if (__atomic_compare_exchange_n(&f->decode_gate, &state, 1, 0, __ATOMIC_ACQ_REL,
+                                    __ATOMIC_ACQUIRE)) {
+      ZxFunction before = *f;
+      if (!zx_protected_lazy_decode(r, index)) {
+        /* The last checks run on the decoded code. Forget it, so that the next
+           call decodes from the start. */
+        free(f->code);
+        free(f->types);
+        f->code = NULL;
+        f->types = NULL;
+        f->length = before.length;
+        f->registers = before.registers;
+        f->locals = before.locals;
+        f->decoded = before.decoded;
+        f->packed_operands = before.packed_operands;
+        f->captures = before.captures;
+        f->result = before.result;
+        __atomic_store_n(&f->decode_gate, 0, __ATOMIC_RELEASE);
+        zx_reraise();
+      }
+      __atomic_store_n(&f->body, 0, __ATOMIC_RELEASE);
       __atomic_store_n(&f->decode_gate, 2, __ATOMIC_RELEASE);
-    } else {
-      /* The decode failed: release the gate so another thread, or this
-         caller again, reports the same failure instead of waiting. */
-      __atomic_store_n(&f->decode_gate, 0, __ATOMIC_RELEASE);
-      zx_reraise();
+      return;
     }
-    return;
-  }
-  while (__atomic_load_n(&f->decode_gate, __ATOMIC_ACQUIRE) == 1) {
+    if (state == 2) {
+      return;
+    }
 #if defined(_WIN32)
     Sleep(0);
 #elif !defined(__EMSCRIPTEN__) && !defined(ZX_PORTABLE)

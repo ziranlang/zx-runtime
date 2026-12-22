@@ -398,6 +398,9 @@ struct ZxRuntime {
   ZxValue (*monitor_bounds)(ZxRuntime *);
   int (*window_bounds)(ZxRuntime *, int x, int y, int width, int height);
   int (*window_close)(ZxRuntime *, int force);
+  /* Set by hosts that move animated views on while the program is busy: stops
+   * those of one value until the next picture and returns the frame time they show. */
+  double (*hold_motion)(int owner);
   ZxValue (*bounds)(ZxRuntime *, const char *);
   ZxValue (*dropped)(ZxRuntime *);
   void (*focus)(ZxRuntime *, const char *, int caret, int has_caret);
@@ -436,6 +439,8 @@ struct ZxRuntime {
   const char *locale;
   /* Borrowed callback table for the lifetime of this runtime. */
   const struct ZxFrontend *frontend;
+  /* Repeated functions' second form, built on demand; see execute.c. */
+  struct ZxStepTable *steps;
 };
 
 _Noreturn void zx_error(const char *, ...);
@@ -611,9 +616,17 @@ ZxValue zx_capture_cell(ZxValue, uint32_t);
 void zx_local_new(ZxRuntime *, ZxFrame *, uint32_t, ZxValue);
 ZxValue *zx_global(ZxRuntime *, uint32_t, uint32_t);
 void zx_load(ZxRuntime *, const unsigned char *, size_t);
-/* Decodes an undecoded resident-image function; run_closure calls it before
-   the first call executes the body. */
+/* Decodes an undecoded resident-image function, or reports why it is invalid. */
 void zx_lazy_function(ZxRuntime *, uint32_t index);
+
+/* Call before reading a function's body or frame size. The acquire pairs with
+   the release in zx_lazy_function: seeing a decoded body means seeing its code. */
+static inline void zx_ready_function(ZxRuntime *r, uint32_t index) {
+  if (__atomic_load_n(&r->program.functions[index].body, __ATOMIC_ACQUIRE)) {
+    zx_lazy_function(r, index);
+  }
+}
+
 /* Fibers as values (FIBER_NEW and the other fiber builtins), in fiber.c. */
 ZxValue zx_fiber_value_new(ZxRuntime *, ZxValue function);
 ZxValue zx_fiber_value_resume(ZxRuntime *, ZxValue fiber, ZxValue value);

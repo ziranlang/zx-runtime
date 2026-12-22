@@ -3,7 +3,8 @@
  * A negative count encodes the minimum for a variable-length instruction.
  * ZX_VALUES(name, read, first, step) gathers the remaining operands through
  * read (R for registers, S for strings). ZX_COUNT(name) is its length.
- * LLVM emits branches and returns directly. */
+ * LLVM emits branches and returns directly. Define ZX_STRAIGHT_OPS to leave out
+ * the same three for a loop that handles its own control flow. */
 ZX_INSTRUCTION(UNDEFINED, 1, 1, R(a[0]) = zx_void();)
 ZX_INSTRUCTION(NUMBER, 2, 3,
                R(a[0]) = zx_literal_number((uint64_t)a[1] | ((uint64_t)a[2] << 32));)
@@ -19,7 +20,7 @@ ZX_INSTRUCTION(CAPTURE_GET, 11, 2, R(a[0]) = *zx_frame_capture(&frame, a[1]);)
 ZX_INSTRUCTION(CAPTURE_SET, 12, 2, *zx_frame_capture(&frame, a[0]) = R(a[1]);)
 ZX_INSTRUCTION(BINARY, 13, 4, R(a[0]) = zx_eval_binary(r, a[1], R(a[2]), R(a[3]));)
 ZX_INSTRUCTION(UNARY, 14, 3, R(a[0]) = zx_unary(r, a[1], R(a[2]));)
-#ifndef ZX_COMPILED_OPS
+#if !defined(ZX_COMPILED_OPS) && !defined(ZX_STRAIGHT_OPS)
 ZX_INSTRUCTION(JUMP, 15, 1, pc = a[0] - 1; continue;)
 ZX_INSTRUCTION(
     BRANCH, 16, 2, if (!zx_condition(R(a[0]))) {
@@ -33,7 +34,7 @@ ZX_INSTRUCTION(CALL, 17, -2, {
      caller that wants one value projects through its own semantics. */
   R(a[0]) = zx_call_values(r, R(a[1]), values, ZX_COUNT(values));
 })
-#ifndef ZX_COMPILED_OPS
+#if !defined(ZX_COMPILED_OPS) && !defined(ZX_STRAIGHT_OPS)
 ZX_INSTRUCTION(RETURN, 18, 1, return zx_debug_return(r, &frame, R(a[0]));)
 #endif
 ZX_INSTRUCTION(CLOSURE, 19, -2, {
