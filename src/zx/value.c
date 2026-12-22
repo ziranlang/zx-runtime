@@ -2323,6 +2323,25 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     case ZX_BUILTIN_JOB_ENQUEUE:
     case ZX_BUILTIN_TASK_FINISH:
       return awaitable_builtin(r, id, args, n);
+    case ZX_BUILTIN_BOXED_VALUE:
+      if (n != 1 || args[0].type != ZX_OBJECT || !args[0].heap->data ||
+          ((ObjectIndex *)args[0].heap->data)->boxed.type == ZX_VOID) {
+        zx_error("BOXED_VALUE takes an object that wraps a plain value");
+      }
+      return ((ObjectIndex *)args[0].heap->data)->boxed;
+    case ZX_BUILTIN_KEY_DESCRIPTION:
+      if (n != 1 || !zx_is_symbol(args[0])) {
+        zx_error("KEY_DESCRIPTION takes a unique key");
+      }
+      return symbol_data(args[0])->description;
+    case ZX_BUILTIN_DIGITS: {
+      double radix = n == 2 && args[1].type == ZX_NUMBER ? args[1].number : 0;
+      if (n != 2 || !big_data(args[0]) || radix != trunc(radix) || radix < 2 ||
+          radix > 36) {
+        zx_error("DIGITS takes a big integer and a radix from 2 to 36");
+      }
+      return big_text(r, big_data(args[0]), (unsigned)radix);
+    }
     default:
       zx_error("invalid value builtin");
     }

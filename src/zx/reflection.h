@@ -1594,33 +1594,11 @@ static void initialize_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
                                     zx_utf8(r, key)),
                     method);
     }
-  } else if (named(name, "Boolean") || named(name, "BigInt") || named(name, "Symbol")) {
-    int bigint = named(name, "BigInt");
-    builtin_field(r, proto, "valueOf", primitive_function(r, name, "valueOf", 0),
-                  method);
-    builtin_field(r, proto, "toString", primitive_function(r, name, "toString", bigint),
-                  method);
-    if (named(name, "Boolean")) {
-      object_info(r, proto)->boxed = zx_boolean(0);
-      return;
-    }
-    ZxValue key = well_known_key(r, "toStringTag");
-    put_field(r, proto, key, name);
-    save_state(r, proto, key, (PropertyState){.flags = PROP_CONFIG});
-    if (bigint) {
-      builtin_field(r, proto, "toLocaleString",
-                    primitive_function(r, name, "toLocaleString", 0), method);
-    } else {
-      key = well_known_key(r, "toPrimitive");
-      put_field(r, proto, key, primitive_function(r, name, "[Symbol.toPrimitive]", 1));
-      save_state(r, proto, key, (PropertyState){.flags = PROP_CONFIG});
-      key = zx_utf8(r, "description");
-      put_field(r, proto, key, zx_void());
-      save_state(
-          r, proto, key,
-          (PropertyState){.flags = PROP_CONFIG | PROP_ACCESSOR,
-                          .get = primitive_function(r, name, "get description", 0)});
-    }
+  } else if (named(name, "Boolean")) {
+    object_info(r, proto)->boxed = zx_boolean(0);
+  } else if (named(name, "BigInt")) {
+    builtin_field(r, proto, "toLocaleString",
+                  primitive_function(r, name, "toLocaleString", 0), method);
   } else if (named(name, "RegExp")) {
     initialize_regexp_prototype(r, proto);
   }

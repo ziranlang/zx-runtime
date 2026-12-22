@@ -45,8 +45,10 @@ static void error_field(ZxRuntime *r, ZxValue obj, const char *key, ZxValue valu
   builtin_field(r, obj, key, value, PROP_CONFIG | PROP_WRITE);
 }
 
-/* These methods are shared by every instance. Check the receiver's
- * primitive slot on each call so borrowed methods work across realms. */
+/* BigInt.prototype.toLocaleString is the one wrapper method left here; it
+ * formats with the engine's locale data. The language module defines the
+ * others. Check the receiver's own value on each call so borrowed methods
+ * work across realms. */
 static ZxValue primitive_method(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                                 size_t n) {
   (void)fn;
@@ -58,24 +60,14 @@ static ZxValue primitive_method(ZxRuntime *r, ZxValue fn, const ZxValue *args,
 
 static ZxValue primitive_dispatch(ZxRuntime *r, ZxValue fn, ZxValue receiver,
                                   const ZxValue *args, size_t n) {
-  ZxValue kind = fn.heap->items[0], key = fn.heap->items[1];
+  (void)fn;
   if (receiver.type == ZX_OBJECT && receiver.heap->data) {
     receiver = ((ObjectIndex *)receiver.heap->data)->boxed;
   }
-  if (named(kind, "Boolean") && receiver.type == ZX_BOOLEAN) {
-    return named(key, "valueOf") ? receiver : zx_text(r, receiver);
+  if (!big_data(receiver)) {
+    property_error(r, "incompatible primitive method receiver");
   }
-  if (named(kind, "Symbol") && zx_is_symbol(receiver)) {
-    if (named(key, "get description")) {
-      return symbol_data(receiver)->description;
-    }
-    return named(key, "toString") ? symbol_text(r, receiver) : receiver;
-  }
-  if (named(kind, "BigInt") && big_data(receiver)) {
-    return big_method(r, receiver, key, args, n);
-  }
-  property_error(r, "incompatible primitive method receiver");
-  return zx_void();
+  return big_locale(r, receiver, args, n);
 }
 
 static ZxValue error_stack_getter(ZxRuntime *r, ZxValue fn, const ZxValue *args,

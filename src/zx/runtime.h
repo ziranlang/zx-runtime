@@ -33,7 +33,7 @@ double zx_numeric_apply(unsigned id, double x, double y);
 static inline unsigned zx_builtin_arity(unsigned id) {
   if (id >= ZX_BUILTIN_SAME_VALUE && id < ZX_BUILTIN_COUNT) {
     if (id == ZX_BUILTIN_FIBER_RESUME || id == ZX_BUILTIN_HANDLE_CALL ||
-        id == ZX_BUILTIN_JOB_ENQUEUE) {
+        id == ZX_BUILTIN_JOB_ENQUEUE || id == ZX_BUILTIN_DIGITS) {
       return 2;
     }
     if (id == ZX_BUILTIN_AWAITABLE_SETTLE) {
