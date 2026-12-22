@@ -1744,8 +1744,10 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
                    const ZxImageBindings *bindings, int lazy) {
   in->at = 4;
   uint32_t rev = word(in);
-  require01(in, rev == ZX_IMAGE_VERSION || rev == ZX_IMAGE_REV_TYPES,
-            "unsupported revision");
+  if (rev != ZX_IMAGE_VERSION && rev != ZX_IMAGE_REV_TYPES && !trusted01) {
+    zx_error("ZX01 made by a newer version, or damaged (image revision %u) at byte %zu",
+             (unsigned)rev, in->at);
+  }
   if (layout) {
     layout->version = rev;
   }
