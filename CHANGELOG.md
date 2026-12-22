@@ -14,3 +14,4 @@
 - Obsolete features, alternate encodings, malformed framing and `convert` mode 9 are rejected.
 - Loading allocates less, and ordinary array reads, writes and numeric table scans are faster.
 - Errors thrown from native methods no longer leak memory, and protected calls restore the caller's error context.
+- Fixed: a rare wrong result when memory was cleaned up during `finally`.

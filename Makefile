@@ -28,11 +28,15 @@ build/frontend: tests/frontend.c src/zx/context.c build/libzx.a
 build/conversions: tests/conversions.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
+build/pending: tests/pending.c src/zx/context.c build/libzx.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
+
 build/plain-slots: tests/plain_slots.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
-check: build/reader build/frontend build/conversions build/plain-slots
+check: build/reader build/frontend build/conversions build/plain-slots build/pending
 	./build/plain-slots
+	./build/pending
 	./build/conversions
 	./build/frontend
 	$(MAKE) -C $(SPEC) build/zx01-check build/zx01-ssa-oracle
@@ -43,4 +47,4 @@ check: build/reader build/frontend build/conversions build/plain-slots
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/numeric_api.py
 
 clean:
-	rm -f build/libzx.a build/reader build/frontend build/conversions build/plain-slots
+	rm -f build/libzx.a build/reader build/frontend build/conversions build/plain-slots build/pending

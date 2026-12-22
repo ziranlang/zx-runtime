@@ -4018,11 +4018,6 @@ ZxValue zx_method_spread(ZxRuntime *r, ZxValue object, ZxValue name,
    that already passed through the finisher, and 2 return, 3 break and 4
    continue transfers that cross the try boundary. */
 
-static ZxValue protocol(ZxRuntime *r, int tag, ZxValue value) {
-  ZxValue items[3] = {zx_number(tag), value, zx_number((double)ZX_TRY_MARK)};
-  return zx_array(r, items, 3);
-}
-
 static int transfer(ZxValue array) {
   return array.type == ZX_ARRAY && array.heap->length == 3 &&
          array.heap->items[2].type == ZX_NUMBER &&
@@ -4030,48 +4025,28 @@ static int transfer(ZxValue array) {
 }
 
 ZxValue zx_try_call(ZxRuntime *r, ZxValue body, ZxValue catcher, ZxValue finisher) {
-  ZxValue result;
-  int ok = zx_protected_call(r, body, NULL, 0, &result);
-  if (ok && transfer(result)) {
-    /* A return or other transfer from the body passes through after the
-       finisher runs. */
-    if (finisher.type == ZX_FUNCTION) {
-      ZxValue ignored;
-      zx_protected_call(r, finisher, NULL, 0, &ignored);
-    }
-    return result;
-  }
-  if (ok) {
-    if (finisher.type == ZX_FUNCTION) {
-      ZxValue ignored;
-      zx_protected_call(r, finisher, NULL, 0, &ignored);
-    }
-    return protocol(r, 0, result);
-  }
-  if (catcher.type != ZX_FUNCTION) {
-    if (finisher.type == ZX_FUNCTION) {
-      ZxValue ignored;
-      zx_protected_call(r, finisher, NULL, 0, &ignored);
-    }
-    zx_throw(r, result);
-  }
-  ZxValue caught;
-  int handled = zx_protected_call(r, catcher, &result, 1, &caught);
-  if (handled && transfer(caught)) {
-    if (finisher.type == ZX_FUNCTION) {
-      ZxValue ignored;
-      zx_protected_call(r, finisher, NULL, 0, &ignored);
-    }
-    return caught;
+  /* The outcome so far must survive a collection in the catcher or finisher. */
+  ZxValue live[2] = {zx_void(), zx_void()};
+  ZxRoots roots = {r->roots, live, 2};
+  r->roots = &roots;
+  int tag = 0, ok = zx_protected_call(r, body, NULL, 0, &live[0]);
+  if (!ok && catcher.type == ZX_FUNCTION) {
+    tag = 5;
+    ok = zx_protected_call(r, catcher, &live[0], 1, &live[1]);
+    live[0] = live[1];
   }
   if (finisher.type == ZX_FUNCTION) {
-    ZxValue ignored;
-    zx_protected_call(r, finisher, NULL, 0, &ignored);
+    zx_protected_call(r, finisher, NULL, 0, &live[1]);
   }
-  if (!handled) {
-    zx_throw(r, caught);
+  r->roots = roots.parent;
+  if (!ok) {
+    zx_throw(r, live[0]);
   }
-  return protocol(r, 5, caught);
+  if (transfer(live[0])) {
+    return live[0];
+  }
+  ZxValue items[3] = {zx_number(tag), live[0], zx_number((double)ZX_TRY_MARK)};
+  return zx_array(r, items, 3);
 }
 
 int zx_try_result(ZxValue array, ZxValue *value) {
