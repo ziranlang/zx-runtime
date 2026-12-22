@@ -508,6 +508,41 @@ static int integrity_level(ZxRuntime *r, ZxValue obj, int freeze, int change) {
   return ok;
 }
 
+enum { STATE_KEY, STATE_NAME, STATE_VALUE, STATE_LENGTH };
+
+/* The [key, name, value] of STATE_SET, or NULL. */
+static ZxValue *object_state(ZxValue value) {
+  const ObjectIndex *info = value.type == ZX_OBJECT ? value.heap->data : NULL;
+  return info && info->state.type == ZX_ARRAY ? info->state.heap->items : NULL;
+}
+
+/* STATE_SET (object, key, name, value). The key is compared by identity, so
+ * only the module that made it can read or replace the state. */
+static ZxValue state_set(ZxRuntime *r, const ZxValue *args, size_t n) {
+  if (n != STATE_LENGTH + 1 || args[0].type != ZX_OBJECT || args[1].type != ZX_OBJECT ||
+      args[2].type != ZX_STRING) {
+    zx_error("a hidden state requires an ordinary object, a key object and a name");
+  }
+  ZxValue *state = object_state(args[0]);
+  if (!state) {
+    ZxValue fresh = zx_array(r, args + 1, STATE_LENGTH);
+    object_info(r, args[0])->state = fresh;
+  } else if (state[STATE_KEY].heap != args[1].heap) {
+    property_error(r, "the object already has a state of another module");
+  } else {
+    state[STATE_NAME] = args[2];
+    state[STATE_VALUE] = args[3];
+  }
+  return zx_void();
+}
+
+static ZxValue state_get(ZxValue value, ZxValue key) {
+  const ZxValue *state = object_state(value);
+  return state && key.type == ZX_OBJECT && state[STATE_KEY].heap == key.heap
+             ? state[STATE_VALUE]
+             : zx_void();
+}
+
 static ZxValue object_tag(ZxRuntime *r, ZxValue target) {
   if (target.type == ZX_VOID || target.type == ZX_NULL) {
     return zx_utf8(r, target.type == ZX_VOID ? "[object Undefined]" : "[object Null]");
@@ -528,7 +563,8 @@ static ZxValue object_tag(ZxRuntime *r, ZxValue target) {
   ZxValue obj = proxy_object(target) ? target : object_prototype(r, target);
   ZxValue custom = zx_get(r, obj, well_known_key(r, "toStringTag"));
   if (custom.type != ZX_STRING) {
-    custom = zx_utf8(r, tag);
+    const ZxValue *state = object_state(target);
+    custom = state ? state[STATE_NAME] : zx_utf8(r, tag);
   }
   return zx_binary(r, 0, zx_binary(r, 0, zx_utf8(r, "[object "), custom),
                    zx_utf8(r, "]"));

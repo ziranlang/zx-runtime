@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `STATE_SET` and `STATE_GET` give an object a hidden state that only one module can read.
 - A call that is too deep throws a `RangeError` instead of a string.
 - The handler of `HANDLE_CALL` can make calls after a stack overflow.
 - Promise and disposal rules are gone from the runner; `ziran/javascript` has them. `zx_await` waits for awaitables only.

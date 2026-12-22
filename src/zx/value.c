@@ -840,6 +840,7 @@ enum { OBJECT_INDEX_MIN = 16 };
 typedef struct {
   size_t capacity;
   ZxValue descriptors, prototype, boxed;
+  ZxValue state; /* [key, class name, value] of STATE_SET, or void */
   ZxHeap *iterator_state;
   int iterator_kind, fixed;
   size_t slots[];
@@ -1033,6 +1034,8 @@ static ZxValue iterator_intrinsic(ZxRuntime *, ZxValue, ZxValue);
 static bool typed_number_element(ZxValue, ZxValue, ZxValue *, bool);
 static int is_array_object(ZxRuntime *, ZxValue);
 static ZxValue exotic_new(ZxRuntime *, const ZxValue *, size_t);
+static ZxValue state_set(ZxRuntime *, const ZxValue *, size_t);
+static ZxValue state_get(ZxValue, ZxValue);
 static ZxValue exotic_state(ZxValue);
 static void exotic_revoke(ZxValue);
 static ZxValue intl_namespace(ZxRuntime *);
@@ -2261,6 +2264,13 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
         zx_error("a delegating object's state takes one value");
       }
       return exotic_state(args[0]);
+    case ZX_BUILTIN_STATE_SET:
+      return state_set(r, args, n);
+    case ZX_BUILTIN_STATE_GET:
+      if (n != 2) {
+        zx_error("a hidden state takes a value and a key");
+      }
+      return state_get(args[0], args[1]);
     case ZX_BUILTIN_EXOTIC_REVOKE:
       if (n != 1) {
         zx_error("revoking a delegating object takes one value");
@@ -3623,6 +3633,7 @@ static void trace_pending(ZxRuntime *r, ZxValue *cleanup) {
           mark(info->descriptors);
           mark(info->prototype);
           mark(info->boxed);
+          mark(info->state);
           if (info->iterator_state) {
             mark((ZxValue){ZX_FUNCTION, .heap = info->iterator_state});
           }

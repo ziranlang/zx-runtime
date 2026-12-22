@@ -58,7 +58,7 @@ static inline unsigned zx_builtin_arity(unsigned id) {
       return 2;
     }
     if (id == ZX_BUILTIN_PROPERTY_SET || id == ZX_BUILTIN_EXOTIC_NEW ||
-        id == ZX_BUILTIN_RECEIVER_FUNCTION) {
+        id == ZX_BUILTIN_STATE_SET || id == ZX_BUILTIN_RECEIVER_FUNCTION) {
       return 4;
     }
     if (id == ZX_BUILTIN_CALL_WITH_RECEIVER || id == ZX_BUILTIN_PROPERTY_GET ||
@@ -67,7 +67,7 @@ static inline unsigned zx_builtin_arity(unsigned id) {
       return 3;
     }
     if (id == ZX_BUILTIN_PROPERTY_HAS || id == ZX_BUILTIN_PROPERTY_DELETE ||
-        id == ZX_BUILTIN_PARENT_SET) {
+        id == ZX_BUILTIN_PARENT_SET || id == ZX_BUILTIN_STATE_GET) {
       return 2;
     }
     if (id == ZX_BUILTIN_SAME_VALUE || id == ZX_BUILTIN_INVOKE_VALUES ||
