@@ -360,8 +360,11 @@ static ZxValue primitive_from_methods(ZxRuntime *r, ZxValue value, int prefer_st
   ZxValue live[] = {value, zx_void()};
   ZxRoots roots = {r->roots, live, 2};
   r->roots = &roots;
+  int registered = value.type != ZX_ARRAY;
   for (int i = 0; i < 2; i++) {
-    live[1] = zx_get(r, value, zx_utf8(r, i == prefer_string ? "valueOf" : "toString"));
+    ZxValue key = zx_utf8(r, i == prefer_string ? "valueOf" : "toString");
+    registered |= method_find(r, CORE_ARRAY / CORE_KIND, key) != NULL;
+    live[1] = zx_get(r, value, key);
     if (live[1].type == ZX_FUNCTION) {
       ZxValue result = invoke_with_receiver(r, live[1], value, NULL, 0);
       if (!proxy_object(result)) {
@@ -370,8 +373,7 @@ static ZxValue primitive_from_methods(ZxRuntime *r, ZxValue value, int prefer_st
       }
     }
   }
-  if (value.type == ZX_ARRAY &&
-      !method_find(r, CORE_ARRAY / CORE_KIND, zx_utf8(r, "toString"))) {
+  if (!registered) {
     ZxValue text = array_text(r, value);
     r->roots = roots.parent;
     return text;
