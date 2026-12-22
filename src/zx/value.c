@@ -1083,6 +1083,12 @@ static ZxValue function_get_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rec
 /* Materialize the shared intrinsic on first access, even when a method is
  * read before Array.prototype itself. Deleted methods stay deleted. */
 static void ensure_array_member(ZxRuntime *r, ZxValue key) {
+  /* The names of array methods start with a small letter, and none is longer
+     than toLocaleString. */
+  if (key.type == ZX_STRING && (!key.heap->length || key.heap->length > 14 ||
+                                key.heap->text[0] < 'a' || key.heap->text[0] > 'z')) {
+    return;
+  }
   if (known_prototype(r, "Array").type == ZX_VOID &&
       (sequence_method_name(ZX_ARRAY, key) || named(key, "constructor") ||
        (zx_is_symbol(key) && equal(key, well_known_key(r, "iterator"))))) {

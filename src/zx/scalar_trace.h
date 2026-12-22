@@ -35,7 +35,14 @@ enum {
    callees; STRING_AT plus a relative instruction offset identifies a
    literal's STRING instruction; a PACK function instead records the literal
    and callee globals as bindings. */
-enum { TYPEOF_FN = ZX_TRACE_STEPS + 1, NUMBER_FN, TYPE_NUMBER, APPLY_FN, STRING_AT };
+enum {
+  TYPEOF_FN = ZX_TRACE_STEPS + 1,
+  NUMBER_FN,
+  TYPE_NUMBER,
+  APPLY_FN,
+  KIND_FN,
+  STRING_AT
+};
 
 /* IDs above the scalar temporaries describe fresh lists. They have no runtime
    representation in a batch. Moves preserve the ID, constant in-bounds reads
@@ -1104,8 +1111,13 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
       t->alias[dst] = 255;
       continue;
     case ZX_OP_BUILTIN:
-      if (f->result == ZX_RESULT_PACK || (a[1] != 19 && a[1] != ZX_BUILTIN_NUMBER &&
-                                          a[1] != ZX_BUILTIN_CALL_THIS)) {
+      if (a[1] == ZX_BUILTIN_VALUE_TYPE) {
+        path[dst] = KIND_FN;
+        t->alias[dst] = 255;
+        continue;
+      }
+      if (f->result == ZX_RESULT_PACK ||
+          (a[1] != 19 && a[1] != ZX_BUILTIN_NUMBER && a[1] != ZX_BUILTIN_CALL_THIS)) {
         return 0;
       }
       path[dst] = a[1] == 19                  ? TYPEOF_FN
@@ -1243,6 +1255,21 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
         path[dst] = type ? TYPE_NUMBER : 0;
         continue;
       }
+      /* The kind of a proven Number or Boolean is a constant. */
+      if (ins->count == 3 && a[1] < regs && a[2] < regs && path[a[1]] == KIND_FN) {
+        unsigned id = t->alias[a[2]];
+        if (id == 255 ||
+            (t->type[id] != ZX_BOOLEAN && !zx_trace_expect(t, id, ZX_NUMBER))) {
+          return 0;
+        }
+        if (id < ZX_TRACE_REGS) {
+          t->read[id] = 1;
+        }
+        double tag = t->type[id] == ZX_BOOLEAN ? ZX_BOOLEAN : ZX_NUMBER;
+        memcpy(&step->bits, &tag, sizeof tag);
+        op = ZX_TRACE_CONSTANT;
+        break;
+      }
       if (f->result == ZX_RESULT_PACK || ins->count < 3 || a[1] >= regs ||
           !path[a[1]] || path[a[1]] > ZX_TRACE_STEPS ||
           !zx_trace_inline(t, program, f->code[top + path[a[1]] - 1].args, ins, regs)) {
@@ -1295,15 +1322,16 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
       break;
     }
     case ZX_OP_TYPED_UNBOX:
-      /* The typed loop head asserts its condition is a plain boolean; the
-         value itself is unchanged, so the plan keeps the alias. Any other
-         unbox shape replays in the interpreter. */
+      /* A typed read asserts a plain Boolean or a float Number. The value
+         itself is unchanged, so the plan keeps the alias. Any other unbox
+         shape replays in the interpreter. */
       if (a[2] >= regs) {
         return 0;
       }
       {
         unsigned id = t->alias[a[2]];
-        if (id == 255 || !zx_trace_expect(t, id, ZX_BOOLEAN)) {
+        if (id == 255 ||
+            !zx_trace_expect(t, id, a[1] == ZX01_F64 ? ZX_NUMBER : ZX_BOOLEAN)) {
           return 0;
         }
         t->alias[dst] = id;
@@ -1324,7 +1352,9 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
       unsigned mode = ins->op == ZX_OP_I32 ? a[2] : 0;
       int unary = 0;
       if (ins->op == ZX_OP_TYPED_COMPARE) {
-        if ((type != ZX01_I32 && type != ZX01_F32 && type != ZX01_F64) || a[2] > 9) {
+        int real = type == ZX01_F32 || type == ZX01_F64;
+        if (real ? a[2] > 1 && (a[2] < 10 || a[2] > 13)
+                 : type != ZX01_I32 || a[2] > 9) {
           return 0;
         }
       } else if (ins->op == ZX_OP_I32 || type == ZX01_I32) {
@@ -1367,6 +1397,19 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
       }
       if (l < ZX_TRACE_REGS) {
         t->read[l] = 1;
+      }
+      /* A tag test on a proven operand compares two constants. */
+      if (ins->op == ZX_OP_TYPED_COMPARE && type == ZX01_F64 && l >= ZX_TRACE_REGS &&
+          r >= ZX_TRACE_REGS && t->steps[l - ZX_TRACE_REGS].op == ZX_TRACE_CONSTANT &&
+          t->steps[r - ZX_TRACE_REGS].op == ZX_TRACE_CONSTANT) {
+        ZxValue x = zx_number(0), y = x;
+        memcpy(&x.number, &t->steps[l - ZX_TRACE_REGS].bits, sizeof x.number);
+        memcpy(&y.number, &t->steps[r - ZX_TRACE_REGS].bits, sizeof y.number);
+        double same = zx_typed_compare(type, v3, x, y).number;
+        memcpy(&step->bits, &same, sizeof same);
+        kind = ZX_BOOLEAN;
+        op = ZX_TRACE_CONSTANT;
+        break;
       }
       *step = (ZxTraceStep){ins->op == ZX_OP_I32     ? ZX_TRACE_I32
                             : ins->op == ZX_OP_TYPED ? ZX_TRACE_TYPED_STEP

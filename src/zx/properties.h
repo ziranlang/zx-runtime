@@ -32,6 +32,7 @@ static ZxValue function_fields(ZxRuntime *, ZxValue, int);
 static ZxValue intrinsic_prototype(ZxRuntime *, ZxValue);
 static ZxValue object_prototype(ZxRuntime *, ZxValue);
 static int is_exotic(ZxValue);
+
 /* Object internal methods share one dispatch with the Object builtins; the
  * codes sit above every builtin ID. Methods report failure as false. */
 enum {
@@ -49,6 +50,7 @@ enum {
   METHOD_APPLY = 0x10000 + ZX_OPERATION_CALL,
   METHOD_CONSTRUCT = 0x10000 + ZX_OPERATION_CONSTRUCT
 };
+
 static ZxValue exotic_operation(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue object_operation(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue construct_value(ZxRuntime *, ZxValue, ZxValue, ZxValue);
@@ -486,7 +488,19 @@ static ZxValue property_bigint(ZxRuntime *r, ZxValue value) {
  * the dense prefix use the same traced side record as named properties. */
 static size_t array_length(ZxRuntime *r, ZxValue array) {
   if (array.heap->data) {
-    ZxValue length = raw_field(r, array_fields(r, array, 0), zx_utf8(r, "length"));
+    ZxValue fields = array_fields(r, array, 0);
+    /* Only a sparse array stores its length. Comparing a few names takes less
+     * than looking one up. */
+    if (fields.type == ZX_OBJECT && fields.heap->length <= 4) {
+      size_t i = 0;
+      while (i < fields.heap->length && !named(fields.heap->keys[i], "length")) {
+        i++;
+      }
+      if (i == fields.heap->length) {
+        return array.heap->length;
+      }
+    }
+    ZxValue length = raw_field(r, fields, zx_utf8(r, "length"));
     if (length.type == ZX_NUMBER) {
       return (size_t)length.number;
     }
