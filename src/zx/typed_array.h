@@ -892,6 +892,9 @@ static ZxValue numeric_constructor(ZxRuntime *r, const ZxValue *args, size_t cou
     as_view(result)->tracking = remainder && storage->resizable;
     return result;
   }
+  if (source.type != ZX_ARRAY && !as_view(source)) {
+    return typed_create(r, kind, ZX_TA_FROM, zx_void(), &source, 1);
+  }
   size_t length = sequence_length(source);
   ZxValue result = allocate_view(r, kind, length);
   ZxRoots roots = {r->roots, &result, 1};

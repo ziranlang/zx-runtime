@@ -7,6 +7,7 @@
 - Arithmetic follows no source language: two numbers are computed directly, for anything else the image names a function. Older images must be built again.
 - `Object.prototype`'s methods are gone from the runner; `ziran/javascript/object-prototype` has them. `STATE_NAME` gives the class name of a value's hidden state.
 - Methods of numbers, strings, arrays and typed arrays run through a table the image fills with `METHOD_DEFINE`; the runner converts no operands and knows no names itself. Pattern methods still have their rules here.
+- Typed arrays take every iterable and array-like object, as in `new Uint8Array(new Set([1]))`; `indexOf` and `includes` search them 15 times faster or more.
 - `splice`, `shift`, `concat`, `slice` and `push` run five times faster or more. Host code appends with `zx_array_push` and joins with `zx_array_join`.
 - The set operations of `Set`, `Map.groupBy` and `getOrInsert` are gone from the runner; `ziran/javascript/collections` has them.
 - `BOXED_VALUE`, `KEY_DESCRIPTION` and `DIGITS` read a wrapped value, a unique key's description and a big integer's digits. The runner keeps no `Boolean`, `Symbol` or `BigInt` method except `BigInt.prototype.toLocaleString`.
