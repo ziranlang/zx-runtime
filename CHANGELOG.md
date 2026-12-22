@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `PRINT` flushes each line, as Node does, so a running app's log and the lines before a crash are kept.
 - Calling a method of an object takes half the time in the interpreter: the function runs in the same loop, and one that uses its receiver gets it.
 - `PATTERN_MATCH` gives the texts of the groups, all matches at once, or only whether there is a match, without a list per match.
 - The `Symbol` function's own properties, the well-known symbols, `for` and `keyFor`, are gone from the runner; `ziran/javascript/primitive` defines them.

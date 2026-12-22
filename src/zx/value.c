@@ -2558,7 +2558,10 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     if (r->write) {
       r->write(r->host, "\n", 1);
     } else {
+      /* Each line is out when the call returns, as in Node, so a running app's
+       * log and the lines before a crash are kept. */
       putchar('\n');
+      fflush(stdout);
     }
     return zx_void();
   }
