@@ -760,8 +760,9 @@ int zx_awaitable_settle(ZxRuntime *, ZxValue awaitable, ZxValue value,
 void zx_awaitable_react(ZxRuntime *, ZxValue awaitable, ZxValue done,
                         ZxValue failed, ZxValue state);
 void zx_awaitable_parent_set(ZxRuntime *, ZxValue parent);
-/* The parent that the running code sees, or void without a setting. */
-ZxValue zx_awaitable_parent(ZxRuntime *);
+/* Where the running code looks up members of AWAITABLE, or void if no module
+   with a setting is running or made it. */
+ZxValue zx_awaitable_parent(ZxRuntime *, ZxValue awaitable);
 void zx_task_finish(ZxRuntime *, ZxValue function);
 #ifdef ZX_NO_ASYNC
 ZxValue zx_await_unavailable(ZxRuntime *, ZxValue value);

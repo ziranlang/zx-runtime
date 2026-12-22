@@ -42,6 +42,7 @@ struct Promise {
   ZxValue value;
   Waiter *waiters;
   uint32_t slot; /* One-based index into the runtime's retained promises. */
+  uint32_t home; /* One-based module whose parent applied where it was made. */
   int state, handled, reported;
 };
 
@@ -159,13 +160,18 @@ static void promise_trace(void *data, void (*mark)(ZxValue)) {
 
 const ZxClass zx_promise_class = {"Promise", promise_finalize, promise_trace};
 
-ZxValue zx_promise_new(ZxRuntime *r) {
+static uint32_t parent_module(ZxRuntime *, ZxValue function);
+
+static ZxValue new_promise(ZxRuntime *r, ZxValue function) {
   Promise *promise = calloc(1, sizeof *promise);
   if (!promise) {
     zx_error("out of memory");
   }
+  promise->home = parent_module(r, function);
   return zx_userdata(r, &zx_promise_class, promise, zx_void());
 }
+
+ZxValue zx_promise_new(ZxRuntime *r) { return new_promise(r, zx_void()); }
 
 static Promise *promise_record(ZxValue value) {
   return zx_userdata_data(value, &zx_promise_class);
@@ -410,6 +416,24 @@ static ZxValue delay_promise(ZxRuntime *r, double milliseconds) {
   return delay->promise;
 }
 
+static void drop_first_delay(Async *async) {
+  Delay *delay = async->delays;
+  async->delays = delay->next;
+  if (!async->delays) {
+    async->last_delay = NULL;
+  }
+  free(delay);
+}
+
+/* The next delay to wait for. The program ends a delay early when it settles the
+ * awaitable itself; such a delay no longer counts. */
+static Delay *first_delay(Async *async) {
+  while (async->delays && zx_promise_settled(async->delays->promise)) {
+    drop_first_delay(async);
+  }
+  return async->delays;
+}
+
 ZxValue zx_promise_builtin(ZxRuntime *r, int id, const ZxValue *args,
                            size_t count) {
   if (id == ZX_BUILTIN_DELAY) {
@@ -469,7 +493,7 @@ static ZxValue create_task(ZxRuntime *r, ZxValue fn, const ZxValue *args,
     zx_fiber_check_nesting(r);
   }
   Task *task = add_task(r, fn, args, n);
-  ZxValue promise = task->promise = zx_promise_new(r);
+  ZxValue promise = task->promise = new_promise(r, fn);
   task->async_body = async_body;
   if (async_body) {
     resume_task(r, task);
@@ -672,16 +696,35 @@ void zx_task_finish(ZxRuntime *r, ZxValue function) {
   task_current->finish = function;
 }
 
-/* The slot of the module whose code runs in FRAME, or NULL for a host function.
- */
-static ZxValue *parent_slot(ZxRuntime *r, const ZxFrame *frame) {
+/* The slot of the module that FN belongs to, or NULL for a host function. */
+static ZxValue *parent_slot(ZxRuntime *r, ZxValue fn) {
   Async *async = r->async;
-  ZxValue fn = frame->closure;
   if (fn.type != ZX_FUNCTION || fn.heap->builtin != ZX_HEAP_CLOSURE) {
     return NULL;
   }
   return &async->parents.heap
               ->items[r->program.functions[fn.heap->function].module];
+}
+
+/* One-based index of the module that decides where FUNCTION looks up members of
+ * awaitables: its own, or the nearest caller with a setting. Zero if none. */
+static uint32_t parent_module(ZxRuntime *r, ZxValue function) {
+  Async *async = r->async;
+  if (!async || async->parents.type == ZX_VOID) {
+    return 0;
+  }
+  const ZxFrame *frame = r->frame;
+  for (;;) {
+    ZxValue *slot = parent_slot(r, function);
+    if (slot && slot->type != ZX_VOID) {
+      return (uint32_t)(slot - async->parents.heap->items) + 1;
+    }
+    if (!frame) {
+      return 0;
+    }
+    function = frame->closure;
+    frame = frame->parent;
+  }
 }
 
 void zx_awaitable_parent_set(ZxRuntime *r, ZxValue parent) {
@@ -695,7 +738,7 @@ void zx_awaitable_parent_set(ZxRuntime *r, ZxValue parent) {
     free(unset);
   }
   ZxValue *slot = r->frame && async->parents.type != ZX_VOID
-                      ? parent_slot(r, r->frame)
+                      ? parent_slot(r, r->frame->closure)
                       : NULL;
   if (!slot) {
     zx_error("only a module's own code can set where it looks up members");
@@ -704,24 +747,21 @@ void zx_awaitable_parent_set(ZxRuntime *r, ZxValue parent) {
 }
 
 /* A module without its own setting looks where its caller looks, so a helper
- * shows an awaitable to each language as that language sees it. */
-ZxValue zx_awaitable_parent(ZxRuntime *r) {
-  Async *async = r->async;
-  if (async && async->parents.type != ZX_VOID) {
-    for (const ZxFrame *frame = r->frame; frame; frame = frame->parent) {
-      ZxValue *slot = parent_slot(r, frame);
-      if (slot && slot->type != ZX_VOID) {
-        return *slot;
-      }
-    }
+ * shows an awaitable to each language as that language sees it. A program part
+ * that has no setting at all, like Lua, sees it as the code that made it does. */
+ZxValue zx_awaitable_parent(ZxRuntime *r, ZxValue awaitable) {
+  uint32_t module = parent_module(r, zx_void());
+  if (!module) {
+    module = promise_record(awaitable)->home;
   }
-  return zx_void();
+  Async *async = r->async;
+  return module ? async->parents.heap->items[module - 1] : zx_void();
 }
 
 /* A host delay of -1 means no other work is scheduled. */
 double zx_async_delay_ms(ZxRuntime *r, double host_delay) {
   Async *async = r->async;
-  if (async && async->delays) {
+  if (async && first_delay(async)) {
     double left = async->delays->deadline - zx_async_time();
     if (host_delay < 0 || left < host_delay) {
       return left > 0 ? left : 0;
@@ -741,7 +781,7 @@ int zx_async_pending(ZxRuntime *r) {
   if (!async || r->trapped) {
     return 0;
   }
-  if (async->ready || async->delays || (async->hooks && async->tasks)) {
+  if (async->ready || first_delay(async) || (async->hooks && async->tasks)) {
     return 1;
   }
   /* A registered reaction alone cannot make progress or keep the
@@ -771,7 +811,7 @@ int zx_async_ready(ZxRuntime *r) {
   Async *async = r->async;
   return async &&
          (async->ready || (async->tasks && async->hooks) ||
-          (async->delays && async->delays->deadline <= zx_async_time()));
+          (first_delay(async) && async->delays->deadline <= zx_async_time()));
 }
 
 int zx_async_pump(ZxRuntime *r) { return zx_async_step(r, SIZE_MAX); }
@@ -788,15 +828,10 @@ int zx_async_step(ZxRuntime *r, size_t limit) {
       hook->advance(hook->host);
     }
     /* Drain microtasks between consecutive timer callbacks. */
-    if (!async->ready && async->delays &&
+    if (!async->ready && first_delay(async) &&
         async->delays->deadline <= zx_async_time()) {
-      Delay *delay = async->delays;
-      async->delays = delay->next;
-      if (!async->delays) {
-        async->last_delay = NULL;
-      }
-      zx_promise_resolve(r, delay->promise, zx_void());
-      free(delay);
+      zx_promise_resolve(r, async->delays->promise, zx_void());
+      drop_first_delay(async);
       progress = 1;
       limit--;
       continue;

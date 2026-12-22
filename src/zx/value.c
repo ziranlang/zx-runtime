@@ -1559,7 +1559,7 @@ static ZxValue object_prototype(ZxRuntime *r, ZxValue value) {
   }
 #ifndef ZX_NO_ASYNC
   if (zx_is_promise(value)) {
-    ZxValue parent = zx_awaitable_parent(r);
+    ZxValue parent = zx_awaitable_parent(r, value);
     if (parent.type != ZX_VOID) {
       return parent;
     }

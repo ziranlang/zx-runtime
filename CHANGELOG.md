@@ -6,6 +6,8 @@
 - A call that is too deep throws a `RangeError` instead of a string.
 - The handler of `HANDLE_CALL` can make calls after a stack overflow.
 - Promise and disposal rules are gone from the runner; `ziran/javascript` has them. `zx_await` waits for awaitables only.
+- A program can end a delay early by settling its awaitable; the delay no longer keeps the program alive.
+- An awaitable keeps the parent that applied where it was made, for code such as Lua that sets none.
 - Async bodies or fibers that start each other without end throw a RangeError after 10,000 levels.
 - `BOXED_IS` also answers for big integers and symbols; any other kind is an error.
 - Standalone ZX01 loader, interpreter and host interfaces, with a headless archive build. `portable.mk` lists its sources.
