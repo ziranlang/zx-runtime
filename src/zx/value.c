@@ -1372,103 +1372,75 @@ static double signed32(uint32_t value) {
   return zx_i32_signed(value);
 }
 
-static ZxValue binary_other(ZxRuntime *r, unsigned op, ZxValue a, ZxValue b) {
-  if (op == 6 || op == 7) {
-    return zx_boolean(op == 6 ? equal(a, b) : !equal(a, b));
-  }
-  /* ToPrimitive is observable. Perform it left-to-right and keep the
-   * first result alive across the second conversion. */
-  if (proxy_object(a) || proxy_object(b)) {
-    int hint = op == 0 ? -1 : 0;
-    int numeric = (op >= 1 && op <= 5) || (op >= 12 && op <= 17);
-    a = ordinary_primitive(r, a, hint);
-    if (numeric && !big_data(a)) {
-      a = zx_number(property_number(r, a));
-    }
-    ZxRoots roots = {r->roots, &a, 1};
-    r->roots = &roots;
-    b = ordinary_primitive(r, b, hint);
-    if (numeric && !big_data(b)) {
-      b = zx_number(property_number(r, b));
-    }
-    r->roots = roots.parent;
-  }
-  if (op == 0 && (a.type == ZX_STRING || b.type == ZX_STRING)) {
-    a = zx_text(r, a);
-    b = zx_text(r, b);
-    ZxValue v = heap(r, ZX_STRING, a.heap->length + b.heap->length);
-    memcpy(v.heap->text, a.heap->text, a.heap->length * 2);
-    memcpy(v.heap->text + a.heap->length, b.heap->text, b.heap->length * 2);
-    return v;
-  }
-  if (big_data(a) || big_data(b)) {
-    return big_binary(r, op, a, b);
-  }
-  if (a.type == ZX_STRING && b.type == ZX_STRING && op >= 8 && op <= 11) {
-    int c = zx_string_order(a, b);
-    return zx_boolean(op == 8 ? c < 0 : op == 9 ? c <= 0 : op == 10 ? c > 0 : c >= 0);
-  }
-  a = zx_number(property_number(r, a));
-  b = zx_number(property_number(r, b));
-  return zx_binary(r, op, a, b);
-}
-
 ZxValue zx_binary(ZxRuntime *r, unsigned op, ZxValue a, ZxValue b) {
   return zx_eval_binary(r, op, a, b);
 }
 
-ZxValue zx_binary_special(ZxRuntime *r, unsigned op, ZxValue a, ZxValue b) {
-  if (op == 19 || op == 20) {
-    int same = loose_equal(r, a, b);
-    return zx_boolean(op == 19 ? same : !same);
+static _Noreturn void operand_error(ZxRuntime *r, unsigned op, ZxValue wrong) {
+  static const char *const names[] = {
+      "+",  "-", "*",  "/", "%", "**", "===", "!==", "<",
+      "<=", ">", ">=", "&", "|", "^",  "<<",  ">>",  ">>>"};
+  ZxValue kind = zx_call(r, zx_builtin(r, ZX_BUILTIN_TYPE_NAME), &wrong, 1);
+  char name[24] = {0}, text[64];
+  for (size_t i = 0; i < kind.heap->length && i + 1 < sizeof name; i++) {
+    name[i] = (char)kind.heap->text[i];
   }
-  if (op == 18) {
-    return zx_boolean(zx_has(r, b, a));
+  snprintf(text, sizeof text, "%s on a value of type %s", names[op], name);
+  zx_throw_error(r, ZX_BUILTIN_TYPE_ERROR, text);
+}
+
+ZxValue zx_binary_plain(ZxRuntime *r, unsigned op, ZxValue a, ZxValue b) {
+  if (op == 6 || op == 7) {
+    return zx_boolean(op == 6 ? equal(a, b) : !equal(a, b));
   }
-  if (a.type != ZX_NUMBER || b.type != ZX_NUMBER) {
-    return binary_other(r, op, a, b);
+  if (a.type == ZX_NUMBER && b.type == ZX_NUMBER) {
+    double x = a.number, y = b.number;
+    if (op == 4) {
+      return zx_number(zx_number_remainder(x, y));
+    }
+    if (op == 5) {
+      return zx_number(ziran_scalar(ZIRAN_POW, x, y));
+    }
+    if (op >= 12 && op <= 17) {
+      return zx_number(zx_bitwise_number(op, x, y));
+    }
   }
-  double x = a.number, y = b.number;
-  switch (op) {
-  case 4:
-    return zx_number(zx_number_remainder(x, y));
-  case 5:
-    return zx_number(isinf(y) && fabs(x) == 1 ? NAN : ziran_scalar(ZIRAN_POW, x, y));
-  case 12:
-  case 13:
-  case 14:
-  case 15:
-  case 16:
-  case 17:
-    return zx_number(zx_bitwise_number(op, x, y));
-  default:
-    zx_error("invalid binary operation");
+  if (a.type == ZX_STRING && b.type == ZX_STRING) {
+    if (op == 0) {
+      return zx_join_strings(r, a, b);
+    }
+    if (op >= 8 && op <= 11) {
+      int c = zx_string_order(a, b);
+      return zx_boolean(op == 8 ? c < 0 : op == 9 ? c <= 0 : op == 10 ? c > 0 : c >= 0);
+    }
   }
+  if (big_data(a) && big_data(b) && op <= 17) {
+    return big_binary(r, op, a, b);
+  }
+  if (op > 17) {
+    zx_error("invalid arithmetic selector");
+  }
+  operand_error(r, op, a.type == ZX_NUMBER ? b : a);
 }
 
 ZxValue zx_unary(ZxRuntime *r, unsigned op, ZxValue v) {
   if (op == 0) {
     return zx_boolean(!zx_truth(v));
   }
-  v = ordinary_primitive(r, v, 0);
-  if (big_data(v)) {
+  if (big_data(v) && op != 2) {
     if (op == 1) {
       BigInt *result = big_copy(big_data(v));
       result->negative ^= 1;
       return big_value(r, result);
     }
-    if (op == 3) {
-      return big_binary(r, 14, v, zx_bigint_i64(r, -1));
-    }
-    property_error(r, "invalid unary operator on BigInt");
+    return big_binary(r, 14, v, zx_bigint_i64(r, -1));
   }
   if (v.type != ZX_NUMBER) {
-    v = zx_number(property_number(r, v));
+    operand_error(r, op == 1 ? 1 : op == 2 ? 0 : 14, v);
   }
-  if (op == 3) {
-    return zx_number(signed32(~uint32(v.number)));
-  }
-  return zx_number(op == 1 ? -v.number : v.number);
+  return zx_number(op == 3   ? signed32(~uint32(v.number))
+                   : op == 1 ? -v.number
+                             : v.number);
 }
 
 ZxValue zx_builtin_number(ZxRuntime *, const ZxValue *, size_t);

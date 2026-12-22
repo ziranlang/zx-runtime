@@ -560,11 +560,11 @@ static void primitive01(Decode01 *d, uint32_t *a, uint32_t n, Value01 *v) {
     require01(in, n == 4, "invalid guarded operation");
     break;
   }
-  case ZX_OP_BINARY:
-    require01(in, a[1] <= 20, "invalid binary selector");
+  case ZX_OP_ARITH:
+    require01(in, a[1] <= 17 && n <= ZX01_ARITH_WORDS, "invalid arithmetic selector");
     break;
   case ZX_OP_UNARY:
-    require01(in, a[1] <= 3, "invalid unary selector");
+    require01(in, a[1] <= 3 && n < ZX01_ARITH_WORDS, "invalid unary selector");
     break;
   case ZX_OP_BUILTIN:
     require_kept01(in, zx_wire_builtin_valid(a[1]), a[1], ZX_BUILTIN_COUNT,
@@ -593,6 +593,9 @@ static void primitive01(Decode01 *d, uint32_t *a, uint32_t n, Value01 *v) {
     char role = zx01_role(op, roles, k - 1);
     if (role == 'v') {
       x = input01(d, x, ZX01_DYN).slot;
+    }
+    if (role == 'f') {
+      require01(in, x < d->program->function_count, "invalid function operand");
     }
     if (role == 's' || (role == 'n' && x != UINT32_MAX)) {
       require01(in, x < d->text, "invalid text operand");
@@ -914,7 +917,7 @@ static void decode_op01(Decode01 *d, int last) {
     }
     if (op == ZX01_DIV || op == ZX01_FREM || type == ZX01_F64) {
       SHAPE(F64, 2);
-      out = emit01(d, ZX_OP_BINARY, 4);
+      out = emit01(d, ZX_OP_ARITH, 4);
       out[0] = v.slot = reg01(d);
       out[1] = op == ZX01_DIV ? 3 : op == ZX01_FREM ? 4 : op - ZX01_ADD;
       out[2] = VALUE(0, F64).slot;
@@ -977,7 +980,7 @@ static void decode_op01(Decode01 *d, int last) {
       if (operand == ZX01_F64) {
         require01(in, a[0] < 2 || (operand == ZX01_F64 && a[0] >= 10 && a[0] <= 13),
                   "invalid comparison predicate");
-        out = emit01(d, ZX_OP_BINARY, 4);
+        out = emit01(d, ZX_OP_ARITH, 4);
         out[0] = v.slot = reg01(d);
         out[1] = a[0] < 2 ? 6 + a[0] : a[0] - 2;
         out[2] = input01(d, a[1], operand).slot;
@@ -1612,6 +1615,18 @@ static void decode_body01(void *state) {
   function_end01(d->in);
 }
 
+/* The function an arithmetic operation names runs like a direct callee. */
+static void check_operand01(Reader *in, const ZxProgram *p, const ZxInstruction *op) {
+  if (op->op == ZX_OP_ARITH || op->op == ZX_OP_UNARY) {
+    const uint32_t *id = zx_function_operand(op->op, op->args, op->count);
+    if (id) {
+      const ZxFunction *target = &p->functions[*id];
+      require01(in, p->modules[target->module].init != *id && !target->captures,
+                "invalid function operand");
+    }
+  }
+}
+
 static void decode_function01(ZxRuntime *r, uint32_t index) {
   ZxProgram *p = &r->program;
   ZxImageReader *reader = p->reader;
@@ -1682,6 +1697,7 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
                 "cannot capture a module initializer");
       require01(&in, target->captures == op->count - 2, "capture count mismatch");
     }
+    check_operand01(&in, p, op);
     if (op->op == ZX_OP_RESOURCE) {
       require01(&in, op->args[1] < p->resource_count, "invalid resource index");
     }
@@ -2084,6 +2100,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
                   "cannot capture a module initializer");
         require01(in, target->captures == op->count - 2, "capture count mismatch");
       }
+      check_operand01(in, p, op);
     }
   }
   scalar_calls01(p);

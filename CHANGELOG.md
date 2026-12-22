@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Arithmetic follows no source language: two numbers are computed directly, for anything else the image names a function. Older images must be built again.
 - `Object.prototype`'s methods are gone from the runner; `ziran/javascript/object-prototype` has them. `STATE_NAME` gives the class name of a value's hidden state.
 - Methods of numbers and strings run through a table the image fills with `METHOD_DEFINE`; the runner converts no operands and knows no names itself. Pattern methods still have their rules here.
 - The set operations of `Set`, `Map.groupBy` and `getOrInsert` are gone from the runner; `ziran/javascript/collections` has them.

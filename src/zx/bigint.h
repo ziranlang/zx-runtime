@@ -243,56 +243,15 @@ static BigInt *big_bits(unsigned op, const BigInt *a, const BigInt *b) {
   return v;
 }
 
+/* Arithmetic, bits and order of two BigInts. */
 static ZxValue big_binary(ZxRuntime *r, unsigned op, ZxValue left, ZxValue right) {
   const BigInt *a = big_data(left), *b = big_data(right);
   if (op >= 8 && op <= 11) {
-    if (zx_is_symbol(left) || zx_is_symbol(right)) {
-      zx_throw_error(r, ZX_BUILTIN_TYPE_ERROR, "cannot compare BigInt and Symbol");
-    }
-    int cmp;
-    if (a && b) {
-      cmp = big_compare(a, b);
-    } else {
-      ZxValue other = a ? right : left;
-      if (other.type == ZX_STRING) {
-        /* StringToBigInt is exact. Invalid syntax gives an unordered
-         * comparison, even for <= and >=, and never throws SyntaxError. */
-        BigInt *parsed = big_parse(other);
-        if (!parsed) {
-          return zx_boolean(0);
-        }
-        cmp = big_compare(a ? a : b, parsed);
-        free(parsed);
-      } else {
-        if (other.type == ZX_BOOLEAN || other.type == ZX_NULL) {
-          other = zx_number(zx_truth(other));
-        }
-        if (other.type != ZX_NUMBER || isnan(other.number)) {
-          return zx_boolean(0);
-        }
-        double x = other.number;
-        if (isinf(x)) {
-          cmp = x > 0 ? -1 : 1;
-        } else {
-          ZxValue integral = big_convert(r, zx_number(trunc(x)));
-          cmp = big_compare(a ? a : b, big_data(integral));
-          if (!cmp && trunc(x) != x) {
-            cmp = x > 0 ? -1 : 1;
-          }
-        }
-      }
-      if (!a) {
-        cmp = -cmp;
-      }
-    }
+    int cmp = big_compare(a, b);
     return zx_boolean(op == 8    ? cmp < 0
                       : op == 9  ? cmp <= 0
                       : op == 10 ? cmp > 0
                                  : cmp >= 0);
-  }
-  if (!a || !b) {
-    ZxValue message = zx_utf8(r, "cannot mix BigInt and other numeric types");
-    zx_throw(r, zx_call(r, zx_builtin(r, ZX_BUILTIN_TYPE_ERROR), &message, 1));
   }
   switch (op) {
   case 0:

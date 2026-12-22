@@ -57,7 +57,7 @@ static ZxInstruction loop[] = {
 };
 /* Throws its argument unless it is a Number. */
 static ZxInstruction fail[] = {
-    I(ZX_OP_ARGUMENT, 0, 0), I(ZX_OP_NUMBER, 1, 0, 0), I(ZX_OP_BINARY, 2, 6, 1, 0),
+    I(ZX_OP_ARGUMENT, 0, 0), I(ZX_OP_NUMBER, 1, 0, 0), I(ZX_OP_ARITH, 2, 6, 1, 0),
     I(ZX_OP_BRANCH, 2, 5),   I(ZX_OP_RETURN, 0),       I(ZX_OP_LINE, 31),
     I(ZX_OP_THROW, 0),       I(ZX_OP_RETURN, 0),
 };

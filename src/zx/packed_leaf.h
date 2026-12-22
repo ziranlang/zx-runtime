@@ -132,8 +132,8 @@ static inline int zx_analyze_call(const ZxProgram *p, const ZxFunction *f,
       leaf->writes[i] = v[a[2]].id + 1;
       continue;
     }
-    case ZX_OP_BINARY: {
-      if (ins->count != 4 || a[1] > ZX_GUARD_GE || a[1] == 5 || a[2] >= f->registers ||
+    case ZX_OP_ARITH: {
+      if (ins->count < 4 || a[1] > ZX_GUARD_GE || a[1] == 5 || a[2] >= f->registers ||
           a[3] >= f->registers || !zx_pack_numeric(v[a[2]]) ||
           !zx_pack_numeric(v[a[3]]) || leaf->count == ZX_PACK_STEPS) {
         return 0;

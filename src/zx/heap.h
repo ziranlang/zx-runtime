@@ -94,7 +94,17 @@ static inline int zx_condition(ZxValue value) {
   return value.type == ZX_BOOLEAN ? value.number != 0 : zx_truth(value);
 }
 
-ZxValue zx_binary_special(ZxRuntime *, unsigned, ZxValue, ZxValue);
+/* Identity, two numbers, two strings and two BigInts. Other operands are an
+ * error: a language's conversions belong to the function an image names. */
+ZxValue zx_binary_plain(ZxRuntime *, unsigned, ZxValue, ZxValue);
+
+/* Whether an operation needs no function for these operands: two numbers,
+ * identity, and joining or ordering two strings. */
+static inline int zx_arith_direct(unsigned op, ZxValue a, ZxValue b) {
+  return (a.type == ZX_NUMBER && b.type == ZX_NUMBER) || op == 6 || op == 7 ||
+         (a.type == ZX_STRING && b.type == ZX_STRING &&
+          (op == 0 || (op >= 8 && op <= 11)));
+}
 
 static inline ZxValue zx_eval_binary(ZxRuntime *r, unsigned op, ZxValue a, ZxValue b) {
   if (a.type == ZX_NUMBER && b.type == ZX_NUMBER) {
@@ -122,7 +132,7 @@ static inline ZxValue zx_eval_binary(ZxRuntime *r, unsigned op, ZxValue a, ZxVal
       return (ZxValue){ZX_BOOLEAN, .number = x >= y};
     }
   }
-  return zx_binary_special(r, op, a, b);
+  return zx_binary_plain(r, op, a, b);
 }
 
 /* Generated code checks the same two heap limits at every allocation site.
