@@ -238,6 +238,12 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
   if (t->binding_count && !zx_trace_bindings(r, frame, t->bindings, t->binding_count)) {
     return 0;
   }
+  const ZxScalarTrace *writers[] = {primary, fork != ZX_TRACE_STEPS ? other : NULL};
+  for (unsigned i = 0; i < 2; ++i) {
+    if (writers[i] && writers[i]->store) {
+      zx_map_written(zx_trace_container(frame, extra, writers[i]->store - 1));
+    }
+  }
 #ifdef ZX_TRACE_LLVM
   ZxLoopCompiler *compiler = zx_loop_compiler;
   ZxLoopCode *code = zx_loop_code(compiler, r, slot);

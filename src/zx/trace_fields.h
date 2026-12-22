@@ -34,7 +34,9 @@ static inline int zx_trace_field(ZxValue **extra, unsigned id, ZxValue obj, ZxVa
       return 0;
     }
     slot = zx_map_slot(obj, key);
-    if (!slot && kind == ZX_FIELD_DEFAULT) {
+    if (slot) {
+      zx_map_written(obj.heap);
+    } else if (kind == ZX_FIELD_DEFAULT) {
       slot = missing;
     }
   }

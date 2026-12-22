@@ -11,6 +11,8 @@ typedef struct Collection Collection;
 struct Collection {
   CollectionEntry *entries;
   size_t *buckets, capacity, used, size;
+  /* Raised by every write, so an adapter can tell whether a copy is current. */
+  uint64_t changes;
   int kind;
   ZxValue cleanup;
   /* Private ordered-map adapter; never exposed as a guest property. */
@@ -135,6 +137,14 @@ ZxValue *zx_map_slot(ZxValue receiver, ZxValue key) {
   return entry ? &entry->value : NULL;
 }
 
+/* Compiled loops write through a slot. No reader can run between this call and
+   their writes. */
+void zx_map_written(const ZxHeap *h) {
+  if (h->type == ZX_USERDATA) {
+    ((Collection *)h->data)->changes++;
+  }
+}
+
 int zx_map_read(ZxValue receiver, ZxValue key, ZxValue *out) {
   ZxValue *slot = zx_map_slot(receiver, key);
   if (!slot) {
@@ -145,6 +155,7 @@ int zx_map_read(ZxValue receiver, ZxValue key, ZxValue *out) {
 }
 
 static void collection_delete(Collection *c, CollectionEntry *e) {
+  c->changes++;
   e->live = 0;
   e->key = e->value = e->token = zx_void();
   c->size--;
@@ -170,6 +181,7 @@ static int collection_compact(Collection *c) {
 
 static void collection_append(Collection *c, ZxValue key, ZxValue value,
                               ZxValue token) {
+  c->changes++;
   int grow = c->used == c->capacity;
   if (grow && c->capacity && collection_compact(c)) {
     grow = 0;
@@ -268,6 +280,7 @@ void zx_collection_insert(ZxValue receiver, ZxValue key, ZxValue value) {
   }
   CollectionEntry *e = collection_find(c, key);
   if (e) {
+    c->changes++;
     e->value = value;
   } else {
     collection_append(c, key, value, zx_void());

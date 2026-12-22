@@ -343,12 +343,18 @@ static ZxValue mapping_dispatch(ZxRuntime *r, ZxValue fn, const ZxValue *args,
 
 static ZxValue mapping_builtin(ZxRuntime *r, const ZxValue *args, size_t n) {
   if (n != 2 || args[0].type != ZX_NUMBER || args[0].number < 0 ||
-      !(args[0].number <= 4) || (unsigned)args[0].number != args[0].number ||
+      !(args[0].number <= 5) || (unsigned)args[0].number != args[0].number ||
       !mapping_array(args[1])) {
     property_error(r, "invalid ordered-map protocol");
   }
   unsigned operation = (unsigned)args[0].number;
   ZxValue payload = args[1];
+  /* How often a collection was written. */
+  if (operation == 5 && payload.heap->length == 1 &&
+      zx_collection_kind(payload.heap->items[0])) {
+    return zx_number(
+        (double)((Collection *)payload.heap->items[0].heap->data)->changes);
+  }
   if (operation == 4 && payload.heap->length == 4) {
     ZxValue *p = payload.heap->items;
     ZxValue *method = mapping_named(p[0], "get", 0);

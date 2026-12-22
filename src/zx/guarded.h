@@ -142,6 +142,7 @@ static inline ZxValue *zx_plain_slot(ZxValue array, ZxValue key) {
 
 ZxValue *zx_map_number(const ZxHeap *, double, int *);
 void zx_map_undo_insert(ZxHeap *);
+void zx_map_written(const ZxHeap *);
 
 static inline int zx_trace_indexable(ZxValue v) {
   return v.type == ZX_ARRAY || zx_collection_kind(v) == ZX_BUILTIN_MAP;
