@@ -37,7 +37,11 @@ build/plain-slots: tests/plain_slots.c src/zx/context.c build/libzx.a
 build/repeated: tests/repeated.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
-check: build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated
+build/text-joins: tests/text_joins.c src/zx/context.c build/libzx.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
+
+check: build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins
+	./build/text-joins
 	./build/repeated
 	./build/plain-slots
 	./build/pending
@@ -54,4 +58,4 @@ check: build/reader build/frontend build/conversions build/plain-slots build/pen
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/numeric_api.py
 
 clean:
-	rm -f build/libzx.a build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated
+	rm -f build/libzx.a build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins

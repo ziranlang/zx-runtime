@@ -203,6 +203,15 @@ typedef struct {
   const int *detached;
 } ZxViewSpan;
 
+/* The buffer of a text that grows at its end. The text that owns it and every
+   longer one share it: each reads its own `length` units from the start, so one
+   that is held keeps its contents while others grow. text[length] may therefore
+   belong to another text. */
+typedef struct {
+  ZxHeap *owner;
+  size_t used, capacity;
+} ZxTextRoom;
+
 struct ZxHeap {
   ZxHeap *next;
   uint16_t type;
@@ -223,7 +232,11 @@ struct ZxHeap {
     void *data;
   };
 
-  ZxValue *items;
+  union {
+    ZxValue *items;
+    /* A long text made by joining, else NULL for a text. */
+    ZxTextRoom *room;
+  };
 
   union {
     ZxValue *keys;

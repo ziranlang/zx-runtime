@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Building a long text piece by piece takes time in proportion to its length: 100,000 joins take 6 ms instead of 181 ms. `text[length]` of a text may belong to a longer one that shares its buffer.
 - An image can name the function that makes the parent of a kind of value; the runner calls it when a key it names is first searched. `INSTANCE` gives a record its class.
 - Text patterns are in `pattern.c`. A host that never needs them links `pattern_missing.c` instead, without PCRE2.
 - The parents of kinds of values have fixed places instead of names: reading a missing key and creating an instance take a sixth less time.

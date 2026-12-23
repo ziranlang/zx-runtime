@@ -116,10 +116,15 @@ static ZxValue string_concat(ZxRuntime *r, ZxValue value, const ZxValue *args,
     }
     total += part.heap->length;
   }
-  ZxValue result = allocate_heap(r, ZX_STRING, total, true);
-  size_t at = 0;
-  for (size_t i = 0; i <= count; i++) {
-    ZxValue part = i ? parts.heap->items[i - 1] : value;
+  /* The first part that is not empty may be a text that grows by each call. */
+  size_t next = 0;
+  while (!value.heap->length && next < count) {
+    value = parts.heap->items[next++];
+  }
+  ZxValue result = extended_text(r, value, total);
+  size_t at = value.heap->length;
+  for (size_t i = next; i < count; i++) {
+    ZxValue part = parts.heap->items[i];
     memcpy(result.heap->text + at, part.heap->text,
            part.heap->length * sizeof(uint16_t));
     at += part.heap->length;
