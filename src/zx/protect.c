@@ -231,11 +231,58 @@ static const char *value_kind(ZxValue value) {
   }
 }
 
+/* One per language in a program is usual. */
+enum { MOST_DESCRIBERS = 64 };
+
+void zx_error_text_add(ZxRuntime *r, ZxValue fn) {
+  ZxHeap *known = r->describers.type == ZX_ARRAY ? r->describers.heap : NULL;
+  size_t count = known ? known->length : 0;
+  ZxValue all[MOST_DESCRIBERS];
+  for (size_t i = 0; i < count; i++) {
+    all[i] = known->items[i];
+    if (all[i].heap == fn.heap) {
+      return;
+    }
+  }
+  if (count == MOST_DESCRIBERS) {
+    zx_error("too many functions that describe errors");
+  }
+  all[count++] = fn;
+  r->describers = zx_array(r, all, count);
+}
+
+/* The program's own words for ERROR, or void. They cannot fail: an error on the way
+   counts as no answer, and one that nothing catches meanwhile is not described. */
+static ZxValue described(ZxRuntime *r, ZxValue error) {
+  ZxValue describers = r->describers, text = zx_void();
+  if (describers.type == ZX_VOID || r->trapped) {
+    return text;
+  }
+  ZxValue live[] = {describers, error};
+  ZxRoots roots = {r->roots, live, 2};
+  r->roots = &roots;
+  r->describers = zx_void();
+  for (uint32_t i = 0; i < describers.heap->length; i++) {
+    if (zx_reserved_call(r, describers.heap->items[i], &error, 1, &text) &&
+        text.type == ZX_STRING) {
+      break;
+    }
+    text = zx_void();
+  }
+  r->describers = describers;
+  r->roots = roots.parent;
+  return text;
+}
+
+ZxValue zx_error_words(ZxRuntime *r, ZxValue error) {
+  ZxValue words = described(r, error);
+  return words.type == ZX_STRING ? words : error;
+}
+
 static void report_uncaught(ZxRuntime *r, ZxValue error) {
-  if (r->error_text) {
-    error = r->error_text(r, error);
-  } else if (error.type == ZX_NUMBER ||
-             (error.type == ZX_OBJECT && ZX_ERROR_CONSTRUCTOR(error.heap->builtin))) {
+  error = zx_error_words(r, error);
+  if (error.type == ZX_NUMBER ||
+      (error.type == ZX_OBJECT && ZX_ERROR_CONSTRUCTOR(error.heap->builtin))) {
     error = zx_text(r, error);
   }
   if (error.type == ZX_STRING) {
@@ -255,10 +302,10 @@ void zx_report_lost(ZxRuntime *r, ZxValue error, const ZxTrace *trace, int ends)
   }
   ZxRuntime *saved = current;
   current = r;
+  /* Describing the error can run code that notes other traces. */
+  ZxTrace kept = trace ? *trace : (ZxTrace){0};
   report_uncaught(r, error);
-  if (trace) {
-    zx_report_trace(r, trace);
-  }
+  zx_report_trace(r, &kept);
   if (ends) {
     zx_exit(1);
   }

@@ -550,7 +550,8 @@ struct ZxRuntime {
   const int *guest_folder;
   /* The runtime owning this guest, accessible only to native bindings. */
   ZxRuntime *guest_parent;
-  ZxValue (*error_text)(ZxRuntime *, ZxValue);
+  /* The functions that describe an error nothing catches: an array, or void. */
+  ZxValue describers;
   void *async;
   /* Bounded per-runtime plans. Entries contain no heap references. */
   struct ZxTraceSite *trace_sites[8];
@@ -970,6 +971,10 @@ int zx_promise_notify_unhandled(ZxValue);
  * it: if nothing has asked for its error when the queue of jobs is empty, a program
  * without a view ends as after any uncaught error, and one with a view reports it. */
 void zx_promise_rejection_default(ZxRuntime *, ZxValue promise);
+/* Adds FN to the functions that describe an error nothing catches. */
+void zx_error_text_add(ZxRuntime *, ZxValue fn);
+/* What the program itself says about ERROR, or ERROR if it says nothing. */
+ZxValue zx_error_words(ZxRuntime *, ZxValue error);
 /* Reports ERROR, which nothing will catch. ENDS says whether the program ends. */
 void zx_report_lost(ZxRuntime *, ZxValue error, const ZxTrace *, int ends);
 ZxValue zx_async_start(ZxRuntime *, ZxValue fn, const ZxValue *args,

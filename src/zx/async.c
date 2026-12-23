@@ -251,23 +251,32 @@ static void trace_error(ZxRuntime *r, ZxValue error) {
 static int report_rejections(ZxRuntime *r) {
   Async *async = r->async;
   int reported = 0;
-  for (size_t i = 0; i < async->rejected_count; i++) {
-    ZxValue promise = async->rejected[i];
+  if (!async->rejected_count) {
+    return 0;
+  }
+  /* Reporting can run code of the program, and that can lose errors of its own. */
+  ZxValue lost = zx_array(r, async->rejected, async->rejected_count);
+  ZxRoots roots = {r->roots, &lost, 1};
+  r->roots = &roots;
+  async->rejected_count = 0;
+  for (size_t i = 0; i < lost.heap->length; i++) {
+    ZxValue promise = lost.heap->items[i];
     if (!zx_promise_notify_unhandled(promise)) {
       continue;
     }
     reported = 1;
     int ends = r->program.view < 0;
     if (ends) {
-      async->rejected_count = 0;
       async->pumping = 0;
     }
     ZxValue error = zx_promise_value(promise);
     zx_report_lost(r, error, trace_of(async, error), ends);
   }
-  async->rejected_count = 0;
-  for (size_t i = 0; i < TRACED_ERRORS; i++) {
-    async->traced[i] = zx_void();
+  r->roots = roots.parent;
+  if (!async->rejected_count) {
+    for (size_t i = 0; i < TRACED_ERRORS; i++) {
+      async->traced[i] = zx_void();
+    }
   }
   return reported;
 }

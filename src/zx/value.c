@@ -2707,6 +2707,12 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return symbol_data(args[0])->description;
     case ZX_BUILTIN_LOCALE:
       return locale_call(r, args, n);
+    case ZX_BUILTIN_ERROR_TEXT:
+      if (n != 1 || args[0].type != ZX_FUNCTION) {
+        zx_error("ERROR_TEXT takes a function");
+      }
+      zx_error_text_add(r, args[0]);
+      return zx_void();
     case ZX_BUILTIN_DIGITS: {
       double radix = n == 2 && args[1].type == ZX_NUMBER ? args[1].number : 0;
       if (n != 2 || !big_data(args[0]) || radix != trunc(radix) || radix < 2 ||
@@ -4232,6 +4238,7 @@ void zx_collect(ZxRuntime *r) {
   methods_mark(r, mark);
   mark(r->active_realm);
   mark(r->symbol_registry);
+  mark(r->describers);
   mark(r->well_known_symbols);
 #ifndef ZX_NO_ASYNC
   zx_fiber_values_mark(mark);
