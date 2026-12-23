@@ -897,6 +897,9 @@ int zx_context_call(ZxRuntime *, ZxValue context, ZxValue callback,
 #ifndef ZX_NO_ASYNC
 extern const ZxClass zx_promise_class;
 #endif
+/* What CALL_THIS does with a list of N arguments, without making the list. */
+ZxValue zx_call_this(ZxRuntime *, ZxValue fn, ZxValue receiver, const ZxValue *args,
+                     size_t n);
 ZxValue zx_call_receiver(ZxRuntime *, ZxValue fn, ZxValue receiver,
                          const ZxValue *, size_t);
 

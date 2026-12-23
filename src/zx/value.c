@@ -1291,6 +1291,29 @@ static ZxValue parent_get(ZxRuntime *r, ZxValue v, ZxValue key) {
                                   : zx_void();
 }
 
+static int shared_method(ZxRuntime *, ZxValue, ZxValue);
+
+/* Reads NAME of a collection without fields of its own, remembering a method that its
+ * parent has. */
+static ZxValue table_member(ZxRuntime *r, ZxValue parent, ZxValue name, ZxValue table) {
+  enum { KIND_TABLE = -1 };
+
+  size_t slots = sizeof r->kind_methods / sizeof *r->kind_methods;
+  size_t at = ((uintptr_t)parent.heap ^ (uintptr_t)name.heap) / 32 % slots;
+  struct ZxKindMethod *known = &r->kind_methods[at];
+  if (known->kind == KIND_TABLE && known->name == name.heap &&
+      known->changes == r->parent_changes && known->parents == parent.heap) {
+    return known->method;
+  }
+  if (!shared_method(r, parent, name)) {
+    return zx_void();
+  }
+  ZxValue method = read_record_as(r, parent, name, table);
+  *known = (struct ZxKindMethod){parent.heap, name.heap, r->parent_changes, method,
+                                 KIND_TABLE};
+  return method;
+}
+
 ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
   if (v.type == ZX_OBJECT) {
     return read_record(r, v, property_key(r, key));
@@ -1323,6 +1346,13 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
                                    : zx_void();
   }
   if (v.type == ZX_USERDATA) {
+    if (key.type == ZX_STRING && zx_collection_kind(v) &&
+        v.heap->items[1].type == ZX_OBJECT && v.heap->items[2].type == ZX_VOID) {
+      ZxValue method = table_member(r, v.heap->items[1], key, v);
+      if (method.type != ZX_VOID) {
+        return method;
+      }
+    }
     ZxValue element;
     if (key.type == ZX_NUMBER && typed_number_element(v, key, &element, false)) {
       return element;
@@ -3765,6 +3795,13 @@ static ZxValue string_raw(ZxRuntime *r, const ZxValue *args, size_t n) {
   ZxValue result = array_join(r, live[1], zx_utf8(r, ""));
   r->roots = roots.parent;
   return result;
+}
+
+ZxValue zx_call_this(ZxRuntime *r, ZxValue fn, ZxValue receiver, const ZxValue *args,
+                     size_t n) {
+  return native_function_is(r, fn, bound_sequence_call)
+             ? call_sequence_method(r, fn, receiver, args, n)
+             : invoke_with_receiver(r, fn, receiver, args, n);
 }
 
 ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
