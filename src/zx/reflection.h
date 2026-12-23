@@ -1065,15 +1065,18 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
     if (native_function_is(r, target, construct_numeric) && proxy_object(prototype)) {
       result.heap->items[1] = prototype;
     }
-    if (!equal(target, constructor) && proxy_object(prototype) &&
-        proxy_object(result) &&
-        (target.heap->builtin == ZX_BUILTIN_ARRAY ||
-         (target.heap->builtin >= ZX_BUILTIN_MAP &&
-          target.heap->builtin <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
-         ZX_ERROR_CONSTRUCTOR(target.heap->builtin) || function_ctor)) {
-      if (!set_parent(r, result, prototype)) {
-        property_error(r, "cannot initialize constructed prototype");
-      }
+    /* The host makes the objects of its own constructors. */
+    int kind = target.heap->builtin;
+    int hosted = kind == ZX_HEAP_NATIVE && r->host_constructor &&
+                 r->host_constructor(r->natives[target.heap->function].function);
+    int derived =
+        !equal(target, constructor) &&
+        (kind == ZX_BUILTIN_ARRAY ||
+         (kind >= ZX_BUILTIN_MAP && kind <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
+         ZX_ERROR_CONSTRUCTOR(kind) || function_ctor);
+    if ((hosted || derived) && proxy_object(prototype) && proxy_object(result) &&
+        !set_parent(r, result, prototype)) {
+      property_error(r, "cannot initialize constructed prototype");
     }
     r->roots = roots.parent;
     return proxy_object(result) ? result : receiver;

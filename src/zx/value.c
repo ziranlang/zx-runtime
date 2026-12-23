@@ -1462,6 +1462,14 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
       return read_record_as(r, fields, key, v);
     }
     ZxValue name = property_key(r, key);
+    /* What the host itself knows about its object comes first. */
+    if (v.heap->builtin == ZX_USERDATA_ACCESSOR && v.heap->items[1].type != ZX_VOID &&
+        !zx_is_symbol(key)) {
+      ZxValue known = zx_userdata_get(r, v, key);
+      if (known.type != ZX_VOID) {
+        return known;
+      }
+    }
     ZxValue parent = value_parent(r, v, name);
     if (proxy_object(parent) && zx_has(r, parent, name)) {
       return parent_get(r, v, name);
