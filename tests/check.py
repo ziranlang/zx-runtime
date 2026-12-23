@@ -9,11 +9,6 @@ import tempfile
 SPEC = Path(os.environ.get('ZX_SPEC_DIR', '.deps/spec')).resolve()
 BUILD = Path(os.environ.get('BUILD_DIR', 'build')).resolve()
 SPEC_BUILD = Path(os.environ.get('ZX_SPEC_BUILD_DIR', SPEC / 'build')).resolve()
-UNREAD = b'(ZX01 unsupported features at byte 12)\n'
-
-
-def features(image):
-    return int.from_bytes(image.read_bytes()[12:16], 'little')
 
 
 with tempfile.TemporaryDirectory() as directory:
@@ -30,11 +25,7 @@ with tempfile.TemporaryDirectory() as directory:
             command.append('--run')
             executed = True
         result = subprocess.run(command, capture_output=True, timeout=15)
-        # A table of lazy members: this runner refuses it by name.
-        unread = case['valid'] and features(root / case['path']) & 0b1000
-        if unread and not result.stderr.endswith(UNREAD):
-            sys.exit(f"{case['case']}: exit {result.returncode}, {result.stderr[-512:]!r}")
-        if result.returncode != (0 if case['valid'] and not unread else 1):
+        if result.returncode != (0 if case['valid'] else 1):
             sys.exit(f"{case['case']}: exit {result.returncode}, {result.stderr[-512:]!r}")
     if not executed:
         sys.exit('Missing reference vector')
