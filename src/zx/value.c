@@ -1536,23 +1536,18 @@ static ZxNames *free_layout(ZxRuntime *r, int kind, const uint32_t *names,
   return shared;
 }
 
+_Static_assert(offsetof(ZxClosureHeap, items) == offsetof(FixedHeap, items),
+               "compiled code makes closures as it makes records");
+
 /* Tells compiled code how to make more values like the new one. */
 static void keep_shape(ZxRuntime *r, uint32_t slot, const ZxHeap *made,
                        const uint32_t *names, int kind) {
   const ZxHeapPage *page = ((const ZxSlotHeader *)made - 1)->page;
-  if (page && made->length && made->length <= UINT16_MAX) {
+  if (page && made->length <= UINT16_MAX) {
     r->texts.shapes[slot % ZX_SHAPES] =
         (ZxShape){names, made->keys, &r->texts.runs[page->bucket],
                   ZX_SHAPE(kind, made->length), r->texts.round};
   }
-}
-
-ZxHeap *zx_new_list(ZxRuntime *r, size_t count, uint32_t slot) {
-  ZxHeap *list = heap(r, ZX_ARRAY, count).heap;
-  if (inline_values(list)) {
-    keep_shape(r, slot, list, NULL, ZX_LIST_KIND);
-  }
-  return list;
 }
 
 ZxHeap *zx_new_record(ZxRuntime *r, int kind, const uint32_t *names, size_t count,
@@ -1575,6 +1570,29 @@ ZxHeap *zx_new_record(ZxRuntime *r, int kind, const uint32_t *names, size_t coun
     record->keys[i] = r->program.strings[names[i]];
   }
   return record;
+}
+
+ZxHeap *zx_new_value(ZxRuntime *r, uint32_t what, const uint32_t *names,
+                     uint32_t function, uint32_t slot) {
+  int kind = (int16_t)what;
+  size_t count = what >> 16;
+  if (kind >= 0) {
+    return zx_new_record(r, kind, names, count, slot);
+  }
+  ZxHeap *made = heap(r,
+                      kind == ZX_LIST_KIND      ? ZX_ARRAY
+                      : kind == ZX_CLOSURE_KIND ? ZX_FUNCTION
+                                                : ZX_CELL,
+                      count)
+                     .heap;
+  if (kind == ZX_CLOSURE_KIND) {
+    made->function = function;
+    made->builtin = ZX_HEAP_CLOSURE;
+  }
+  if (kind != ZX_LIST_KIND || inline_values(made)) {
+    keep_shape(r, slot, made, NULL, kind);
+  }
+  return made;
 }
 
 void zx_set(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
