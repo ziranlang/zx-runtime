@@ -179,39 +179,45 @@ static ZxValue string_concat(ZxRuntime *r, ZxValue value, const ZxValue *args,
 
 int zx_text_concat(ZxRuntime *r, ZxValue *out, ZxValue value, const ZxValue *registers,
                    const uint32_t *words, size_t count) {
-  enum { SHORT = 128 };
+  enum { SHORT = 128, FEW = 8 };
 
-  ZxValue args[8];
   uint16_t units[SHORT + ZX_NUMBER_UNITS];
-  if (count > sizeof args / sizeof *args || value.type != ZX_STRING ||
-      !(r->texts.methods & ZX_TEXT_CONCAT)) {
+  if (count > FEW || value.type != ZX_STRING || !(r->texts.methods & ZX_TEXT_CONCAT)) {
     return 0;
   }
   /* A short text comes together on the stack. A longer one may share units. */
-  size_t used = value.heap->length;
+  size_t used = value.heap->length, i = 0;
   int whole = used <= SHORT && !value.heap->builtin;
   if (whole) {
     copy_units(units, value.heap->text, used);
   }
-  for (size_t i = 0; i < count; i++) {
-    args[i] = zx_value_at(registers + words[i]);
-    if (args[i].type == ZX_NUMBER) {
-      if (whole) {
-        used += number_units(args[i].number, units + used);
-      }
-    } else if (args[i].type == ZX_STRING) {
-      size_t length = args[i].heap->length;
-      whole = whole && length <= SHORT - used && !args[i].heap->builtin;
-      if (whole) {
-        copy_units(units + used, args[i].heap->text, length);
-        used += length;
-      }
+  for (; whole && i < count; i++) {
+    const ZxValue *part = registers + words[i];
+    if (part->type == ZX_NUMBER) {
+      used += number_units(part->number, units + used);
+    } else if (part->type == ZX_STRING && !part->heap->builtin &&
+               part->heap->length <= SHORT - used) {
+      copy_units(units + used, part->heap->text, part->heap->length);
+      used += part->heap->length;
     } else {
+      break;
+    }
+    whole = used <= SHORT;
+  }
+  if (whole && i == count) {
+    ZxValue text = small_text(r, used);
+    copy_units(text.heap->text, units, used);
+    *out = text;
+    return 1;
+  }
+  ZxValue args[FEW];
+  for (i = 0; i < count; i++) {
+    args[i] = zx_value_at(registers + words[i]);
+    if (args[i].type != ZX_STRING && args[i].type != ZX_NUMBER) {
       return 0;
     }
-    whole = whole && used <= SHORT;
   }
-  *out = whole ? zx_string(r, units, used) : string_concat(r, value, args, count);
+  *out = string_concat(r, value, args, count);
   return 1;
 }
 

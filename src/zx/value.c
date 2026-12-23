@@ -535,9 +535,17 @@ static size_t number_units(double number, uint16_t *out) {
     for (uint64_t limit = 10; rest >= limit; limit *= 10) {
       count++;
     }
-    for (size_t i = count; i-- > 0; rest /= 10) {
-      out[i] = (uint16_t)('0' + rest % 10);
+    size_t i = count;
+    for (; rest >= 100; rest /= 100) {
+      uint32_t two = rest % 100;
+      out[--i] = (uint16_t)('0' + two % 10);
+      out[--i] = (uint16_t)('0' + two / 10);
     }
+    if (rest >= 10) {
+      out[1] = (uint16_t)('0' + rest % 10);
+      rest /= 10;
+    }
+    out[0] = (uint16_t)('0' + rest);
     return count;
   }
   char text[ZX_NUMBER_UNITS];
