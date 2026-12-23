@@ -464,9 +464,7 @@ static unsigned static_method_length(int id) {
     return 3;
   case ZX_BUILTIN_OBJECT_ASSIGN:
   case ZX_BUILTIN_OBJECT_CREATE:
-  case ZX_BUILTIN_OBJECT_DEFINE_MANY:
   case ZX_BUILTIN_OBJECT_DESCRIPTOR:
-  case ZX_BUILTIN_OBJECT_GROUP_BY:
   case ZX_BUILTIN_OBJECT_SET_PROTOTYPE:
     return 2;
   default:

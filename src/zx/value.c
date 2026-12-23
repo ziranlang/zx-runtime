@@ -2979,9 +2979,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   if (id >= ZX_BUILTIN_OBJECT && id <= ZX_BUILTIN_DELETE) {
     return reflection_builtin(r, id, args, n);
   }
-  if (id == ZX_BUILTIN_FOR_IN_KEYS ||
-      (id >= ZX_BUILTIN_OBJECT_VALUES && id <= ZX_BUILTIN_OBJECT_ENTRIES) ||
-      id == ZX_BUILTIN_OBJECT_GROUP_BY || id == ZX_BUILTIN_OBJECT_ASSIGN) {
+  if (id == ZX_BUILTIN_FOR_IN_KEYS || id == ZX_BUILTIN_OBJECT_VALUES ||
+      id == ZX_BUILTIN_OBJECT_ENTRIES || id == ZX_BUILTIN_OBJECT_ASSIGN) {
     return object_builtin(r, id, args, n);
   }
   if (id == ZX_BUILTIN_ITERATOR_OPEN) {
@@ -2996,12 +2995,6 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   }
   if (id >= ZX_BUILTIN_SYMBOL && id <= ZX_BUILTIN_WELL_KNOWN_SYMBOL) {
     return symbol_builtin(r, id, args, n);
-  }
-  if (id == ZX_BUILTIN_OBJECT_SYMBOLS) {
-    if (n && is_exotic(args[0])) {
-      return exotic_own_keys(r, args[0], 1, 1);
-    }
-    return own_symbols(r, n ? symbol_storage(r, args[0]) : zx_void());
   }
   if (ZX_ERROR_CONSTRUCTOR(id)) {
     return error_new(r, id, args, n);

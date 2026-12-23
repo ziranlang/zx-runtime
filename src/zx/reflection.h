@@ -401,7 +401,7 @@ static ZxValue all_keys(ZxRuntime *r, ZxValue target) {
   if (is_exotic(target)) {
     return exotic_operation(r, ZX_OPERATION_OWN_KEYS, &target, 1);
   }
-  ZxValue keys = object_list(r, target, ZX_BUILTIN_OBJECT_NAMES);
+  ZxValue keys = own_string_keys(r, target);
   ZxValue symbols = own_symbols(r, symbol_storage(r, target));
   for (size_t i = 0; i < symbols.heap->length; i++) {
     put_array_index(r, keys, keys.heap->length, symbols.heap->items[i]);
@@ -409,8 +409,7 @@ static ZxValue all_keys(ZxRuntime *r, ZxValue target) {
   return keys;
 }
 
-static ZxValue many_descriptors(ZxRuntime *r, ZxValue target, ZxValue source,
-                                int define) {
+static ZxValue define_many(ZxRuntime *r, ZxValue target, ZxValue source) {
   if (!proxy_object(target) || source.type == ZX_NULL || source.type == ZX_VOID) {
     property_error(r, "expected an object and properties");
   }
@@ -419,23 +418,16 @@ static ZxValue many_descriptors(ZxRuntime *r, ZxValue target, ZxValue source,
   r->roots = &roots;
   live[2] = all_keys(r, source);
   size_t count = live[2].heap->length;
-  if (define) {
-    live[3] = heap(r, ZX_ARRAY, count);
-  }
+  live[3] = heap(r, ZX_ARRAY, count);
   for (size_t i = 0; i < count; i++) {
     ZxValue key = live[2].heap->items[i];
     ZxValue desc = get_descriptor(r, source, key);
-    if (desc.type == ZX_VOID) {
-      continue;
-    }
-    if (!define) {
-      put_field(r, target, key, desc);
-    } else if (zx_truth(read_field(r, desc, "enumerable"))) {
+    if (desc.type != ZX_VOID && zx_truth(read_field(r, desc, "enumerable"))) {
       live[3].heap->items[i] = convert_descriptor(r, zx_get(r, source, key));
     }
   }
   /* No property is defined until all conversions have succeeded. */
-  for (size_t i = 0; define && i < count; i++) {
+  for (size_t i = 0; i < count; i++) {
     ZxValue spec = live[3].heap->items[i];
     if (spec.type != ZX_VOID &&
         !apply_descriptor(r, target, live[2].heap->items[i], spec)) {
@@ -446,14 +438,12 @@ static ZxValue many_descriptors(ZxRuntime *r, ZxValue target, ZxValue source,
   return target;
 }
 
-/* SetIntegrityLevel and TestIntegrityLevel must observe the same internal
- * methods as Reflect. In particular a proxy sees only the attributes being
- * changed, and sealing does not request a descriptor before defining it. */
-static int integrity_level(ZxRuntime *r, ZxValue obj, int freeze, int change) {
+/* A proxy sees only the attributes being changed. */
+static int freeze(ZxRuntime *r, ZxValue obj) {
   if (!proxy_object(obj) || template_array(obj)) {
     return 1;
   }
-  if (change ? !prevent_extensions(r, obj) : extensible(r, obj)) {
+  if (!prevent_extensions(r, obj)) {
     return 0;
   }
   ZxValue live[] = {all_keys(r, obj), zx_void(), zx_void()};
@@ -462,22 +452,14 @@ static int integrity_level(ZxRuntime *r, ZxValue obj, int freeze, int change) {
   int ok = 1;
   for (size_t i = 0; ok && i < live[0].heap->length; i++) {
     ZxValue key = live[0].heap->items[i];
-    if (freeze || !change) {
-      live[1] = get_descriptor(r, obj, key);
-      if (live[1].type == ZX_VOID) {
-        continue;
-      }
-    }
-    int data = freeze && own_field(r, live[1], zx_utf8(r, "writable"));
-    if (!change) {
-      ok = !zx_truth(read_field(r, live[1], "configurable")) &&
-           !(data && zx_truth(read_field(r, live[1], "writable")));
+    live[1] = get_descriptor(r, obj, key);
+    if (live[1].type == ZX_VOID) {
       continue;
     }
     live[2] = zx_object(r, NULL, NULL, 0);
     live[2].heap->builtin = ZX_NULL_PROTOTYPE;
     put_field(r, live[2], zx_utf8(r, "configurable"), zx_boolean(0));
-    if (data) {
+    if (own_field(r, live[1], zx_utf8(r, "writable"))) {
       put_field(r, live[2], zx_utf8(r, "writable"), zx_boolean(0));
     }
     ok = apply_descriptor(r, obj, key, live[2]);
@@ -776,14 +758,12 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
   case ZX_BUILTIN_OBJECT_DESCRIPTOR:
   case METHOD_DESCRIPTOR:
     return get_descriptor(r, target, property_key(r, arg));
-  case ZX_BUILTIN_OBJECT_DESCRIPTORS:
-    return many_descriptors(r, zx_object(r, NULL, NULL, 0), target, 0);
   case ZX_BUILTIN_OBJECT_CREATE: {
     ZxValue result = zx_object(r, NULL, NULL, 0);
     if (!set_parent(r, result, target)) {
       property_error(r, "invalid object prototype");
     }
-    return arg.type == ZX_VOID ? result : many_descriptors(r, result, arg, 1);
+    return arg.type == ZX_VOID ? result : define_many(r, result, arg);
   }
   case ZX_BUILTIN_OBJECT_DEFINE:
   case METHOD_DEFINE: {
@@ -796,11 +776,8 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
     }
     return target;
   }
-  case ZX_BUILTIN_OBJECT_DEFINE_MANY:
-    return many_descriptors(r, target, arg, 1);
   case ZX_BUILTIN_OBJECT_FREEZE:
-  case ZX_BUILTIN_OBJECT_SEAL:
-    if (!integrity_level(r, target, id == ZX_BUILTIN_OBJECT_FREEZE, 1)) {
+    if (!freeze(r, target)) {
       property_error(r, "cannot set object integrity level");
     }
     return target;
@@ -816,9 +793,6 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
   case ZX_BUILTIN_OBJECT_EXTENSIBLE:
   case METHOD_EXTENSIBLE:
     return zx_boolean(extensible(r, target));
-  case ZX_BUILTIN_OBJECT_FROZEN:
-  case ZX_BUILTIN_OBJECT_SEALED:
-    return zx_boolean(integrity_level(r, target, id == ZX_BUILTIN_OBJECT_FROZEN, 0));
   case METHOD_PROTOTYPE:
     return object_prototype(r, target);
   case ZX_BUILTIN_OBJECT_SET_PROTOTYPE:

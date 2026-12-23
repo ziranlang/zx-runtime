@@ -168,9 +168,6 @@ static int enumerable_own(ZxRuntime *r, ZxValue source, ZxValue key) {
 
 static ZxValue object_list(ZxRuntime *r, ZxValue source, int id) {
   ZxValue keys = own_string_keys(r, source);
-  if (id == ZX_BUILTIN_OBJECT_NAMES) {
-    return keys;
-  }
   ZxValue live[] = {keys, zx_array(r, NULL, 0), zx_void()};
   ZxRoots roots = {r->roots, live, 3};
   r->roots = &roots;
@@ -192,30 +189,6 @@ static ZxValue object_list(ZxRuntime *r, ZxValue source, int id) {
   }
   r->roots = roots.parent;
   return live[1];
-}
-
-static ZxValue object_group(ZxRuntime *r, ZxValue source, ZxValue callback) {
-  if (callback.type != ZX_FUNCTION) {
-    property_error(r, "Object.groupBy requires a callback");
-  }
-  ZxValue live[] = {zx_object(r, NULL, NULL, 0), iterator_open(r, source, 1),
-                    zx_void()};
-  live[0].heap->builtin = ZX_NULL_PROTOTYPE;
-  ZxRoots roots = {r->roots, live, 3};
-  r->roots = &roots;
-  size_t index = 0;
-  while (iterator_read(r, live[1], &live[2])) {
-    ZxValue args[] = {live[2], zx_number(index++)};
-    ZxValue key = property_key(r, array_callback(r, callback, args, 2));
-    ZxValue group = zx_get(r, live[0], key);
-    if (group.type == ZX_VOID) {
-      group = zx_array(r, NULL, 0);
-      zx_set(r, live[0], key, group);
-    }
-    zx_set(r, group, zx_number(group.heap->length), live[2]);
-  }
-  r->roots = roots.parent;
-  return live[0];
 }
 
 /* Unlike Object.keys, for-in skips nullish sources, walks the prototype
@@ -298,18 +271,15 @@ static ZxValue for_in_iterator(ZxRuntime *r, ZxValue source) {
 }
 
 static ZxValue object_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
-  ZxValue source = n ? args[0] : zx_void(), second = n > 1 ? args[1] : zx_void();
+  ZxValue source = n ? args[0] : zx_void();
   switch (id) {
   case ZX_BUILTIN_FOR_IN_KEYS:
     return n > 1 && zx_truth(args[1]) ? for_in_iterator(r, source)
                                       : for_in_keys(r, source);
   case ZX_BUILTIN_OBJECT_KEYS:
   case ZX_BUILTIN_OBJECT_VALUES:
-  case ZX_BUILTIN_OBJECT_NAMES:
   case ZX_BUILTIN_OBJECT_ENTRIES:
     return object_list(r, source, id);
-  case ZX_BUILTIN_OBJECT_GROUP_BY:
-    return object_group(r, source, second);
   case ZX_BUILTIN_OBJECT_ASSIGN:
     if (source.type == ZX_VOID || source.type == ZX_NULL) {
       property_error(r, "cannot assign to null or undefined");

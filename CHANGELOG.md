@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `Object.groupBy`, `defineProperties`, `seal`, `isSealed`, `isFrozen`, `getOwnPropertyDescriptors`, `getOwnPropertyNames` and `getOwnPropertySymbols` are functions of `ziran/javascript`, no longer of the runner.
 - Templates are written once, straight into the new text, and short parts of a text are copied without a loop.
 - A short template or joined text comes together without copying its parts twice.
 - Engines for hosts that translate running programs interpret loops without traces.
