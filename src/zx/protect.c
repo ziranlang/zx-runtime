@@ -542,6 +542,10 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
 #ifdef ZIRAN_POSIX_RUNNER
   uint32_t saved_span = zx_module_trace(r) ? zx_module_trace(r)->active : 0;
 #endif
+#if defined(__wasm__) && !defined(__wasm_exception_handling__)
+  /* The call goes through JavaScript here and takes the stack of two. */
+  r->depth += r->depth < ZX_CALL_DEPTH;
+#endif
   if (!setjmp(frame.jump)) {
     if (last && rest) {
       zx_last_call(r);
@@ -549,6 +553,7 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
     *result = body == 1   ? zx_closure_body_call(r, fn, args, count)
               : body == 2 ? zx_call_values(r, fn, args, count)
                           : zx_bridge_call(r, fn, args, count);
+    r->depth = saved_depth;
     r->roots = saved_roots;
     protection = saved_protection;
     current = saved_current;
