@@ -677,6 +677,7 @@ static ZxValue array_iterator(ZxRuntime *r, unsigned core, ZxValue source) {
 }
 
 static ZxValue iterator_direct(ZxRuntime *, ZxValue);
+static int parentless_items(ZxRuntime *, ZxValue *);
 static int copy_array_values(ZxRuntime *, ZxValue, ZxValue);
 static ZxValue iterator_invoke(ZxRuntime *, ZxValue, ZxValue);
 static int iterator_read(ZxRuntime *, ZxValue, ZxValue *);
@@ -693,8 +694,13 @@ static ZxValue array_from_fill(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   int custom =
       is_constructor(r, constructor) && constructor.heap->builtin != ZX_BUILTIN_ARRAY;
   ZxValue method = state[1] = well_known_get(r, source, "iterator");
-  int iterable = method.type != ZX_VOID && method.type != ZX_NULL;
-  if (iterable && method.type != ZX_FUNCTION) {
+  /* A list without a parent is read by its positions below. */
+  int own =
+      method.type == ZX_VOID && source.type != ZX_ARRAY && parentless_items(r, &source);
+  int iterable = own || (method.type != ZX_VOID && method.type != ZX_NULL);
+  if (own) {
+    state[1] = source;
+  } else if (iterable && method.type != ZX_FUNCTION) {
     property_error(r, "Array.from requires a callable iterator method");
   }
   size_t length = iterable ? 0 : array_like_length(r, source);
@@ -711,7 +717,7 @@ static ZxValue array_from_fill(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   }
   ZxValue result = state[2];
   if (iterable) {
-    state[3] = iterator_direct(r, iterator_invoke(r, source, method));
+    state[3] = iterator_direct(r, own ? source : iterator_invoke(r, source, method));
     if (!custom && mapper.type == ZX_VOID && copy_array_values(r, state[3], result)) {
       return result;
     }
@@ -1212,8 +1218,11 @@ static ZxValue typed_create(ZxRuntime *r, int kind, int op, ZxValue ctor,
       property_error(r, "TypedArray.from needs a source");
     }
     ZxValue method = well_known_get(r, source, "iterator");
-    if (method.type != ZX_VOID && method.type != ZX_NULL) {
-      live[0] = iterator_direct(r, iterator_invoke(r, source, method));
+    int own = method.type == ZX_VOID && source.type != ZX_ARRAY &&
+              parentless_items(r, &source);
+    if (own || (method.type != ZX_VOID && method.type != ZX_NULL)) {
+      live[0] = source;
+      live[0] = iterator_direct(r, own ? source : iterator_invoke(r, source, method));
       source = live[1] = zx_array(r, NULL, 0);
       while (iterator_read(r, live[0], &live[2])) {
         put_array_index(r, source, source.heap->length, live[2]);

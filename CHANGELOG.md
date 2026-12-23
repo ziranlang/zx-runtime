@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `Array.from`, spread and typed arrays walk maps, sets, texts and all iterators also where an image has no parent for them. Before, `Array.from(map.keys())` was empty in small programs.
+- `LOCALE` keeps its last answers and the last date formatter: a date in a named language takes 19 µs instead of 285.
 - 32-bit Android phones read local dates before 1901 and after 2038.
 - `LOCALE` reads every installed ICU from version 68 on. Without ICU a program keeps its dates and time zones.
 - An object of the host keeps the fields that a program gives it, and `DELETE` asks the host too.

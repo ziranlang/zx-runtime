@@ -4894,8 +4894,9 @@ static ZxValue spread_open(ZxRuntime *r, ZxValue value) {
   ZxRoots roots = {r->roots, &value, 1};
   r->roots = &roots;
   ZxValue open = well_known_get(r, value, "iterator");
-  if ((open.type != ZX_VOID && open.type != ZX_NULL) ||
-      read_field(r, value, "next").type != ZX_FUNCTION) {
+  if (!(open.type == ZX_VOID && parentless_items(r, &value)) &&
+      ((open.type != ZX_VOID && open.type != ZX_NULL) ||
+       read_field(r, value, "next").type != ZX_FUNCTION)) {
     value = iterator_invoke(r, value, open);
   }
   ZxValue result = iterator_direct(r, value);

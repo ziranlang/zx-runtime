@@ -57,6 +57,15 @@ static int own_items(ZxRuntime *r, ZxValue *value) {
   return 1;
 }
 
+/* The same for a value of a kind without a parent, as then no name says how to walk it.
+ * An iterator of the runtime's own stays as it is. */
+static int parentless_items(ZxRuntime *r, ZxValue *value) {
+  int kind = kind_of(r, *value);
+  return !image_parent(r, kind) && ((kind >= PARENT_ITERATORS + ITER_ARRAY &&
+                                     kind <= PARENT_ITERATORS + ITER_SET) ||
+                                    own_items(r, value));
+}
+
 static ZxValue iterator_open(ZxRuntime *r, ZxValue value, int require_iterable) {
   if (!proxy_object(value) && value.type != ZX_STRING) {
     property_error(r, "expected an iterable or iterator");
@@ -64,10 +73,8 @@ static ZxValue iterator_open(ZxRuntime *r, ZxValue value, int require_iterable) 
   ZxRoots roots = {r->roots, &value, 1};
   r->roots = &roots;
   ZxValue open = well_known_get(r, value, "iterator");
-  if (open.type == ZX_VOID && !image_parent(r, kind_of(r, value)) &&
-      own_items(r, &value)) {
-    /* Without a parent no name says how to walk the value, so it gives its items. */
-  } else if (require_iterable || (open.type != ZX_VOID && open.type != ZX_NULL)) {
+  if (!(open.type == ZX_VOID && parentless_items(r, &value)) &&
+      (require_iterable || (open.type != ZX_VOID && open.type != ZX_NULL))) {
     value = iterator_invoke(r, value, open);
   }
   ZxValue result = iterator_direct(r, value);
