@@ -4,6 +4,7 @@ typedef struct {
   ZxValue key, value, token;
   size_t next;
   int live;
+  uint32_t hash; /* Of the key, once the entry is in a bucket. */
 } CollectionEntry;
 
 typedef struct Collection Collection;
@@ -77,7 +78,7 @@ ZxValue zx_collection_new(ZxRuntime *r, int kind) {
   return result;
 }
 
-static size_t collection_hash(ZxValue key) {
+static uint32_t collection_hash(ZxValue key) {
   if (key.type == ZX_STRING) {
     return zx_property_hash(key.heap);
   }
@@ -91,7 +92,7 @@ static size_t collection_hash(ZxValue key) {
   bits ^= (unsigned)key.type;
   bits ^= bits >> 33;
   bits *= UINT64_C(0xff51afd7ed558ccd);
-  return (size_t)(bits ^ (bits >> 33));
+  return (uint32_t)(bits ^ (bits >> 33));
 }
 
 /* FNV-1a over code points. A lone surrogate counts as itself, and the empty text
@@ -113,6 +114,19 @@ static uint32_t text_hash(ZxValue text) {
 }
 
 static int same_key(ZxValue a, ZxValue b) {
+  if (a.type == ZX_STRING && b.type == ZX_STRING && a.heap->length <= 16) {
+    size_t length = a.heap->length;
+    if (b.heap->length != length) {
+      return 0;
+    }
+    const uint16_t *x = a.heap->text, *y = b.heap->text;
+    for (size_t i = 0; x != y && i < length; i++) {
+      if (x[i] != y[i]) {
+        return 0;
+      }
+    }
+    return 1;
+  }
   return equal(a, b) || (a.type == ZX_NUMBER && b.type == ZX_NUMBER &&
                          isnan(a.number) && isnan(b.number));
 }
@@ -133,10 +147,11 @@ static CollectionEntry *collection_find(Collection *c, ZxValue key) {
   if (!c->buckets) {
     return NULL;
   }
-  size_t at = c->buckets[collection_hash(key) & (c->capacity - 1)];
+  uint32_t hash = collection_hash(key);
+  size_t at = c->buckets[hash & (c->capacity - 1)];
   while (at) {
     CollectionEntry *e = &c->entries[at - 1];
-    if (e->live && same_key(e->key, key)) {
+    if (e->hash == hash && e->live && same_key(e->key, key)) {
       return e;
     }
     at = e->next;
@@ -219,7 +234,7 @@ static void collection_append(Collection *c, ZxValue key, ZxValue value,
      already a complete index. On the first mismatch, including reinsertion
      into a deleted position, index all live entries in one pass. */
   if (!c->buckets && key.type == ZX_NUMBER && key.number == c->used) {
-    c->entries[c->used++] = (CollectionEntry){key, value, token, 0, 1};
+    c->entries[c->used++] = (CollectionEntry){key, value, token, 0, 1, 0};
     c->size++;
     return;
   }
@@ -231,15 +246,17 @@ static void collection_append(Collection *c, ZxValue key, ZxValue value,
       if (!entries[i].live) {
         continue;
       }
-      size_t slot = collection_hash(entries[i].key) & (capacity - 1);
+      entries[i].hash = collection_hash(entries[i].key);
+      size_t slot = entries[i].hash & (capacity - 1);
       entries[i].next = buckets[slot];
       buckets[slot] = i + 1;
     }
     free(c->buckets);
     c->buckets = buckets;
   }
-  size_t slot = collection_hash(key) & (c->capacity - 1);
-  c->entries[c->used] = (CollectionEntry){key, value, token, c->buckets[slot], 1};
+  uint32_t hash = collection_hash(key);
+  size_t slot = hash & (c->capacity - 1);
+  c->entries[c->used] = (CollectionEntry){key, value, token, c->buckets[slot], 1, hash};
   c->buckets[slot] = ++c->used;
   c->size++;
 }
@@ -424,6 +441,90 @@ static void table_each(ZxRuntime *r, ZxValue table, const ZxValue *args, size_t 
 
 /* Every class shares one body. It checks the class of the receiver supplied at the
  * call site, also for borrowed methods. */
+static inline ZxValue table_apply(ZxRuntime *r, unsigned operation, ZxValue table,
+                                  ZxValue key, ZxValue value) {
+  Collection *c = table.heap->data;
+  CollectionEntry *e;
+  switch (operation + CORE_TABLE) {
+  case CORE_TABLE_GET:
+    e = collection_find(c, key);
+    return e ? e->value : zx_void();
+  case CORE_TABLE_SET:
+  case CORE_TABLE_ADD:
+    return table_put(r, table, key, value);
+  case CORE_TABLE_HAS:
+    return zx_boolean(collection_find(c, key) != NULL);
+  default:
+    e = collection_find(c, key);
+    if (e) {
+      collection_delete(c, e);
+    }
+    return zx_boolean(e != NULL);
+  }
+}
+
+/* The place of a Map or Set in the lists of direct operations, or -1. */
+static int table_place(ZxValue table) {
+  int kind = zx_collection_kind(table);
+  return (kind == ZX_BUILTIN_MAP || kind == ZX_BUILTIN_SET) && !table_overrides(table)
+             ? kind == ZX_BUILTIN_SET
+             : -1;
+}
+
+static uint32_t table_bit(int place, unsigned operation) {
+  _Static_assert(ZX_TABLE_OPERATIONS == CORE_TABLE_DELETE - CORE_TABLE + 1,
+                 "the direct operations come first");
+  return (uint32_t)ZX_TABLE_DIRECT << (place * ZX_TABLE_OPERATIONS + (int)operation);
+}
+
+/* Keeps an operation for later calls. Its method is where the runner published it. */
+static void table_keep(ZxRuntime *r, ZxValue table, const ZxMethodEntry *entry,
+                       const ZxHeap *name) {
+  int place = table_place(table);
+  unsigned operation = entry->core % CORE_KIND;
+  if (place >= 0 && operation < ZX_TABLE_OPERATIONS && r->prototypes.type == ZX_ARRAY &&
+      entry->prototypes == r->prototypes.heap && entry->slot < entry->fields->length) {
+    r->texts.table_names[place][operation] = name;
+    r->texts.table_methods[place][operation] = entry->fields->items[entry->slot].heap;
+    r->texts.methods |= table_bit(place, operation);
+  }
+}
+
+/* The kept operation of TABLE called NAME, or whose function is METHOD, or -1. */
+static int table_kept(const ZxRuntime *r, ZxValue table, const ZxHeap *name,
+                      const ZxHeap *method) {
+  int place = table_place(table);
+  for (unsigned i = 0; place >= 0 && i < ZX_TABLE_OPERATIONS; i++) {
+    if ((name ? r->texts.table_names[place][i] == name
+              : r->texts.table_methods[place][i] == method) &&
+        r->texts.methods & table_bit(place, i)) {
+      return (int)i;
+    }
+  }
+  return -1;
+}
+
+ZxHeap *zx_table_method(const ZxRuntime *r, unsigned operation, const ZxValue *table) {
+  int place = table_place(zx_value_at(table));
+  return place >= 0 && r->texts.methods & table_bit(place, operation)
+             ? r->texts.table_methods[place][operation]
+             : NULL;
+}
+
+int zx_table_call(ZxRuntime *r, unsigned operation, ZxValue *out, const ZxValue *table,
+                  const ZxValue *key, const ZxValue *value, const ZxValue *callee) {
+  ZxValue receiver = zx_value_at(table);
+  int place = table_place(receiver);
+  if (place < 0 || !(r->texts.methods & table_bit(place, operation)) ||
+      (callee && (callee->type != ZX_FUNCTION ||
+                  callee->heap != r->texts.table_methods[place][operation]))) {
+    return 0;
+  }
+  *out = table_apply(r, operation, receiver, zx_value_at(key),
+                     value ? zx_value_at(value) : zx_void());
+  return 1;
+}
+
 static ZxValue table_core(ZxRuntime *r, unsigned core, ZxValue table,
                           const ZxValue *args, size_t n) {
   if (value_kind(table) != (int)(core / CORE_KIND)) {
@@ -431,22 +532,13 @@ static ZxValue table_core(ZxRuntime *r, unsigned core, ZxValue table,
   }
   Collection *c = table.heap->data;
   ZxValue key = n ? args[0] : zx_void();
-  CollectionEntry *e;
   switch (core % CORE_KIND + CORE_TABLE) {
   case CORE_TABLE_GET:
-    e = collection_find(c, key);
-    return e ? e->value : zx_void();
   case CORE_TABLE_SET:
   case CORE_TABLE_ADD:
-    return table_put(r, table, key, n > 1 ? args[1] : zx_void());
   case CORE_TABLE_HAS:
-    return zx_boolean(collection_find(c, key) != NULL);
   case CORE_TABLE_DELETE:
-    e = collection_find(c, key);
-    if (e) {
-      collection_delete(c, e);
-    }
-    return zx_boolean(e != NULL);
+    return table_apply(r, core % CORE_KIND, table, key, n > 1 ? args[1] : zx_void());
   case CORE_TABLE_CLEAR:
     for (size_t i = 0; i < c->used; i++) {
       if (c->entries[i].live) {

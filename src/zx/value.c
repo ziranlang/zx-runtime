@@ -343,7 +343,44 @@ ZxValue zx_boolean(int n) {
   return (ZxValue){ZX_BOOLEAN, .number = !!n};
 }
 
+/* The units that fit in the largest block of a page with their header. */
+enum {
+  SMALL_TEXT = (ZX_SIZE_CLASSES * ZX_SLOT_STEP - sizeof(ZxHeap)) / sizeof(uint16_t) - 1
+};
+
+/* A text of up to SMALL_TEXT units, which the caller writes. */
+static inline ZxValue small_text(ZxRuntime *r, size_t length) {
+  ZxHeap *h = zx_heap_block(r, sizeof *h + (length + 1) * sizeof(uint16_t), sizeof *h);
+  uint16_t *units = (uint16_t *)(h + 1);
+  h->type = ZX_STRING;
+  h->length = h->capacity = length;
+  h->text = units;
+  units[length] = 0;
+  return (ZxValue){ZX_STRING, .heap = h};
+}
+
+/* Copies LENGTH units, mostly few, without a call for up to 16. */
+static inline void copy_units(uint16_t *to, const uint16_t *from, size_t length) {
+  if (length > 16) {
+    memcpy(to, from, length * sizeof *to);
+  } else if (length >= 4) {
+    for (size_t i = 0; i + 4 < length; i += 4) {
+      memcpy(to + i, from + i, 8);
+    }
+    memcpy(to + length - 4, from + length - 4, 8);
+  } else {
+    for (size_t i = 0; i < length; i++) {
+      to[i] = from[i];
+    }
+  }
+}
+
 ZxValue zx_string(ZxRuntime *r, const uint16_t *p, size_t n) {
+  if (n <= SMALL_TEXT) {
+    ZxValue text = small_text(r, n);
+    copy_units(text.heap->text, p, n);
+    return text;
+  }
   ZxValue v = allocate_heap(r, ZX_STRING, n, true);
   if (n) {
     memcpy(v.heap->text, p, n * 2);
@@ -495,7 +532,7 @@ static size_t number_units(double number, uint16_t *out) {
   if (number >= 0 && number <= UINT32_MAX && (double)(uint32_t)number == number) {
     uint32_t rest = (uint32_t)number;
     size_t count = 1;
-    for (uint32_t high = rest; high >= 10; high /= 10) {
+    for (uint64_t limit = 10; rest >= limit; limit *= 10) {
       count++;
     }
     for (size_t i = count; i-- > 0; rest /= 10) {
@@ -957,6 +994,9 @@ enum { ROOM_NONE, ROOM_AFTER, ROOM_BEFORE };
 static ZxValue joined_text(ZxRuntime *r, size_t length, int spare) {
   /* Marks a text that was joined once. It has no units in common with others. */
   static ZxTextRoom once;
+  if (length <= SMALL_TEXT) {
+    return small_text(r, length);
+  }
   if (length < TEXT_ROOM_MIN) {
     return allocate_heap(r, ZX_STRING, length, true);
   }
@@ -982,19 +1022,25 @@ static ZxValue joined_text(ZxRuntime *r, size_t length, int spare) {
   return (ZxValue){ZX_STRING, .heap = h};
 }
 
+/* Whether a join made this text. A part of another text has a room without units. */
+static int joined_before(const ZxHeap *text) {
+  return text->room && (!text->room->owner || text->room->capacity);
+}
+
 /* A text of LENGTH units that starts with those of LEFT. The caller writes the
    others at once, before any other text can grow. */
 static ZxValue extended_text(ZxRuntime *r, ZxValue left, size_t length) {
   ZxTextRoom *room = left.heap->room;
   uint16_t *text = left.heap->text;
   size_t first = left.heap->length, added = length - first;
+  int again = joined_before(left.heap);
   if (room && room->owner && text + first == room->units + room->end &&
       added <= room->capacity - room->end) {
     room->end += added;
     return shared_text(r, room, text, length, added);
   }
-  ZxValue joined = joined_text(r, length, room ? ROOM_AFTER : ROOM_NONE);
-  memcpy(joined.heap->text, text, first * sizeof *text);
+  ZxValue joined = joined_text(r, length, again ? ROOM_AFTER : ROOM_NONE);
+  copy_units(joined.heap->text, text, first);
   return joined;
 }
 
@@ -1008,7 +1054,7 @@ static ZxValue preceded_text(ZxRuntime *r, ZxValue right, size_t length) {
     return shared_text(r, room, text - added, length, added);
   }
   ZxValue joined = joined_text(r, length, ROOM_BEFORE);
-  memcpy(joined.heap->text + added, text, second * sizeof *text);
+  copy_units(joined.heap->text + added, text, second);
   return joined;
 }
 
@@ -1029,13 +1075,12 @@ ZxValue zx_join_strings(ZxRuntime *r, ZxValue left, ZxValue right) {
     zx_error("string length overflow");
   }
   ZxValue joined;
-  if (!left.heap->room && right.heap->room) {
+  if (!joined_before(left.heap) && joined_before(right.heap)) {
     joined = preceded_text(r, right, first + second);
-    memcpy(joined.heap->text, left.heap->text, first * sizeof *joined.heap->text);
+    copy_units(joined.heap->text, left.heap->text, first);
   } else {
     joined = extended_text(r, left, first + second);
-    memcpy(joined.heap->text + first, right.heap->text,
-           second * sizeof *joined.heap->text);
+    copy_units(joined.heap->text + first, right.heap->text, second);
   }
   if (bytes) {
     joined.heap->builtin = ZX_HEAP_BYTES;
@@ -1251,6 +1296,14 @@ static ZxValue sequence_member(ZxRuntime *r, int kind, ZxValue receiver, ZxValue
 
 #include "methods.h"
 
+static int table_place(ZxValue table);
+static inline ZxValue table_apply(ZxRuntime *, unsigned operation, ZxValue table,
+                                  ZxValue key, ZxValue value);
+static void table_keep(ZxRuntime *, ZxValue table, const ZxMethodEntry *,
+                       const ZxHeap *name);
+static int table_kept(const ZxRuntime *, ZxValue table, const ZxHeap *name,
+                      const ZxHeap *method);
+
 static int sequence_method_name(const ZxRuntime *r, ZxValue v, ZxValue key) {
   return method_find(r, value_kind(v), key) != NULL;
 }
@@ -1310,12 +1363,19 @@ static ZxValue table_method(ZxRuntime *r, ZxValue table, ZxValue name) {
       table.heap->items[1].type != ZX_VOID || table.heap->items[2].type != ZX_VOID) {
     return zx_void();
   }
+  int kept = table_kept(r, table, name.heap, NULL);
+  if (kept >= 0) {
+    return (ZxValue){.type = ZX_FUNCTION,
+                     .heap = r->texts.table_methods[table_place(table)][kept]};
+  }
   const ZxMethodEntry *entry = method_find(r, value_kind(table), name);
-  return entry && entry->core % CORE_KIND + CORE_TABLE != CORE_TABLE_SIZE &&
-                 r->prototypes.type == ZX_ARRAY &&
-                 entry->prototypes == r->prototypes.heap && method_in_place(r, entry)
-             ? entry->fields->items[entry->slot]
-             : zx_void();
+  if (!entry || entry->core % CORE_KIND + CORE_TABLE == CORE_TABLE_SIZE ||
+      r->prototypes.type != ZX_ARRAY || entry->prototypes != r->prototypes.heap ||
+      !method_in_place(r, entry)) {
+    return zx_void();
+  }
+  table_keep(r, table, entry, name.heap);
+  return entry->fields->items[entry->slot];
 }
 
 /* Keep the receiver through the entire static inheritance chain. The holder
@@ -2406,6 +2466,40 @@ static ZxValue awaitable_builtin(ZxRuntime *r, int id, const ZxValue *args, size
 }
 
 /* Up to LIMIT code units of TEXT from FIRST, both clamped to the string. */
+/* Parts below this length are copied. */
+enum { TEXT_PART_MIN = 128 };
+
+/* LENGTH units of TEXT from START on. A long part uses the units of the text, unless
+ * it is less than a quarter of the text that owns them: a small part must not keep a
+ * large text alive. */
+ZxValue zx_text_part(ZxRuntime *r, ZxValue text, size_t start, size_t length) {
+  const uint16_t *units = text.heap->text + start;
+  if (length == 1 && *units < 128 && !text.heap->builtin) {
+    return string_span(r, units, 1);
+  }
+  ZxValue part;
+  ZxTextRoom *room = text.heap->room;
+  ZxHeap *owner = room && room->owner ? room->owner : text.heap;
+  size_t kept =
+      owner->room && owner->room->owner ? owner->room->capacity : owner->length;
+  if (length >= TEXT_PART_MIN && length >= kept / 4) {
+    size_t size = sizeof(ZxHeap) + sizeof(ZxTextRoom);
+    ZxHeap *h = zx_heap_block(r, size, size);
+    h->type = ZX_STRING;
+    h->length = length;
+    h->text = text.heap->text + start;
+    h->room = (ZxTextRoom *)(h + 1);
+    h->room->owner = owner;
+    part = (ZxValue){ZX_STRING, .heap = h};
+  } else {
+    part = zx_string(r, units, length);
+  }
+  if (text.heap->builtin == ZX_HEAP_BYTES) {
+    part.heap->builtin = ZX_HEAP_BYTES;
+  }
+  return part;
+}
+
 ZxValue zx_string_units(ZxRuntime *r, ZxValue text, double first, double limit) {
   size_t length = text.heap->length;
   double from = trunc(first), count = trunc(limit);
@@ -2425,12 +2519,7 @@ ZxValue zx_string_units(ZxRuntime *r, ZxValue text, double first, double limit) 
     }
     return zx_byte_string(r, bytes, taken);
   }
-  ZxValue run = heap(r, ZX_STRING, taken);
-  memcpy(run.heap->text, text.heap->text + start, taken * sizeof *run.heap->text);
-  if (text.heap->builtin == ZX_HEAP_BYTES) {
-    run.heap->builtin = ZX_HEAP_BYTES;
-  }
-  return run;
+  return zx_text_part(r, text, start, taken);
 }
 
 static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
@@ -3891,6 +3980,11 @@ static ZxValue string_raw(ZxRuntime *r, const ZxValue *args, size_t n) {
 
 ZxValue zx_call_this(ZxRuntime *r, ZxValue fn, ZxValue receiver, const ZxValue *args,
                      size_t n) {
+  int kept = n && fn.type == ZX_FUNCTION ? table_kept(r, receiver, NULL, fn.heap) : -1;
+  if (kept >= 0) {
+    return table_apply(r, (unsigned)kept, receiver, args[0],
+                       n > 1 ? args[1] : zx_void());
+  }
   return native_function_is(r, fn, bound_sequence_call)
              ? call_sequence_method(r, fn, receiver, args, n)
              : invoke_with_receiver(r, fn, receiver, args, n);
@@ -4020,6 +4114,8 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
       }
     } else if (v.type == ZX_STRING) {
       r->texts.methods |= text_direct(entry->core);
+    } else if (v.type == ZX_USERDATA) {
+      table_keep(r, v, entry, name.heap);
     }
     return method_apply(r, entry, v, args, n);
   }

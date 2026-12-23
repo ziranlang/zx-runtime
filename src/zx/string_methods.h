@@ -167,7 +167,7 @@ static ZxValue string_concat(ZxRuntime *r, ZxValue value, const ZxValue *args,
     result = extended_text(r, value, total);
     uint16_t *out = result.heap->text + value.heap->length;
     for (size_t i = next; i < count; i++) {
-      memcpy(out, parts[i].part.text, parts[i].part.length * sizeof *out);
+      copy_units(out, parts[i].part.text, parts[i].part.length);
       out += parts[i].part.length;
     }
   }
@@ -175,6 +175,44 @@ static ZxValue string_concat(ZxRuntime *r, ZxValue value, const ZxValue *args,
     free(parts);
   }
   return result;
+}
+
+int zx_text_concat(ZxRuntime *r, ZxValue *out, ZxValue value, const ZxValue *registers,
+                   const uint32_t *words, size_t count) {
+  enum { SHORT = 128 };
+
+  ZxValue args[8];
+  uint16_t units[SHORT + ZX_NUMBER_UNITS];
+  if (count > sizeof args / sizeof *args || value.type != ZX_STRING ||
+      !(r->texts.methods & ZX_TEXT_CONCAT)) {
+    return 0;
+  }
+  /* A short text comes together on the stack. A longer one may share units. */
+  size_t used = value.heap->length;
+  int whole = used <= SHORT && !value.heap->builtin;
+  if (whole) {
+    copy_units(units, value.heap->text, used);
+  }
+  for (size_t i = 0; i < count; i++) {
+    args[i] = zx_value_at(registers + words[i]);
+    if (args[i].type == ZX_NUMBER) {
+      if (whole) {
+        used += number_units(args[i].number, units + used);
+      }
+    } else if (args[i].type == ZX_STRING) {
+      size_t length = args[i].heap->length;
+      whole = whole && length <= SHORT - used && !args[i].heap->builtin;
+      if (whole) {
+        copy_units(units + used, args[i].heap->text, length);
+        used += length;
+      }
+    } else {
+      return 0;
+    }
+    whole = whole && used <= SHORT;
+  }
+  *out = whole ? zx_string(r, units, used) : string_concat(r, value, args, count);
+  return 1;
 }
 
 ZxValue zx_well_formed(ZxRuntime *r, ZxValue value, int repair) {
@@ -333,13 +371,14 @@ static int text_operands(unsigned core, const ZxValue *args, size_t n) {
 
 /* The bit that lets compiled code do CORE without a call. */
 static uint32_t text_direct(unsigned core) {
-  return core == CORE_TEXT_UNIT    ? ZX_TEXT_UNIT
-         : core == CORE_TEXT_CHAR  ? ZX_TEXT_LETTER
-         : core == CORE_TEXT_AT    ? ZX_TEXT_AT
-         : core == CORE_TEXT_POINT ? ZX_TEXT_POINT
-         : core == CORE_TEXT_SLICE ? ZX_TEXT_SLICE
-         : core == CORE_TEXT_SPAN  ? ZX_TEXT_SPAN
-                                   : 0;
+  return core == CORE_TEXT_UNIT     ? ZX_TEXT_UNIT
+         : core == CORE_TEXT_CHAR   ? ZX_TEXT_LETTER
+         : core == CORE_TEXT_AT     ? ZX_TEXT_AT
+         : core == CORE_TEXT_POINT  ? ZX_TEXT_POINT
+         : core == CORE_TEXT_SLICE  ? ZX_TEXT_SLICE
+         : core == CORE_TEXT_SPAN   ? ZX_TEXT_SPAN
+         : core == CORE_TEXT_CONCAT ? ZX_TEXT_CONCAT
+                                    : 0;
 }
 
 static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *args,

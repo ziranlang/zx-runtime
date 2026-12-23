@@ -453,8 +453,14 @@ enum {
   ZX_LIST_POP = 32,
   ZX_LIST_APPEND = 64, /* An item at the end, by its index. */
   ZX_TEXT_SLICE = 128,
-  ZX_TEXT_SPAN = 256
+  ZX_TEXT_SPAN = 256,
+  ZX_TEXT_CONCAT = 1 << 21,
+  ZX_TABLE_DIRECT = 1 << 22 /* The first operation of Map. */
 };
+
+/* The operations of Map and Set that need no source language: get, set, add, has and
+   delete, in this order. */
+enum { ZX_TABLE_OPERATIONS = 5 };
 
 /* Free memory for values of one size: the next one starts at NEXT, unless that is END.
    The values from NEXT to END count as made already. */
@@ -494,6 +500,10 @@ typedef struct {
   ZxHeap *letters[128];
   ZxRun runs[ZX_SIZE_CLASSES];
   ZxShape shapes[ZX_SHAPES];
+  /* The names and functions of the operations of Map and of Set, valid while their
+     bit from ZX_TABLE_DIRECT up is set. */
+  const ZxHeap *table_names[2][ZX_TABLE_OPERATIONS];
+  ZxHeap *table_methods[2][ZX_TABLE_OPERATIONS];
 } ZxTexts;
 
 struct ZxRuntime {
@@ -848,6 +858,23 @@ static inline size_t zx_runs_unused(const ZxRuntime *r) {
   }
   return count;
 }
+/* Does OPERATION of a Map or Set, unless its method is or could be another function than
+   the runner's, or than CALLEE. VALUE and CALLEE can be NULL. */
+int zx_table_call(ZxRuntime *, unsigned operation, ZxValue *out, const ZxValue *table,
+                  const ZxValue *key, const ZxValue *value, const ZxValue *callee);
+/* LENGTH units of a text from START on, both inside it. */
+ZxValue zx_text_part(ZxRuntime *, ZxValue text, size_t start, size_t length);
+/* The value at FROM. Compiled code writes the two parts one after the other, and a
+   processor waits when they are read back as one. */
+static inline ZxValue zx_value_at(const ZxValue *from) {
+  return (ZxValue){.type = from->type, .word = from->word};
+}
+/* The text of VALUE and COUNT texts and numbers, or 0 for any other operand. The WORDS
+   say where in REGISTERS they are. */
+int zx_text_concat(ZxRuntime *, ZxValue *out, ZxValue value, const ZxValue *registers,
+                   const uint32_t *words, size_t count);
+/* The function of that operation under the same condition, or NULL. */
+ZxHeap *zx_table_method(const ZxRuntime *, unsigned operation, const ZxValue *table);
 /* A parent has changed: what was found through it no longer holds. */
 static inline void zx_parents_changed(ZxRuntime *r) {
   r->texts.methods = 0;
