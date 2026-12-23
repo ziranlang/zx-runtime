@@ -621,6 +621,9 @@ struct ZxRuntime {
   int explicit_services;
   void (*close_services)(ZxRuntime *);
   void (*flush_services)(ZxRuntime *);
+  /* Tells the services that the window is "active" or in the "background", or that its
+   * input came ("focus") or went ("blur"). A listener runs before this returns. */
+  void (*window_state)(ZxRuntime *, const char *state);
   void *service_host;
   void *apps_host;
   void *live_app;

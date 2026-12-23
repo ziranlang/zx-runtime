@@ -180,6 +180,7 @@ static const uint32_t zx_native_layout[] = {
     FIELD(ZxRuntime, explicit_services),
     FIELD(ZxRuntime, close_services),
     FIELD(ZxRuntime, flush_services),
+    FIELD(ZxRuntime, window_state),
     FIELD(ZxRuntime, service_host),
     FIELD(ZxRuntime, apps_host),
     FIELD(ZxRuntime, live_app),

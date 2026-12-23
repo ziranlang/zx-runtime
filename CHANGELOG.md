@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `window_state` of the runtime tells the services that the window goes to the background or comes back.
 - The end of a scope also frees the values that several blocks shared, so a big list goes as soon as nothing reads it.
 - `Object.keys`, `for`-`in` and property descriptors ask the host about its objects, and `zx_list_iterator` walks a list of the host as it changes.
 - `Array.from`, spread and typed arrays walk maps, sets, texts and all iterators also where an image has no parent for them. Before, `Array.from(map.keys())` was empty in small programs.
