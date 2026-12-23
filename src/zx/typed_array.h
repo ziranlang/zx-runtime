@@ -114,6 +114,10 @@ static int typed_index(ZxRuntime *r, ZxValue key, double *index) {
   if (key.type != ZX_STRING) {
     return 0;
   }
+  uint16_t first = key.heap->length ? key.heap->text[0] : 0;
+  if ((first < '0' || first > '9') && first != '-' && first != 'I' && first != 'N') {
+    return 0;
+  }
   if (named(key, "-0")) {
     *index = -0.0;
     return 1;
@@ -249,6 +253,19 @@ static void view_write_converted(NumericView *view, size_t index, ZxValue value)
 
 static void view_write(NumericView *view, size_t index, ZxValue value) {
   view_write_converted(view, index, view_value(view, value));
+}
+
+/* Whether KEY can only name an element of the view TARGET, whose parents are not asked
+ * then, and that element or nothing. */
+static int typed_element(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue *element) {
+  double index;
+  if (!typed_array_object(target) || !typed_index(r, key, &index)) {
+    return 0;
+  }
+  *element = typed_array_valid_index(target, index)
+                 ? view_read(as_view(target), (size_t)index)
+                 : zx_void();
+  return 1;
 }
 
 /* A Number index on a concrete numeric view needs neither a property string
@@ -685,7 +702,7 @@ static ZxValue numeric_dispatch(ZxRuntime *r, ZxValue fn, ZxValue receiver,
       return view->buffer;
     }
     if (!refresh_view(view)) {
-      property_error(r, "out-of-bounds DataView");
+      return zx_number(0);
     }
     return zx_number(named(key, "byteOffset") ? view->offset : view->length);
   }
@@ -941,10 +958,18 @@ static ZxValue numeric_constructor(ZxRuntime *r, const ZxValue *args, size_t cou
     return typed_create(r, kind, ZX_TA_FROM, zx_void(), &source, 1);
   }
   size_t length = sequence_length(source);
-  ZxValue result = allocate_view(r, kind, length);
-  ZxRoots roots = {r->roots, &result, 1};
+  ZxValue live[] = {source, zx_void()};
+  ZxRoots roots = {r->roots, live, 2};
   r->roots = &roots;
-  set_view(r, as_view(result), 0, source);
+  for (size_t i = 0; source.type == ZX_ARRAY && i < length; i++) {
+    if (proxy_object(source.heap->items[i])) {
+      /* Converting an item can change the list. */
+      live[0] = zx_array(r, source.heap->items, length);
+      break;
+    }
+  }
+  live[1] = allocate_view(r, kind, length);
+  set_view(r, as_view(live[1]), 0, live[0]);
   r->roots = roots.parent;
-  return result;
+  return live[1];
 }

@@ -374,8 +374,10 @@ static ZxValue array_flat(ZxRuntime *r, ZxValue source, double depth) {
   return live[1];
 }
 
+/* WHOLE visits positions without an item too, as a numeric view's methods do after a
+ * callback has shortened it. */
 static ZxValue visit_array(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *args,
-                           size_t n) {
+                           size_t n, bool whole) {
   size_t length = array_like_length(r, v), start = 0, written = 0;
   if (!n || args[0].type != ZX_FUNCTION) {
     property_error(r, "array callback must be a function");
@@ -419,7 +421,7 @@ static ZxValue visit_array(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue
     if (v.type == ZX_ARRAY && !v.heap->data && i < v.heap->length &&
         !is_hole(v.heap->items[i])) {
       live[1] = v.heap->items[i];
-    } else if (!find && !index && !array_like_has(r, v, i)) {
+    } else if (!find && !index && !whole && !array_like_has(r, v, i)) {
       continue;
     } else {
       live[1] = array_like_item(r, v, i);
@@ -652,6 +654,10 @@ static ZxValue array_next(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
   (void)count;
   ZxValue *state = fn.heap->items;
   ZxValue source = state[0], index = state[1], mode = state[2], item = zx_void();
+  NumericView *view = as_view(source);
+  if (view && !refresh_view(view)) {
+    property_error(r, "out-of-bounds typed array");
+  }
   bool done =
       source.type == ZX_VOID || index.number >= (double)array_like_length(r, source);
   if (done) {
@@ -1187,7 +1193,7 @@ static int array_core(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *arg
       return 0;
     }
     ZX_ONLY_METHODS(CORE_ARRAY_FIND, CORE_ARRAY_REDUCE_RIGHT);
-    *out = visit_array(r, core, v, args, n);
+    *out = visit_array(r, core, v, args, n, false);
     return 1;
   }
 }
@@ -1470,7 +1476,7 @@ static int view_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
       return 0;
     }
     ZX_ONLY_METHODS(CORE_ARRAY_FIND, CORE_ARRAY_REDUCE_RIGHT);
-    *out = visit_array(r, shared, value, args, n);
+    *out = visit_array(r, shared, value, args, n, true);
     if (shared == CORE_ARRAY_FILTER) {
       ZxValue live[] = {*out, zx_void()};
       ZxRoots roots = {r->roots, live, 2};

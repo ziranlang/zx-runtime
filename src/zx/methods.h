@@ -429,6 +429,11 @@ static ZxValue method_apply(ZxRuntime *r, const ZxMethodEntry *entry, ZxValue re
         view_core(r, entry->core, receiver, args, n, &out)) {
       return out;
     }
+  } else if (entry->core == CORE_ARRAY_TEXT && typed_array_object(receiver)) {
+    /* Lists and numeric views have the same toString. */
+    if (view_core(r, entry->core + CORE_VIEW - CORE_ARRAY, receiver, args, n, &out)) {
+      return out;
+    }
   } else if (receiver.type == ZX_ARRAY && method_types[kind] == ZX_ARRAY) {
     if (array_core(r, entry->core, receiver, args, n, &out)) {
       return out;

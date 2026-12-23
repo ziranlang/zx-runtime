@@ -1557,6 +1557,9 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
     if (element.type != ZX_VOID) {
       return element;
     }
+    if (typed_element(r, v, key, &element)) {
+      return element;
+    }
     if (key.type == ZX_NUMBER && typed_number_element(v, key, &element, false)) {
       return element;
     }
@@ -1858,6 +1861,10 @@ int zx_has(ZxRuntime *r, ZxValue v, ZxValue key) {
     ZxValue name = property_key(r, key);
     if (own_field(r, property_storage(r, v, 0), name)) {
       return 1;
+    }
+    double numeric;
+    if (typed_array_object(v) && typed_index(r, name, &numeric)) {
+      return typed_array_valid_index(v, numeric);
     }
     if (numeric_record_property(v, name)) {
       ZxValue parent = value_parent(r, v, name);

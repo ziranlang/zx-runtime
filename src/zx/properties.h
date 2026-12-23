@@ -40,6 +40,7 @@ static int buffer_or_data_view(ZxValue);
 static int numeric_record_property(ZxValue, ZxValue);
 static int typed_array_object(ZxValue);
 static int typed_index(ZxRuntime *, ZxValue, double *);
+static int typed_element(ZxRuntime *, ZxValue, ZxValue, ZxValue *);
 static int typed_array_valid_index(ZxValue, double);
 static ZxValue buffer_get_as(ZxRuntime *, ZxValue, ZxValue, ZxValue);
 static ZxValue function_fields(ZxRuntime *, ZxValue, int);

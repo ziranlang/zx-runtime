@@ -3,12 +3,19 @@
 static ZxValue empty_function(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue standalone_function(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
+/* The function of a buffer's or numeric array's class. Constructing one takes
+ * new_numeric. */
 static ZxValue construct_numeric(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                                  size_t n) {
-  int kind = (int)fn.heap->items[0].number;
-  if (zx_buffer_or_data_view(kind)) {
-    property_error(r, "buffer and DataView constructors require new");
-  }
+  (void)args;
+  (void)n;
+  char text[64];
+  snprintf(text, sizeof text, "Constructor %s requires 'new'",
+           zx_view_names[(int)fn.heap->items[0].number]);
+  property_error(r, text);
+}
+
+static ZxValue new_numeric(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
   ZxValue values[5] = {fn.heap->items[0], zx_number(ZX_TA_NEW)};
   size_t count = n > 3 ? 3 : n;
   for (size_t i = 0; i < count; i++) {
@@ -758,11 +765,18 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
   int method = reflect                              ? id
                : id == ZX_BUILTIN_OBJECT_DESCRIPTOR ? METHOD_DESCRIPTOR
                : id == ZX_BUILTIN_DELETE            ? METHOD_DELETE
+               : id == ZX_BUILTIN_OBJECT_DEFINE     ? METHOD_DEFINE
                                                     : 0;
   if (target.type == ZX_USERDATA && !is_exotic(target) && r->host_method && method &&
       r->host_method(r, method - METHOD_GET, args, n, &hosted)) {
     if (id == ZX_BUILTIN_DELETE && !zx_truth(hosted)) {
       property_error(r, "cannot delete non-configurable property");
+    }
+    if (id == ZX_BUILTIN_OBJECT_DEFINE) {
+      if (!zx_truth(hosted)) {
+        property_error(r, "cannot redefine property");
+      }
+      return target;
     }
     return hosted;
   }
@@ -853,6 +867,10 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
       return buffer_get_as(r, target, key, receiver);
     }
     if (as_view(target)) {
+      ZxValue element;
+      if (typed_element(r, target, key, &element)) {
+        return element;
+      }
       ZxValue fields = property_storage(r, target, 0);
       if (own_field(r, fields, key)) {
         return read_record_as(r, fields, key, receiver);
@@ -1017,6 +1035,10 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
       }
       return result;
     }
+    if (native_function_is(r, target, construct_numeric) && arg.heap->length &&
+        !proxy_object(arg.heap->items[0])) {
+      buffer_to_index(r, arg.heap->items[0]); /* Before the prototype is read. */
+    }
     ZxValue receiver = zx_object(r, NULL, NULL, 0);
     ZxRoots roots = {r->roots, &receiver, 1};
     r->roots = &roots;
@@ -1074,8 +1096,10 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
                  r->host_constructor(r->natives[target.heap->function].function);
     /* What the host makes can depend on the class that is constructed. */
     ZxValue result, params[] = {target, arg, constructor};
-    if (!hosted || !r->host_method ||
-        !r->host_method(r, ZX_OPERATION_CONSTRUCT, params, 3, &result)) {
+    if (native_function_is(r, target, construct_numeric)) {
+      result = new_numeric(r, target, arg.heap->items, arg.heap->length);
+    } else if (!hosted || !r->host_method ||
+               !r->host_method(r, ZX_OPERATION_CONSTRUCT, params, 3, &result)) {
       result = invoke_with_context(r, target, receiver, arg.heap->items,
                                    arg.heap->length, constructor, 0);
     }
