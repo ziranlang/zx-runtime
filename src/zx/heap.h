@@ -206,6 +206,18 @@ int zx_native_name(const uint16_t *text, size_t length);
 void zx_raise_message(const char *message);
 void zx_raise_runtime(ZxRuntime *);
 
+/* In ZxTexts.methods, from this bit on one for each kind of numeric array: its length
+   comes from the runner's own getter. */
+enum { ZX_VIEW_LENGTH = 1 << 9 };
+
+/* Whether the length of a numeric array is FIXED_WORDS, whatever a program did. */
+static inline int zx_view_length_fixed(const ZxRuntime *r, const ZxHeap *view) {
+  const ZxViewSpan *span = view->data;
+  return view->fixed_words && (r->texts.methods & ZX_VIEW_LENGTH << span->kind) &&
+         !*span->detached && view->items[1].type == ZX_VOID &&
+         view->items[2].type == ZX_VOID;
+}
+
 /* A signature whose every parameter accepts any value (tag 255) needs no
    argument checks: the shared untyped entry below then builds exactly the
    frame zx_native_frame would, without its parameter loop or the by-value

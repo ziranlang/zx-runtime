@@ -614,6 +614,34 @@ static ZxValue numeric_member(ZxRuntime *r, ZxValue fn, const ZxValue *args, siz
   return numeric_dispatch(r, fn, zx_void(), args, n);
 }
 
+/* Whether the length of this view is fixed and nothing a program did answers instead.
+ * It looks at the parents once for each kind. Making or changing one asks again. */
+static int view_length_fixed(ZxRuntime *r, ZxValue value, ZxValue key) {
+  int kind = as_view(value)->kind;
+  if (r->texts.methods & ZX_VIEW_LENGTH << kind) {
+    return zx_view_length_fixed(r, value.heap);
+  }
+  ZxValue parent = parent_search(r, PARENT_VIEWS + kind, key);
+  ZxValue shared = known_prototype(r, PARENT_VIEW);
+  if (parent.type == ZX_OBJECT && !equal(parent, shared) &&
+      !own_field(r, parent, key)) {
+    parent = parent_record(parent);
+  }
+  if (shared.type != ZX_OBJECT || !equal(parent, shared) ||
+      !own_field(r, shared, key)) {
+    return 0;
+  }
+  PropertyState state = property_state(r, shared, key);
+  if (!(state.flags & PROP_ACCESSOR) ||
+      !native_function_is(r, state.get, numeric_member) ||
+      state.get.heap->items[0].number != TYPED_ARRAY_GETTER ||
+      !named(state.get.heap->items[1], "length")) {
+    return 0;
+  }
+  r->texts.methods |= ZX_VIEW_LENGTH << kind;
+  return zx_view_length_fixed(r, value.heap);
+}
+
 static ZxValue numeric_dispatch(ZxRuntime *r, ZxValue fn, ZxValue receiver,
                                 const ZxValue *args, size_t n) {
   int kind = (int)fn.heap->items[0].number;

@@ -1272,6 +1272,7 @@ static ZxValue iterator_call(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
 #include "properties.h"
 static bool typed_number_element(ZxValue, ZxValue, ZxValue *, bool);
+static int view_length_fixed(ZxRuntime *, ZxValue, ZxValue);
 static int is_array_object(ZxRuntime *, ZxValue);
 static ZxValue exotic_new(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue state_set(ZxRuntime *, const ZxValue *, size_t);
@@ -1439,6 +1440,9 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
     return parent_get(r, v, property_key(r, key));
   }
   if (v.type == ZX_USERDATA) {
+    if (v.heap->fixed_words && named(key, "length") && view_length_fixed(r, v, key)) {
+      return zx_number(v.heap->fixed_words);
+    }
     if (key.type == ZX_STRING && zx_collection_kind(v) &&
         v.heap->items[1].type == ZX_OBJECT && v.heap->items[2].type == ZX_VOID) {
       ZxValue method = table_member(r, v.heap->items[1], key, v);
