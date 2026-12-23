@@ -1063,7 +1063,7 @@ static int method_intrinsic(ZxRuntime *r, ZxValue method, const ZxMethodEntry *e
 
 /* Whether the prototype still has the method where it was published. */
 static int method_in_place(ZxRuntime *r, const ZxMethodEntry *entry) {
-  if (r->prototypes.type != ZX_OBJECT) {
+  if (r->prototypes.type != ZX_ARRAY) {
     return 1;
   }
   if (entry->prototypes == r->prototypes.heap) {
@@ -1102,10 +1102,10 @@ static ZxValue function_get_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rec
 /* Materialize the shared intrinsic on first access, even when a method is
  * read before Array.prototype itself. Deleted methods stay deleted. */
 static void ensure_array_member(ZxRuntime *r, ZxValue key) {
-  if (known_prototype(r, "Array").type == ZX_VOID &&
+  if (known_prototype(r, PARENT_LIST).type == ZX_VOID &&
       (method_find(r, CORE_ARRAY / CORE_KIND, key) || named(key, "constructor") ||
        (zx_is_symbol(key) && equal(key, well_known_key(r, "iterator"))))) {
-    intrinsic_prototype(r, zx_utf8(r, "Array"));
+    intrinsic_prototype(r, PARENT_LIST);
   }
 }
 
@@ -1471,40 +1471,92 @@ static ZxValue object_builtin(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue builtin_call(ZxRuntime *, int, const ZxValue *, size_t);
 #include "zone_name.h"
 
+static const char *zx_collection_name(int);
+
+static const char *parent_name(int kind) {
+  static const char *const names[] = {[PARENT_RECORD] = "Object",
+                                      "Array",
+                                      "Function",
+                                      "AsyncFunction",
+                                      "GeneratorFunction",
+                                      "AsyncGeneratorFunction",
+                                      "Boolean",
+                                      "Number",
+                                      "String",
+                                      "BigInt",
+                                      "Symbol",
+                                      "Promise",
+                                      "Iterator",
+                                      "AsyncIterator",
+                                      "Generator",
+                                      "AsyncGenerator",
+                                      "TypedArray"};
+  if (kind >= PARENT_ERRORS) {
+    return error_names[kind - PARENT_ERRORS];
+  }
+  if (kind > PARENT_VIEWS) {
+    return zx_view_names[kind - PARENT_VIEWS];
+  }
+  if (kind >= PARENT_TABLES) {
+    return zx_collection_name(kind - PARENT_TABLES);
+  }
+  return kind <= PARENT_VIEW ? names[kind] : NULL;
+}
+
 /* Intrinsics belong to a runtime. GetPrototypeOf and constructor.prototype
  * must share identities, including when a constructor is read repeatedly. */
-static ZxValue intrinsic_prototype(ZxRuntime *r, ZxValue key) {
+static ZxValue intrinsic_prototype(ZxRuntime *r, int kind) {
   if (r->prototypes.type == ZX_VOID) {
-    r->prototypes = zx_object(r, NULL, NULL, 0);
+    r->prototypes = heap(r, ZX_ARRAY, PARENT_COUNT);
   }
-  ZxValue prototype = raw_field(r, r->prototypes, key);
+  ZxValue prototype = r->prototypes.heap->items[kind];
   if (prototype.type == ZX_VOID) {
-    if (named(key, "ShadowRealmConstructor")) {
-      return shadow_intrinsic(r);
-    }
     ZxValue ctor = zx_void();
-    prototype = named(key, "Function")
+    prototype = kind == PARENT_FUNCTION
                     ? zx_native_closure(r, function_prototype_call, &ctor, 1)
-                : named(key, "Array") ? zx_array(r, NULL, 0)
+                : kind == PARENT_LIST ? zx_array(r, NULL, 0)
                                       : zx_object(r, NULL, NULL, 0);
-    for (size_t i = 0; i < sizeof error_names / sizeof *error_names; i++) {
-      if (named(key, error_names[i])) {
-        error_field(r, prototype, "name", key);
-        error_field(r, prototype, "message", zx_utf8(r, ""));
-        if (i) {
-          object_info(r, prototype)->prototype =
-              intrinsic_prototype(r, zx_utf8(r, "Error"));
-        }
+    if (kind >= PARENT_ERRORS) {
+      error_field(r, prototype, "name", zx_utf8(r, parent_name(kind)));
+      error_field(r, prototype, "message", zx_utf8(r, ""));
+      if (kind > PARENT_ERRORS) {
+        object_info(r, prototype)->prototype = intrinsic_prototype(r, PARENT_ERRORS);
       }
     }
-    put_field(r, r->prototypes, key, prototype);
-    initialize_prototype(r, key, prototype);
+    r->prototypes.heap->items[kind] = prototype;
+    initialize_prototype(r, kind, prototype);
+  }
+  return prototype;
+}
+
+/* The parent with this name. Names other than those of the kinds have an empty one. */
+static ZxValue named_prototype(ZxRuntime *r, ZxValue name) {
+  if (r->prototypes.type == ZX_VOID) {
+    r->prototypes = heap(r, ZX_ARRAY, PARENT_COUNT);
+  }
+  for (int kind = PARENT_RECORD; kind < PARENT_COUNT; kind++) {
+    const char *known = parent_name(kind);
+    if (known && named(name, known)) {
+      return intrinsic_prototype(r, kind);
+    }
+  }
+  ZxValue *others = r->prototypes.heap->items;
+  if (others->type == ZX_VOID) {
+    *others = zx_object(r, NULL, NULL, 0);
+  }
+  ZxValue prototype = raw_field(r, *others, name);
+  if (prototype.type == ZX_VOID) {
+    if (named(name, "ShadowRealmConstructor")) {
+      return shadow_intrinsic(r);
+    }
+    prototype = zx_object(r, NULL, NULL, 0);
+    put_field(r, *others, name, prototype);
   }
   return prototype;
 }
 
 ZxValue zx_function_constructor(ZxRuntime *r) {
-  return intrinsic_prototype(r, zx_utf8(r, "Function")).heap->items[0];
+  return intrinsic_prototype(r, PARENT_FUNCTION).heap->items[0];
 }
 
 static ZxValue object_prototype(ZxRuntime *r, ZxValue value) {
@@ -1529,14 +1581,14 @@ static ZxValue object_prototype(ZxRuntime *r, ZxValue value) {
     }
   }
   if (value.type == ZX_FUNCTION && async_function(r, value)) {
-    return intrinsic_prototype(r, zx_utf8(r, "AsyncFunction"));
+    return intrinsic_prototype(r, PARENT_ASYNC_FUNCTION);
   }
   if (value.type == ZX_FUNCTION && ZX_ERROR_CONSTRUCTOR(value.heap->builtin) &&
       value.heap->builtin != ZX_BUILTIN_ERROR) {
     return zx_builtin(r, ZX_BUILTIN_ERROR);
   }
-  if (value.type == ZX_ARRAY && equal(value, known_prototype(r, "Array"))) {
-    return intrinsic_prototype(r, zx_utf8(r, "Object"));
+  if (value.type == ZX_ARRAY && equal(value, known_prototype(r, PARENT_LIST))) {
+    return intrinsic_prototype(r, PARENT_RECORD);
   }
   if (value.type == ZX_OBJECT && parent_record(value).type != ZX_VOID) {
     return parent_record(value);
@@ -1545,35 +1597,21 @@ static ZxValue object_prototype(ZxRuntime *r, ZxValue value) {
     return zx_null();
   }
   if (error_kind(value)) {
-    return intrinsic_prototype(
-        r, zx_utf8(r, error_names[error_kind(value) - ZX_BUILTIN_ERROR]));
-  }
-  if (r->prototypes.type == ZX_OBJECT && value.type == ZX_OBJECT) {
-    for (size_t i = 0; i < r->prototypes.heap->length; i++) {
-      if (equal(r->prototypes.heap->items[i], value)) {
-        for (size_t j = 1; j < sizeof error_names / sizeof *error_names; j++) {
-          if (named(r->prototypes.heap->keys[i], error_names[j])) {
-            return intrinsic_prototype(r, zx_utf8(r, "Error"));
-          }
-        }
-        return named(r->prototypes.heap->keys[i], "Object")
-                   ? zx_null()
-                   : intrinsic_prototype(r, zx_utf8(r, "Object"));
-      }
-    }
+    return intrinsic_prototype(r, PARENT_ERRORS + error_kind(value) - ZX_BUILTIN_ERROR);
   }
   NumericView *view = as_view(value);
   if (view) {
-    return intrinsic_prototype(r, zx_utf8(r, zx_view_names[view->kind]));
+    return intrinsic_prototype(r, PARENT_VIEWS + view->kind);
   }
-  const char *name = value.type == ZX_USERDATA   ? value.heap->userdata_class->name
-                     : value.type == ZX_NUMBER   ? "Number"
-                     : value.type == ZX_STRING   ? "String"
-                     : value.type == ZX_BOOLEAN  ? "Boolean"
-                     : value.type == ZX_FUNCTION ? "Function"
-                     : value.type == ZX_ARRAY    ? "Array"
-                                                 : "Object";
-  return intrinsic_prototype(r, zx_utf8(r, name));
+  if (value.type == ZX_USERDATA) {
+    return named_prototype(r, zx_utf8(r, value.heap->userdata_class->name));
+  }
+  return intrinsic_prototype(r, value.type == ZX_NUMBER     ? PARENT_NUMBER
+                                : value.type == ZX_STRING   ? PARENT_TEXT
+                                : value.type == ZX_BOOLEAN  ? PARENT_BOOLEAN
+                                : value.type == ZX_FUNCTION ? PARENT_FUNCTION
+                                : value.type == ZX_ARRAY    ? PARENT_LIST
+                                                            : PARENT_RECORD);
 }
 
 static ZxValue array_from(ZxRuntime *, const ZxValue *, size_t);
@@ -2438,7 +2476,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return prototype;
   }
   if (id == ZX_BUILTIN_PROTOTYPE && n == 1 && args[0].type == ZX_STRING) {
-    return intrinsic_prototype(r, args[0]);
+    return named_prototype(r, args[0]);
   }
   if (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) {
     property_error(r, "collection constructor requires new");
@@ -3471,7 +3509,7 @@ static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
   }
   /* A method on Object.prototype, which a language module defines. */
   ZxValue root =
-      sequence_method_name(r, v, name) ? zx_void() : known_prototype(r, "Object");
+      sequence_method_name(r, v, name) ? zx_void() : known_prototype(r, PARENT_RECORD);
   if (root.type == ZX_OBJECT && own_field(r, root, name)) {
     ZxValue method = zx_get(r, v, name);
     if (method.type != ZX_FUNCTION) {

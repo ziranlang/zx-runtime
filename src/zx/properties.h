@@ -19,7 +19,8 @@ static ZxValue invoke_with_receiver(ZxRuntime *, ZxValue, ZxValue, const ZxValue
  * when reached through the explicit receiver-call builtin. */
 #ifndef ZX_NO_ASYNC
 #endif
-static void initialize_prototype(ZxRuntime *, ZxValue, ZxValue);
+static void initialize_prototype(ZxRuntime *, int, ZxValue);
+static const char *parent_name(int);
 static int native_function_is(ZxRuntime *, ZxValue, ZxNative);
 static ZxValue property_storage(ZxRuntime *, ZxValue, int);
 static int buffer_or_data_view(ZxValue);
@@ -29,7 +30,7 @@ static int typed_index(ZxRuntime *, ZxValue, double *);
 static int typed_array_valid_index(ZxValue, double);
 static ZxValue buffer_get_as(ZxRuntime *, ZxValue, ZxValue, ZxValue);
 static ZxValue function_fields(ZxRuntime *, ZxValue, int);
-static ZxValue intrinsic_prototype(ZxRuntime *, ZxValue);
+static ZxValue intrinsic_prototype(ZxRuntime *, int);
 static ZxValue object_prototype(ZxRuntime *, ZxValue);
 static int is_exotic(ZxValue);
 
@@ -114,15 +115,8 @@ static int proxy_object(ZxValue value) {
 }
 
 /* Keep a missing default prototype implicit on the common record path. */
-static ZxValue known_prototype(ZxRuntime *r, const char *name) {
-  if (r->prototypes.type == ZX_OBJECT) {
-    for (size_t i = 0; i < r->prototypes.heap->length; i++) {
-      if (named(r->prototypes.heap->keys[i], name)) {
-        return r->prototypes.heap->items[i];
-      }
-    }
-  }
-  return zx_void();
+static ZxValue known_prototype(ZxRuntime *r, int kind) {
+  return r->prototypes.type == ZX_ARRAY ? r->prototypes.heap->items[kind] : zx_void();
 }
 
 static ZxValue array_fields(ZxRuntime *r, ZxValue array, int create) {
@@ -188,7 +182,7 @@ static ZxValue record_parent(ZxRuntime *r, ZxValue obj) {
   if (error_kind(obj)) {
     return object_prototype(r, obj);
   }
-  parent = known_prototype(r, "Object");
+  parent = known_prototype(r, PARENT_RECORD);
   return equal(parent, obj) ? zx_void() : parent;
 }
 
@@ -209,7 +203,7 @@ static void put_field(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
 static int record_write(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue value,
                         ZxValue receiver) {
   if (named(key, "__proto__")) {
-    intrinsic_prototype(r, zx_utf8(r, "Object"));
+    intrinsic_prototype(r, PARENT_RECORD);
   }
   for (ZxValue v = target; proxy_object(v);) {
     if (is_exotic(v)) {
@@ -307,7 +301,7 @@ static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rece
       return v.heap->items[index];
     }
     if (named(key, "__proto__")) {
-      intrinsic_prototype(r, zx_utf8(r, "Object"));
+      intrinsic_prototype(r, PARENT_RECORD);
     }
     ZxValue parent = record_parent(r, v);
     if (is_exotic(parent)) {
@@ -480,10 +474,10 @@ static ZxValue array_parent(ZxRuntime *r, ZxValue array) {
   if (custom.type != ZX_VOID) {
     return custom;
   }
-  ZxValue parent = known_prototype(r, "Array");
+  ZxValue parent = known_prototype(r, PARENT_LIST);
   return parent.type == ZX_ARRAY && !equal(parent, array)
              ? parent
-             : known_prototype(r, "Object");
+             : known_prototype(r, PARENT_RECORD);
 }
 
 static ZxValue array_read_index(ZxRuntime *r, ZxValue array, size_t index,

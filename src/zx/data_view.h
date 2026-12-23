@@ -96,7 +96,7 @@ static ZxValue new_data_view(ZxRuntime *r, const ZxValue *args, size_t count,
   /* Resolve the default prototype once in the creating realm. Store the
    * object, not its methods, so later property and prototype edits stay live. */
   if (proto.type == ZX_VOID) {
-    proto = intrinsic_prototype(r, zx_utf8(r, zx_view_names[ZX_TA_DATA_VIEW]));
+    proto = intrinsic_prototype(r, PARENT_VIEWS + ZX_TA_DATA_VIEW);
   }
   if (buffer->detached) {
     property_error(r, "detached DataView buffer");

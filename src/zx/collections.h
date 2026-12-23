@@ -50,6 +50,11 @@ static const ZxClass collection_classes[] = {
     {"WeakRef", collection_free, collection_trace},
     {"FinalizationRegistry", collection_free, collection_trace}};
 
+static const char *zx_collection_name(int index) {
+  const int count = sizeof collection_classes / sizeof *collection_classes;
+  return index < count ? collection_classes[index].name : NULL;
+}
+
 int zx_collection_kind(ZxValue value) {
   if (value.type != ZX_USERDATA) {
     return 0;
@@ -69,7 +74,7 @@ ZxValue zx_collection_new(ZxRuntime *r, int kind) {
   c->kind = kind;
   const ZxClass *cls = &collection_classes[kind - ZX_BUILTIN_MAP];
   ZxValue result = zx_userdata(r, cls, c, zx_void());
-  result.heap->items[1] = intrinsic_prototype(r, zx_utf8(r, cls->name));
+  result.heap->items[1] = intrinsic_prototype(r, PARENT_TABLES + kind - ZX_BUILTIN_MAP);
   return result;
 }
 
@@ -354,7 +359,7 @@ static ZxValue collection_iterator(ZxRuntime *r, ZxValue source, unsigned core) 
 }
 
 static int iterator_read(ZxRuntime *, ZxValue, ZxValue *);
-static void methods_publish(ZxRuntime *, const char *, ZxValue);
+static void methods_publish(ZxRuntime *, int, ZxValue);
 
 /* Whether something can have replaced the method ENTRY of this table. */
 static int table_overrides(ZxValue table, const ZxMethodEntry *entry) {
@@ -474,7 +479,7 @@ static ZxValue table_core(ZxRuntime *r, unsigned core, ZxValue table,
 
 /* A map repeats its pairs and a set its values, also where no code names these. */
 static void table_methods(ZxRuntime *r, ZxValue proto, int kind) {
-  const char *owner = collection_classes[kind - ZX_BUILTIN_MAP].name;
+  int owner = PARENT_TABLES + kind - ZX_BUILTIN_MAP;
   if (kind == ZX_BUILTIN_MAP || kind == ZX_BUILTIN_SET) {
     int set = kind == ZX_BUILTIN_SET;
     ZxValue key = zx_utf8(r, set ? "values" : "entries");

@@ -95,18 +95,16 @@ static int iterator_read(ZxRuntime *r, ZxValue record, ZxValue *value) {
   return more;
 }
 
-static const struct {
-  const char *name, *tag;
-} iterator_kinds[] = {[ITER_ARRAY] = {"ArrayIterator", "Array Iterator"},
-                      [ITER_STRING] = {"StringIterator", "String Iterator"},
-                      [ITER_MAP] = {"MapIterator", "Map Iterator"},
-                      [ITER_SET] = {"SetIterator", "Set Iterator"}};
+static const char *const iterator_tags[] = {[ITER_ARRAY] = "Array Iterator",
+                                            [ITER_STRING] = "String Iterator",
+                                            [ITER_MAP] = "Map Iterator",
+                                            [ITER_SET] = "Set Iterator"};
 
 /* Internal state is traced with the object. */
 static ZxValue iterator_object(ZxRuntime *r, enum IteratorKind kind, ZxValue state) {
   ZxValue object = zx_object(r, NULL, NULL, 0);
   ObjectIndex *info = object_info(r, object);
-  info->prototype = intrinsic_prototype(r, zx_utf8(r, iterator_kinds[kind].name));
+  info->prototype = intrinsic_prototype(r, PARENT_ITERATORS + kind);
   info->iterator_kind = kind;
   info->iterator_state = state.heap;
   return object;
@@ -270,29 +268,24 @@ static void iterator_symbol(ZxRuntime *r, ZxValue proto, const char *key,
   save_state(r, proto, property, (PropertyState){.flags = PROP_WRITE | PROP_CONFIG});
 }
 
-static int initialize_iterator_prototype(ZxRuntime *r, ZxValue name, ZxValue proto) {
-  if (named(name, "Iterator") || named(name, "AsyncIterator")) {
-    const char *key = named(name, "Iterator") ? "iterator" : "asyncIterator";
+static int initialize_iterator_prototype(ZxRuntime *r, int kind, ZxValue proto) {
+  if (kind == PARENT_ITERATOR || kind == PARENT_ASYNC_ITERATOR) {
+    const char *key = kind == PARENT_ITERATOR ? "iterator" : "asyncIterator";
     iterator_symbol(r, proto, key, key);
     return 1;
   }
-  if (named(name, "String") || named(name, "Map") || named(name, "Set")) {
-    iterator_symbol(r, proto, "iterator",
-                    named(name, "String") ? "String"
-                    : named(name, "Map")  ? "Map"
-                                          : "Set");
+  if (kind == PARENT_TEXT || kind == PARENT_TABLES || kind == PARENT_TABLES + 1) {
+    iterator_symbol(r, proto, "iterator", parent_name(kind));
     return 0;
   }
-  for (size_t i = 1; i < sizeof iterator_kinds / sizeof *iterator_kinds; i++) {
-    if (!named(name, iterator_kinds[i].name)) {
-      continue;
-    }
-    object_info(r, proto)->prototype = intrinsic_prototype(r, zx_utf8(r, "Iterator"));
+  int iterator = kind - PARENT_ITERATORS;
+  if (iterator >= ITER_ARRAY && iterator <= ITER_SET) {
+    object_info(r, proto)->prototype = intrinsic_prototype(r, PARENT_ITERATOR);
     ZxValue key = well_known_key(r, "toStringTag");
-    put_field(r, proto, key, zx_utf8(r, iterator_kinds[i].tag));
+    put_field(r, proto, key, zx_utf8(r, iterator_tags[iterator]));
     save_state(r, proto, key, (PropertyState){.flags = PROP_CONFIG});
     builtin_field(r, proto, "next",
-                  iterator_function(r, iterator_call, zx_number(i), "next", 0),
+                  iterator_function(r, iterator_call, zx_number(iterator), "next", 0),
                   PROP_WRITE | PROP_CONFIG);
     return 1;
   }

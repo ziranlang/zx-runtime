@@ -164,7 +164,7 @@ static ZxValue shadow_constructor(ZxRuntime *r, ZxValue fn, const ZxValue *args,
 static ZxValue shadow_intrinsic(ZxRuntime *r) {
   const int method = PROP_WRITE | PROP_CONFIG;
   ZxValue ctor = zx_native_closure(r, shadow_constructor, NULL, 0);
-  put_field(r, r->prototypes, zx_utf8(r, "ShadowRealmConstructor"), ctor);
+  put_field(r, *r->prototypes.heap->items, zx_utf8(r, "ShadowRealmConstructor"), ctor);
   ZxValue fields = function_fields(r, ctor, 1);
   ZxValue proto = zx_object(r, NULL, NULL, 0);
   builtin_field(r, fields, "prototype", proto, 0);

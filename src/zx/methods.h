@@ -113,9 +113,40 @@ enum {
   CORE_KINDS = 4 + 6
 };
 
-static const char *const method_owners[] = {
-    "Number", "String",  "Array",   "TypedArray", "Map",
-    "Set",    "WeakMap", "WeakSet", "WeakRef",    "FinalizationRegistry"};
+/* Values without a parent of their own share the one of their kind. The numbers are
+ * those of ZX01's parents: keyed tables, buffers and errors follow the order of the
+ * builtins that make them. Slot 0 of a realm's parents holds a record of all others by
+ * name. */
+enum {
+  PARENT_OTHERS,
+  PARENT_RECORD,
+  PARENT_LIST,
+  PARENT_FUNCTION,
+  PARENT_ASYNC_FUNCTION,
+  PARENT_GENERATOR_FUNCTION,
+  PARENT_ASYNC_GENERATOR_FUNCTION,
+  PARENT_BOOLEAN,
+  PARENT_NUMBER,
+  PARENT_TEXT,
+  PARENT_BIG,
+  PARENT_SYMBOL,
+  PARENT_AWAITABLE,
+  PARENT_ITERATOR,
+  PARENT_ASYNC_ITERATOR,
+  PARENT_GENERATOR,
+  PARENT_ASYNC_GENERATOR,
+  PARENT_VIEW,
+  PARENT_ITERATORS = 19, /* plus an IteratorKind */
+  PARENT_TABLES = 32,
+  PARENT_VIEWS = 48, /* plus a view kind */
+  PARENT_ERRORS = 64,
+  PARENT_COUNT = 73
+};
+
+static const unsigned char method_owners[] = {
+    PARENT_NUMBER,     PARENT_TEXT,       PARENT_LIST,       PARENT_VIEW,
+    PARENT_TABLES,     PARENT_TABLES + 1, PARENT_TABLES + 2, PARENT_TABLES + 3,
+    PARENT_TABLES + 4, PARENT_TABLES + 5};
 static const int method_types[] = {ZX_NUMBER, ZX_STRING, ZX_ARRAY, ZX_USERDATA};
 
 enum {
@@ -137,9 +168,9 @@ static const unsigned char table_classes[] = {
     TABLE_LISTS, TABLE_LISTS,     TABLE_LISTS,    TABLE_LISTS,   TABLE_LISTS,
     TABLE_LISTS, TABLE_REFERENCE, TABLE_REGISTRY, TABLE_REGISTRY};
 
-static const char *method_owner(unsigned core) {
+static int method_owner(unsigned core) {
   return core >= CORE_VIEW_BASE64 && core < CORE_TABLE
-             ? "Uint8Array"
+             ? PARENT_VIEWS + ZX_TA_U8
              : method_owners[core / CORE_KIND];
 }
 

@@ -928,7 +928,7 @@ static int no_index_properties(ZxValue fields) {
 }
 
 static int plain_array_chain(ZxRuntime *r) {
-  ZxValue array = known_prototype(r, "Array"), object = known_prototype(r, "Object");
+  ZxValue array = known_prototype(r, PARENT_LIST), object = known_prototype(r, PARENT_RECORD);
   if (array.type != ZX_VOID) {
     if (array.type != ZX_ARRAY || array.heap->length || array.heap->array_prototype ||
         !no_index_properties(array_fields(r, array, 0))) {

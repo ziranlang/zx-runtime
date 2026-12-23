@@ -142,17 +142,14 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
     const StaticMethod *methods = NULL;
     size_t count = 0;
     if (h->builtin == ZX_BUILTIN_STRING) {
-      builtin_field(r, fields, "prototype",
-                    intrinsic_prototype(r, zx_utf8(r, "String")), 0);
+      builtin_field(r, fields, "prototype", intrinsic_prototype(r, PARENT_TEXT), 0);
       methods = string_statics;
       count = sizeof string_statics / sizeof *string_statics;
     } else if (h->builtin == ZX_BUILTIN_OBJECT) {
       /* ziran/javascript/primitive defines the static methods. */
-      builtin_field(r, fields, "prototype",
-                    intrinsic_prototype(r, zx_utf8(r, "Object")), 0);
+      builtin_field(r, fields, "prototype", intrinsic_prototype(r, PARENT_RECORD), 0);
     } else if (h->builtin == ZX_BUILTIN_NUMBER) {
-      builtin_field(r, fields, "prototype",
-                    intrinsic_prototype(r, zx_utf8(r, "Number")), 0);
+      builtin_field(r, fields, "prototype", intrinsic_prototype(r, PARENT_NUMBER), 0);
       builtin_field(r, fields, "EPSILON", zx_number(DBL_EPSILON), 0);
       builtin_field(r, fields, "MAX_SAFE_INTEGER", zx_number(9007199254740991.), 0);
       builtin_field(r, fields, "MAX_VALUE", zx_number(DBL_MAX), 0);
@@ -176,26 +173,35 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
 }
 
 static const struct {
-  int id;
-  const char *name;
-} constructors[] = {{ZX_BUILTIN_OBJECT, "Object"},
-                    {ZX_BUILTIN_BOOLEAN, "Boolean"},
-                    {ZX_BUILTIN_NUMBER, "Number"},
-                    {2, "String"},
-                    {ZX_BUILTIN_ARRAY, "Array"},
-                    {ZX_BUILTIN_BIGINT, "BigInt"},
-                    {ZX_BUILTIN_SYMBOL, "Symbol"},
-                    {ZX_BUILTIN_MAP, "Map"},
-                    {ZX_BUILTIN_SET, "Set"},
-                    {ZX_BUILTIN_WEAK_MAP, "WeakMap"},
-                    {ZX_BUILTIN_WEAK_SET, "WeakSet"},
-                    {ZX_BUILTIN_WEAK_REF, "WeakRef"},
-                    {ZX_BUILTIN_FINALIZATION_REGISTRY, "FinalizationRegistry"},
+  short id, kind;
+} constructors[] = {{ZX_BUILTIN_OBJECT, PARENT_RECORD},
+                    {ZX_BUILTIN_BOOLEAN, PARENT_BOOLEAN},
+                    {ZX_BUILTIN_NUMBER, PARENT_NUMBER},
+                    {ZX_BUILTIN_STRING, PARENT_TEXT},
+                    {ZX_BUILTIN_ARRAY, PARENT_LIST},
+                    {ZX_BUILTIN_BIGINT, PARENT_BIG},
+                    {ZX_BUILTIN_SYMBOL, PARENT_SYMBOL},
+                    {ZX_BUILTIN_MAP, PARENT_TABLES},
+                    {ZX_BUILTIN_SET, PARENT_TABLES + 1},
+                    {ZX_BUILTIN_WEAK_MAP, PARENT_TABLES + 2},
+                    {ZX_BUILTIN_WEAK_SET, PARENT_TABLES + 3},
+                    {ZX_BUILTIN_WEAK_REF, PARENT_TABLES + 4},
+                    {ZX_BUILTIN_FINALIZATION_REGISTRY, PARENT_TABLES + 5},
 
-#define ERROR_CTOR(id, name) {id, #name},
+#define ERROR_CTOR(id, name) {id, PARENT_ERRORS + id - ZX_BUILTIN_ERROR},
                     ZX_ERROR_CLASSES(ERROR_CTOR)
 #undef ERROR_CTOR
 };
+
+/* The kind of value that this builtin constructs, or 0. */
+static int constructor_kind(int id) {
+  for (size_t i = 0; i < sizeof constructors / sizeof *constructors; i++) {
+    if (constructors[i].id == id) {
+      return constructors[i].kind;
+    }
+  }
+  return 0;
+}
 
 /* A global may have been rebound since compilation, even to another wrapper
    of identical arity. Verify the private body and calling convention before
@@ -559,20 +565,18 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
     }
   }
   if (named(key, "prototype") || named(key, "name") || named(key, "length")) {
-    for (size_t i = 0; i < sizeof constructors / sizeof *constructors; i++) {
-      if (fn.heap->builtin == constructors[i].id) {
-        if (named(key, "length")) {
-          int id = fn.heap->builtin;
-          return zx_number((id == ZX_BUILTIN_SYMBOL ||
-                            (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_WEAK_SET))
-                               ? 0
-                           : id == ZX_BUILTIN_SUPPRESSED_ERROR ? 3
-                           : id == ZX_BUILTIN_AGGREGATE_ERROR  ? 2
-                                                               : 1);
-        }
-        ZxValue name = zx_utf8(r, constructors[i].name);
-        return named(key, "name") ? name : intrinsic_prototype(r, name);
-      }
+    int id = fn.heap->builtin, kind = constructor_kind(id);
+    if (kind && named(key, "length")) {
+      return zx_number((id == ZX_BUILTIN_SYMBOL ||
+                        (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_WEAK_SET))
+                           ? 0
+                       : id == ZX_BUILTIN_SUPPRESSED_ERROR ? 3
+                       : id == ZX_BUILTIN_AGGREGATE_ERROR  ? 2
+                                                           : 1);
+    }
+    if (kind) {
+      return named(key, "name") ? zx_utf8(r, parent_name(kind))
+                                : intrinsic_prototype(r, kind);
     }
   }
   if (native_function_is(r, fn, bound_sequence_call)) {

@@ -13,22 +13,20 @@ static ZxValue initialize_realm(ZxRuntime *r, ZxValue *snapshot) {
   ZxRoots child = {r->roots, &global, 1};
   r->roots = &child;
   const int method = PROP_WRITE | PROP_CONFIG;
-  ZxValue object = intrinsic_prototype(r, zx_utf8(r, "Object"));
+  ZxValue object = intrinsic_prototype(r, PARENT_RECORD);
   object_info(r, global)->prototype = object;
   builtin_field(r, global, "globalThis", global, method);
   for (size_t i = 0; i < sizeof constructors / sizeof *constructors; i++) {
-    const char *label = constructors[i].name;
-    ZxValue name = zx_utf8(r, label);
-    ZxValue proto = intrinsic_prototype(r, name);
+    const char *label = parent_name(constructors[i].kind);
+    ZxValue proto = intrinsic_prototype(r, constructors[i].kind);
     ZxValue ctor = zx_builtin(r, constructors[i].id);
     ZxValue fields = function_fields(r, ctor, 1);
     builtin_field(r, fields, "prototype", proto, 0);
     if (proto.type == ZX_OBJECT && !equal(proto, object)) {
-      object_info(r, proto)->prototype =
-          ZX_ERROR_CONSTRUCTOR(constructors[i].id) &&
-                  constructors[i].id != ZX_BUILTIN_ERROR
-              ? intrinsic_prototype(r, zx_utf8(r, "Error"))
-              : object;
+      object_info(r, proto)->prototype = ZX_ERROR_CONSTRUCTOR(constructors[i].id) &&
+                                                 constructors[i].id != ZX_BUILTIN_ERROR
+                                             ? intrinsic_prototype(r, PARENT_ERRORS)
+                                             : object;
     } else if (proto.type == ZX_ARRAY) {
       proto.heap->array_prototype = object.heap;
       builtin_field(r, array_fields(r, proto, 1), "constructor", ctor, method);
@@ -36,8 +34,9 @@ static ZxValue initialize_realm(ZxRuntime *r, ZxValue *snapshot) {
     builtin_field(r, global, label, ctor, method);
   }
   for (int i = 0; i < ZX_TA_COUNT; i++) {
-    const char *label = i ? zx_view_names[i] : "Function";
-    ZxValue proto = intrinsic_prototype(r, zx_utf8(r, label));
+    int kind = i ? PARENT_VIEWS + i : PARENT_FUNCTION;
+    const char *label = parent_name(kind);
+    ZxValue proto = intrinsic_prototype(r, kind);
     if (i) {
       object_info(r, proto)->prototype = object;
     }
@@ -46,9 +45,9 @@ static ZxValue initialize_realm(ZxRuntime *r, ZxValue *snapshot) {
   ZxValue array = function_fields(r, zx_builtin(r, ZX_BUILTIN_ARRAY), 1);
   builtin_field(r, array, "of", zx_builtin(r, ZX_BUILTIN_ARRAY_OF), method);
   builtin_field(r, array, "from", zx_builtin(r, ZX_BUILTIN_ARRAY_FROM), method);
-  builtin_field(r, global, "Math", intrinsic_prototype(r, zx_utf8(r, "Math")), method);
+  builtin_field(r, global, "Math", named_prototype(r, zx_utf8(r, "Math")), method);
   builtin_field(r, global, "ShadowRealm",
-                intrinsic_prototype(r, zx_utf8(r, "ShadowRealmConstructor")), method);
+                named_prototype(r, zx_utf8(r, "ShadowRealmConstructor")), method);
   if (snapshot) {
     memcpy(snapshot, r->builtins, sizeof r->builtins);
     snapshot[ZX_BUILTIN_COUNT] = r->prototypes;

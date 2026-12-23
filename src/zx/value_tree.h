@@ -118,7 +118,7 @@ static int tree_plain(ZxRuntime *r, ZxValue value) {
   }
   const ObjectIndex *info = heap->data;
   return !info || ((info->prototype.type == ZX_VOID ||
-                    equal(info->prototype, known_prototype(r, "Object"))) &&
+                    equal(info->prototype, known_prototype(r, PARENT_RECORD))) &&
                    info->descriptors.type == ZX_VOID && info->boxed.type == ZX_VOID &&
                    info->state.type == ZX_VOID && !info->iterator_state);
 }

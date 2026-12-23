@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The parents of kinds of values have fixed places instead of names: reading a missing key and creating an instance take a sixth less time.
 - The memory operations `tree-data` and `tree` turn a whole plain value into bytes and back in one step. Converting between UTF-8 and strings is several times faster.
 - `convert` mode 10 turns a float into the i32 with the same low 32 bits, as JavaScript's `x | 0` does. It never throws.
 - JavaScript's `RegExp` is gone from the runner; `ziran/javascript/regexp` has it, over the neutral pattern operations. Older images with patterns must be built again.
