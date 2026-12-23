@@ -100,9 +100,9 @@ static ZxValue string_replace(ZxRuntime *r, ZxValue input, ZxValue match,
     Replacement out = {pass ? result.heap->text : NULL, 0};
     size_t copied = 0, index = 0;
     for (size_t at = 0; at <= length && width <= length - at;) {
-      if (width && memcmp(text + at, match.heap->text, width * sizeof *text)) {
-        at++;
-        continue;
+      at = string_find_units(input.heap, match.heap, at);
+      if (at == SIZE_MAX) {
+        break;
       }
       emit_units(&out, text + copied, at - copied);
       copied = at + width;

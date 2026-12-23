@@ -1,6 +1,7 @@
 #include "runtime.h"
 #include "../numeric_text.h"
 #include "../../modules/math/decimal.h"
+#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -144,8 +145,49 @@ static double decimal_number(const char *s, size_t n) {
   return ascii_strtod(s, NULL);
 }
 
+/* Reads up to 15 digits with a point among them. Such a number divided by a power of
+ * ten is rounded once, so it is the nearest value. */
+static int short_number(const uint16_t *text, size_t n, double *result) {
+#if FLT_EVAL_METHOD == 0
+  int negative = n && *text == '-';
+  text += negative;
+  n -= (size_t)negative;
+  if (!n || n > 16) {
+    return 0;
+  }
+  uint64_t whole = 0;
+  double power = 1;
+  size_t digits = 0, point = 0;
+  for (size_t i = 0; i < n; i++) {
+    unsigned digit = text[i] - '0';
+    if (digit < 10) {
+      whole = whole * 10 + digit;
+      digits++;
+      power *= point ? 10 : 1;
+    } else if (text[i] == '.' && !point) {
+      point = 1;
+    } else {
+      return 0;
+    }
+  }
+  if (!digits || digits > 15) {
+    return 0;
+  }
+  double value = (double)whole / power;
+  *result = negative ? -value : value;
+  return 1;
+#else
+  (void)text, (void)n, (void)result;
+  return 0;
+#endif
+}
+
 /* StringNumericLiteral has Unicode trim, no separators, and unsigned radix forms. */
 static double string_number(const ZxHeap *string) {
+  double known;
+  if (short_number(string->text, string->length, &known)) {
+    return known;
+  }
   size_t start = 0, end = string->length;
   while (start < end && space(string->text[start])) {
     start++;

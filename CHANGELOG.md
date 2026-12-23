@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Numbers with up to 15 digits are read, and short fractions written, without the general way; searching and replacing in texts pass over four letters at a time; `String.fromCharCode` takes the letters made before.
 - Texts of one letter are made once, compiled code may read letters in place while no program replaced the methods, and `concat` writes all parts at once.
 - Native code can ask for the method that an earlier call found, and make a record of a class with all its fields at once.
 - Collecting memory no longer reads values that are gone: pages keep a table of the live ones.

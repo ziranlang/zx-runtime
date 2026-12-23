@@ -30,7 +30,20 @@ static size_t string_find_units(const ZxHeap *s, const ZxHeap *part, size_t star
   if (!n) {
     return start;
   }
-  while (n <= s->length - start) {
+  if (n > s->length - start) {
+    return SIZE_MAX;
+  }
+  const uint64_t ones = UINT64_C(0x0001000100010001), first = part->text[0] * ones;
+  size_t last = s->length - n;
+  while (start <= last) {
+    /* Pass over four units at a time that all differ from the first one. */
+    for (uint64_t four; last - start >= 4; start += 4) {
+      memcpy(&four, s->text + start, sizeof four);
+      four ^= first;
+      if ((four - ones) & ~four & ones << 15) {
+        break;
+      }
+    }
     if (s->text[start] == part->text[0] &&
         (n == 1 || !memcmp(s->text + start, part->text, n * sizeof(uint16_t)))) {
       return start;

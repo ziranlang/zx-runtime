@@ -2319,6 +2319,11 @@ ZxValue zx_string_units(ZxRuntime *r, ZxValue text, double first, double limit) 
 }
 
 static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
+  if (id == ZX_BUILTIN_FROM_CHAR_CODE && n == 1 && args[0].type == ZX_NUMBER &&
+      args[0].number >= 0 && args[0].number <= UINT16_MAX) {
+    uint16_t unit = (uint16_t)args[0].number;
+    return string_span(r, &unit, 1);
+  }
   /* Neutral value machinery for compatibility modules. Each entry wraps one
      engine primitive; language rules stay in the module. */
   if (id >= ZX_BUILTIN_SAME_VALUE && id < ZX_BUILTIN_COUNT) {
