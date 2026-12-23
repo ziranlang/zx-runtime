@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Reading the `length` of a typed array takes about 10 ns instead of 110 in native programs, as long as the program changes nothing about it.
+- Reading the `length` of a typed array takes about 11 ns instead of 104 in native programs, as long as the program changes nothing about it.
 - Records of the same shape share their field names: one with two fields takes 104 bytes instead of 136, and records with up to 16 fields need no second block of memory.
 - `map`, `filter`, `sort`, `forEach` and the like call small functions of native code without a frame: `map` takes 40 % of the time, sorting numbers half.
 - An error of an async function that nobody catches is reported with its trace: a program without a view ends with code 1, one with a view keeps running. Hosts with a `promise_rejection` hook decide themselves, or call `zx_promise_rejection_default`.
