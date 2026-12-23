@@ -21,12 +21,26 @@
 
 typedef struct ZxProtection ZxProtection;
 
+/* What a protected call gives back to the code after it. */
+typedef struct {
+  ZxFrame *frame;
+  unsigned native;
+  int receiver;
+  uint32_t memory_stack;
+  ZxStackChunk *stack;
+  size_t used;
+} ZxPlace;
+
 struct ZxProtection {
   ZxProtection *parent;
   jmp_buf jump;
   ZxValue handler;
   void (*failed)(ZxRuntime *, ZxValue); /* Sees an error before its frames go. */
   int extended; /* A handler in this chain got its extra calls. */
+  ZxPlace place;
+#ifdef ZX_RESUMABLE
+  const ZxRest *rest; /* All that is left to do after the call, if that is known. */
+#endif
 };
 
 enum { HANDLER_CALLS = 32, HANDLER_STACK = 64 * 1024 };
@@ -68,6 +82,7 @@ static void locate(char *out, size_t size, const char *message) {
    The engine calls it with one unchanged exception value. */
 static _Noreturn void handle(ZxValue error) {
   ZxProtection *target = protection;
+  (void)zx_was_last(current);
   ZxValue handler = target->handler;
   target->handler = zx_void();
   /* Close to the depth limit the handler still gets calls of its own, and the
@@ -409,11 +424,16 @@ void *zx_protection_swap(void *next) {
 }
 
 static int protected_call(ZxRuntime *, ZxValue, const ZxValue *, size_t, ZxValue, int,
-                          void (*)(ZxRuntime *, ZxValue), ZxValue *);
+                          void (*)(ZxRuntime *, ZxValue), const ZxRest *, ZxValue *);
 
 int zx_protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count,
                       ZxValue *result) {
-  return protected_call(r, fn, args, count, zx_void(), 0, NULL, result);
+  return protected_call(r, fn, args, count, zx_void(), 0, NULL, NULL, result);
+}
+
+int zx_protected_rest(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count,
+                      ZxValue handler, ZxRest *rest, ZxValue *result) {
+  return protected_call(r, fn, args, count, handler, 0, NULL, rest, result);
 }
 
 /* Close to the limits the call still gets calls and stack of its own, as a handler
@@ -429,7 +449,7 @@ int zx_reserved_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count
     r->stack_extra = HANDLER_STACK;
     r->stack_room = 0;
   }
-  int done = protected_call(r, fn, args, count, zx_void(), 0, NULL, result);
+  int done = protected_call(r, fn, args, count, zx_void(), 0, NULL, NULL, result);
   if (r->stack_extra != extra) {
     r->stack_extra = extra;
     r->stack_room = 0;
@@ -448,9 +468,51 @@ static void below_trapped(ZxRuntime *below, const ZxRuntime *r) {
   }
 }
 
+static ZxPlace place_now(ZxRuntime *r) {
+  ZxPlace place = {.frame = r->frame,
+                   .native = r->frame ? r->frame->native : 0,
+                   .receiver = zx_native_has_receiver(),
+                   .memory_stack = r->memory.stack,
+                   .stack = r->stack,
+                   .used = r->stack ? r->stack->used : 0};
+  return place;
+}
+
+static void place_back(ZxRuntime *r, const ZxPlace *place) {
+  r->frame = place->frame;
+  if (place->frame) {
+    place->frame->native = place->native;
+  }
+  zx_memory_stack_restore(&r->memory, place->memory_stack);
+  r->stack = place->stack;
+  if (place->stack) {
+    place->stack->used = place->used;
+  }
+  zx_native_set_receiver(place->receiver);
+}
+
+/* The error that was caught last. */
+static ZxValue caught(ZxRuntime *r) {
+  if (pending.has_value) {
+    ZxValue value = pending.value;
+    pending.value = zx_void();
+    return value;
+  }
+  const char *message = pending_message();
+  ZxValue value = zx_bridge_string(r, message, strlen(message));
+  if (!r->trapped) { /* A fiber's resumer reports the same trap. */
+    free(pending.message);
+    pending.message = NULL;
+    r->thrown = value; /* The text has the place that the message was given. */
+  }
+  return value;
+}
+
 static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count,
                           ZxValue handler, int body,
-                          void (*failed)(ZxRuntime *, ZxValue), ZxValue *result) {
+                          void (*failed)(ZxRuntime *, ZxValue), const ZxRest *rest,
+                          ZxValue *result) {
+  int last = zx_was_last(r);
   if (r->trapped) {
     const char *message = "the program has trapped";
     *result = zx_bridge_string(r, message, strlen(message));
@@ -460,20 +522,20 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
   ZxProtection frame = {.parent = saved_protection,
                         .handler = handler,
                         .failed = failed,
-                        .extended = saved_protection && saved_protection->extended};
-  ZxFrame *saved_frame = r->frame;
-  unsigned saved_native = saved_frame ? saved_frame->native : 0;
+                        .extended = saved_protection && saved_protection->extended,
+                        .place = place_now(r)};
+#ifdef ZX_RESUMABLE
+  frame.rest = last ? rest : NULL;
+#else
+  (void)rest;
+#endif
   unsigned saved_depth = r->depth;
   size_t saved_extra = r->stack_extra;
-  uint32_t saved_stack_pointer = r->memory.stack;
-  ZxStackChunk *saved_stack = r->stack;
-  size_t saved_used = saved_stack ? saved_stack->used : 0;
   ZxRoots *saved_roots = r->roots;
   ZxValue live[] = {fn, handler};
   ZxRoots live_roots = {saved_roots, live, 2};
   ZxRoots argument_roots = {&live_roots, (ZxValue *)args, count};
   r->roots = &argument_roots;
-  int saved_receiver = zx_native_has_receiver();
   ZxRuntime *saved_current = current;
   current = r;
   protection = &frame;
@@ -481,6 +543,9 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
   uint32_t saved_span = zx_module_trace(r) ? zx_module_trace(r)->active : 0;
 #endif
   if (!setjmp(frame.jump)) {
+    if (last && rest) {
+      zx_last_call(r);
+    }
     *result = body == 1   ? zx_closure_body_call(r, fn, args, count)
               : body == 2 ? zx_call_values(r, fn, args, count)
                           : zx_bridge_call(r, fn, args, count);
@@ -495,56 +560,39 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
 #ifdef ZIRAN_POSIX_RUNNER
   zx_module_unwind(zx_module_trace(r), saved_span);
 #endif
-  r->frame = saved_frame;
-  if (saved_frame) {
-    saved_frame->native = saved_native;
-  }
   r->depth = saved_depth;
   if (r->stack_extra != saved_extra) {
     r->stack_extra = saved_extra;
     r->stack_room = 0;
   }
-  zx_memory_stack_restore(&r->memory, saved_stack_pointer);
-  r->stack = saved_stack;
-  if (saved_stack) {
-    saved_stack->used = saved_used;
-  }
+  place_back(r, &frame.place);
   r->roots = saved_roots;
-  zx_native_set_receiver(saved_receiver);
   if (r->trapped) {
     /* Only the host's own call reports a trap; guest calls in between do not. */
-    if (saved_frame) {
+    if (frame.place.frame) {
       zx_trap_continue(r);
     }
     r->depth = TRAPPED_DEPTH;
   }
   below_trapped(saved_current, r);
-  if (pending.has_value) {
-    *result = pending.value;
-    pending.value = zx_void();
-  } else {
-    const char *message = pending_message();
-    *result = zx_bridge_string(r, message, strlen(message));
-    if (r->trapped) {
-      return 0; /* A fiber's resumer reports the same trap. */
-    }
-    free(pending.message);
-    pending.message = NULL;
-    r->thrown = *result; /* The text has the place that the message was given. */
-  }
+  *result = caught(r);
   return 0;
 }
 
+#ifdef ZX_RESUMABLE
+#include "waiting.h"
+#endif
+
 int zx_protected_call_handler(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                               size_t count, ZxValue handler, ZxValue *result) {
-  return protected_call(r, fn, args, count, handler, 2, NULL, result);
+  return protected_call(r, fn, args, count, handler, 2, NULL, NULL, result);
 }
 
 /* Protects a raw closure-body call; async task bodies start here so their
    result byte does not route the call back through the promise gate. */
 int zx_protected_body_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count,
                            void (*failed)(ZxRuntime *, ZxValue), ZxValue *result) {
-  return protected_call(r, fn, args, count, zx_void(), 1, failed, result);
+  return protected_call(r, fn, args, count, zx_void(), 1, failed, NULL, result);
 }
 
 static int protected_load(ZxRuntime *r, const unsigned char *bytes, size_t size,

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Code that only some programs need is marked (`parts.h`), so a web build can leave out what its program never reaches. Everywhere else the marks are nothing.
+- Built with `ZX_RESUMABLE`, a call that waits keeps its frames beside the C stack and needs no stack of its own (`waiting.h`). Other builds are unchanged.
 - An error that is caught and thrown again is reported with the place where it was thrown first. Hosts can take the trace of an error as a text (`zx_trace_of`, `zx_trace_text`).
 - `Object.groupBy`, `defineProperties`, `seal`, `isSealed`, `isFrozen`, `getOwnPropertyDescriptors`, `getOwnPropertyNames` and `getOwnPropertySymbols` are functions of `ziran/javascript`, no longer of the runner.
 - Templates are written once, straight into the new text, and short parts of a text are copied without a loop.

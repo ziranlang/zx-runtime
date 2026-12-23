@@ -408,7 +408,24 @@ struct ZxFrame {
   /* Set while a native runs directly on this frame: the frame is the
      caller the native sees, not a nested call level. */
   unsigned native;
+#ifdef ZX_RESUMABLE
+  /* Where the call goes on after the function that it waits for: at an instruction, or
+     at a step of PLAN. The C function that runs the call may be gone by then. */
+  const void *at;
+  void *plan;
+  const ZxValue *args;
+  size_t argc;
+  ZxValue *top;   /* The end of its values on the value stack. */
+  ZxValue copied; /* Its own copy of arguments that its caller held. */
+  unsigned char entered, waited;
+#endif
 };
+
+#ifdef ZX_RESUMABLE
+/* How a frame was entered, unless by a C function that goes on after the call: as the
+   last thing its caller's instruction does, or inside the loop over steps. */
+enum { ZX_ENTERED_LAST = 1, ZX_ENTERED_STEP };
+#endif
 
 /* Where an error came from: the innermost frames, for a report after they are gone. */
 enum { ZX_TRACE_FRAMES = 12 };
@@ -667,6 +684,9 @@ struct ZxRuntime {
     uintptr_t hash;
     ZxNames *names;
   } name_slots[128];
+#ifdef ZX_RESUMABLE
+  int last_call; /* See zx_last_call. */
+#endif
 };
 
 /* Ends the process. A host with threads of its own sets zx_before_exit to stop
@@ -1028,6 +1048,28 @@ int zx_reserved_call(ZxRuntime *, ZxValue fn, const ZxValue *args,
                      size_t count, ZxValue *result);
 /* Calls body and handler through the explicit value convention. A handler
    sees the failing frames and receives one unchanged exception value. */
+/* What the engine still does once a protected call has ended. A call that waits goes on
+   from here when the C function that began it is gone. */
+typedef struct {
+  int kind, stage, ok, tag;
+  ZxValue value, catcher, finisher;
+  ZxValue (*then)(ZxRuntime *, ZxValue);
+} ZxRest;
+
+enum { ZX_REST_TRY, ZX_REST_PAIR, ZX_REST_THEN };
+
+/* The part of a try statement that runs. */
+enum { ZX_TRY_BODY, ZX_TRY_CATCHER, ZX_TRY_FINISHER };
+
+/* The same for a call that is the last thing its caller does apart from REST. */
+int zx_protected_rest(ZxRuntime *, ZxValue fn, const ZxValue *args,
+                      size_t count, ZxValue handler, ZxRest *rest,
+                      ZxValue *result);
+/* The function that a try statement runs after a part has ended with OK and VALUE, or
+   undefined after the last one. A catcher takes the value in REST. */
+ZxValue zx_rest_next(ZxRest *, int ok, ZxValue value);
+/* The result of all of it, or the error that leaves it. */
+ZxValue zx_rest_end(ZxRuntime *, ZxRest *, int ok, ZxValue value);
 int zx_protected_call_handler(ZxRuntime *, ZxValue fn, const ZxValue *args,
                               size_t count, ZxValue handler, ZxValue *result);
 int zx_protected_load(ZxRuntime *, const unsigned char *, size_t, char *message,
@@ -1111,6 +1153,10 @@ void zx_task_finish(ZxRuntime *, ZxValue function);
 ZxValue zx_await_unavailable(ZxRuntime *, ZxValue value);
 #else
 ZxValue zx_await(ZxRuntime *, ZxValue value);
+/* Waits for VALUE and returns what THEN makes of STATE. For a function of the engine
+   that is a task's own body. */
+ZxValue zx_await_then(ZxRuntime *, ZxValue value,
+                      ZxValue (*then)(ZxRuntime *, ZxValue), ZxValue state);
 #endif
 ZxValue zx_closure_body_call(ZxRuntime *, ZxValue fn, const ZxValue *args,
                              size_t count);

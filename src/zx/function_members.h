@@ -226,6 +226,7 @@ int zx_call_binding(ZxRuntime *r, ZxValue fn, unsigned target, unsigned receiver
    test it against every builtin method and constructor on each direct call. */
 static ZxValue invoke_wrapped(ZxRuntime *r, ZxValue fn, ZxValue receiver,
                               const ZxValue *args, size_t n, ZxValue new_target) {
+  int ends = zx_was_last(r);
   ZxValue *saved = fn.heap->items;
   ZxFunction *body = &r->program.functions[saved[0].heap->function];
   size_t first = zx_truth(saved[1]), last = body->arity - zx_truth(saved[2]);
@@ -241,7 +242,7 @@ static ZxValue invoke_wrapped(ZxRuntime *r, ZxValue fn, ZxValue receiver,
       }
       ZxRoots roots = {r->roots, values, arity};
       r->roots = &roots;
-      ZxValue result = zx_call(r, saved[0], values, arity);
+      ZxValue result = zx_call(zx_pass_last(r, ends), saved[0], values, arity);
       r->roots = roots.parent;
       return result;
     }
@@ -262,7 +263,7 @@ static ZxValue invoke_wrapped(ZxRuntime *r, ZxValue fn, ZxValue receiver,
       frame[last] = strict_arguments(r, args, n);
     }
   }
-  ZxValue result = zx_call(r, saved[0], frame, arity);
+  ZxValue result = zx_call(zx_pass_last(r, ends), saved[0], frame, arity);
   zx_scratch_end(r, &scratch);
   return result;
 }
@@ -274,10 +275,11 @@ static ZxValue call_wrapped_function(ZxRuntime *r, ZxValue fn, const ZxValue *ar
 
 static ZxValue call_bound_function(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                                    size_t n) {
+  int last = zx_was_last(r);
   ZxValue *saved = fn.heap->items;
   size_t count = saved[2].heap->length;
   if (!count) {
-    return invoke_with_receiver(r, saved[0], saved[1], args, n);
+    return invoke_with_receiver(zx_pass_last(r, last), saved[0], saved[1], args, n);
   }
   if (n > SIZE_MAX - count) {
     property_error(r, "too many bound arguments");
@@ -289,8 +291,8 @@ static ZxValue call_bound_function(ZxRuntime *r, ZxValue fn, const ZxValue *args
   }
   ZxRoots roots = {r->roots, &combined, 1};
   r->roots = &roots;
-  ZxValue result =
-      invoke_with_receiver(r, saved[0], saved[1], combined.heap->items, count + n);
+  ZxValue result = invoke_with_receiver(zx_pass_last(r, last), saved[0], saved[1],
+                                        combined.heap->items, count + n);
   r->roots = roots.parent;
   return result;
 }
@@ -381,6 +383,7 @@ static ZxValue receiver_function(ZxRuntime *r, const ZxValue *args, size_t n) {
 static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
                                    const ZxValue *args, size_t n, ZxValue new_target,
                                    int positional_receiver) {
+  int last = zx_was_last(r);
   if (native_function_is(r, fn, receiver_call)) {
     return receiver_invoke(r, fn, receiver, args, n);
   }
@@ -448,7 +451,7 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
     return call_sequence_method(r, fn, receiver, args, n);
   }
   if (native_function_is(r, fn, call_wrapped_function)) {
-    return invoke_wrapped(r, fn, receiver, args, n, new_target);
+    return invoke_wrapped(zx_pass_last(r, last), fn, receiver, args, n, new_target);
   }
   if (positional_receiver && fn.type == ZX_FUNCTION &&
       fn.heap->builtin == ZX_HEAP_NATIVE &&
@@ -465,7 +468,7 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
     zx_scratch_end(r, &scratch);
     return result;
   }
-  return zx_call(r, fn, args, n);
+  return zx_call(zx_pass_last(r, last), fn, args, n);
 }
 
 static ZxValue invoke_with_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,

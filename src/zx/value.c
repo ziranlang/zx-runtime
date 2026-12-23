@@ -2603,6 +2603,15 @@ ZxValue zx_string_units(ZxRuntime *r, ZxValue text, double first, double limit) 
   return zx_text_part(r, text, start, taken);
 }
 
+/* Whether the call succeeded, and its result or error. */
+static ZxValue protected_pair(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n,
+                              ZxValue handler) {
+  ZxRest rest = {.kind = ZX_REST_PAIR};
+  ZxValue value;
+  int ok = zx_protected_rest(r, fn, args, n, handler, &rest, &value);
+  return zx_rest_end(r, &rest, ok, value);
+}
+
 static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
   if (id == ZX_BUILTIN_FROM_CHAR_CODE && n == 1 && args[0].type == ZX_NUMBER &&
       args[0].number >= 0 && args[0].number <= UINT16_MAX) {
@@ -2918,14 +2927,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       if (n != 2 || args[0].type != ZX_FUNCTION || args[1].type != ZX_FUNCTION) {
         zx_error("HandledCallArgumentError: expected a body and a handler function");
       }
-      ZxValue pair[2] = {zx_void(), zx_void()};
-      ZxRoots roots = {r->roots, pair, 2};
-      r->roots = &roots;
-      pair[0] =
-          zx_boolean(zx_protected_call_handler(r, args[0], NULL, 0, args[1], &pair[1]));
-      ZxValue result = zx_array(r, pair, 2);
-      r->roots = roots.parent;
-      return result;
+      return protected_pair(r, args[0], NULL, 0, args[1]);
     }
     case ZX_BUILTIN_FRAME_AT:
     case ZX_BUILTIN_FUNCTION_INFO:
@@ -3180,9 +3182,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     if (!n || args[0].type != ZX_FUNCTION) {
       zx_error("protected call requires a function");
     }
-    ZxValue pair[2];
-    pair[0] = zx_boolean(zx_protected_call(r, args[0], args + 1, n - 1, &pair[1]));
-    return zx_array(r, pair, 2);
+    return protected_pair(r, args[0], args + 1, n - 1, zx_void());
   }
 #ifndef ZX_NO_ASYNC
   if (id == ZX_BUILTIN_ASYNC_GET || id == ZX_BUILTIN_ASYNC_RUN ||
@@ -3789,6 +3789,11 @@ static ZxStackChunk *stack_chunk(size_t count) {
   return chunk;
 }
 
+#ifdef ZX_RESUMABLE
+/* The values of all the calls of one task or coroutine. */
+enum { ZX_STACK_LIMIT = 1 << 20 };
+#endif
+
 static ZxValue *stack_take(ZxRuntime *r, size_t count) {
   ZxStackChunk *chunk = r->stack;
   if (chunk->capacity - chunk->used < count) {
@@ -3802,6 +3807,17 @@ static ZxValue *stack_take(ZxRuntime *r, size_t count) {
         free(chunk->next);
       }
       chunk->next = fresh;
+#ifdef ZX_RESUMABLE
+      /* Frames that wait take no part of the C stack, so its limit does not count them.
+       */
+      size_t total = 0;
+      for (ZxStackChunk *c = r->stack_base; c; c = c->next) {
+        total += c->capacity;
+      }
+      if (total > ZX_STACK_LIMIT) {
+        zx_depth_error(r);
+      }
+#endif
     }
     chunk = chunk->next;
     chunk->used = 0;
@@ -3861,6 +3877,9 @@ ZxFrame zx_native_frame(ZxRuntime *r, ZxValue closure, const ZxValue *args, size
                    .stack_used = r->stack->used};
   frame.registers = stack_take(r, (size_t)registers + f->locals);
   frame.locals = frame.registers + registers;
+#ifdef ZX_RESUMABLE
+  zx_frame_begin(r, &frame, args, n);
+#endif
   if (f->arity) {
     memcpy(frame.locals, args, f->arity * sizeof *args);
   }
@@ -3940,9 +3959,26 @@ ZxValue zx_direct_closure(ZxRuntime *r, uint32_t id) {
   return *fn;
 }
 
+/* Whether the call that this builtin makes is the last thing it does. */
+static int passes_on(int builtin) {
+  switch (builtin) {
+  case ZX_BUILTIN_PROTECT:
+  case ZX_BUILTIN_HANDLE_CALL:
+  case ZX_BUILTIN_FIBER_YIELD:
+  case ZX_BUILTIN_INVOKE_VALUES:
+  case ZX_BUILTIN_CALL_WITH_RECEIVER:
+  case ZX_BUILTIN_CALL_THIS:
+    return 1;
+  default:
+    return 0;
+  }
+}
+
 ZxValue zx_call_direct(ZxRuntime *r, uint32_t id, const ZxValue *args, size_t n) {
+  int last = zx_was_last(r);
   zx_heap_safepoint(r);
-  return zx_call_values(r, zx_direct_closure(r, id), args, n);
+  ZxValue closure = zx_direct_closure(r, id);
+  return zx_call_values(zx_pass_last(r, last), closure, args, n);
 }
 
 ZxValue zx_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
@@ -4011,13 +4047,15 @@ ZxValue zx_closure_body_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size
 }
 
 ZxValue zx_call_values(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
+  int last = zx_was_last(r);
   if (fn.type != ZX_FUNCTION) {
     property_error(r, "value is not callable");
   }
   /* Intrinsics have a dense ID range. Service handles follow that range,
      while closures and native functions have negative IDs. */
-  if ((unsigned)fn.heap->builtin < ZX_BUILTIN_COUNT) {
-    return builtin_call(r, fn.heap->builtin, args, n);
+  int builtin = fn.heap->builtin;
+  if ((unsigned)builtin < ZX_BUILTIN_COUNT) {
+    return builtin_call(zx_pass_last(r, last && passes_on(builtin)), builtin, args, n);
   }
 #ifndef ZX_NO_ASYNC
   /* A direct async call runs until its first await before returning. */
@@ -4059,9 +4097,11 @@ ZxValue zx_call_values(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) 
     return result;
   }
   if (fn.heap->builtin == ZX_HEAP_NATIVE) {
-    return zx_native_call(r, fn, args, n);
+    last = last && (native_function_is(r, fn, call_wrapped_function) ||
+                    native_function_is(r, fn, call_bound_function));
+    return zx_native_call(zx_pass_last(r, last), fn, args, n);
   }
-  return zx_call_sync_closure(r, fn, args, n);
+  return zx_call_sync_closure(zx_pass_last(r, last), fn, args, n);
 }
 
 /* Callers have already established a synchronous closure. */
@@ -4287,33 +4327,34 @@ ZxValue zx_known_method(ZxRuntime *r, ZxValue record, ZxValue name) {
 }
 
 /* Calls BODY, whose first parameter is the receiver. It can change what ARGS views. */
-static ZxValue call_receiver_body(ZxRuntime *r, ZxValue body, ZxValue receiver,
-                                  const ZxValue *args, size_t n) {
+static ZxValue call_receiver_body(ZxRuntime *r, int last, ZxValue body,
+                                  ZxValue receiver, const ZxValue *args, size_t n) {
   ZxValue values[4] = {receiver};
   for (size_t i = 0; i < n; i++) {
     values[i + 1] = args[i];
   }
   ZxRoots roots = {r->roots, values, n + 1};
   r->roots = &roots;
-  ZxValue result = zx_call(r, body, values, n + 1);
+  ZxValue result = zx_call(zx_pass_last(r, last), body, values, n + 1);
   r->roots = roots.parent;
   return result;
 }
 
 ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
                   size_t n) {
+  int last = zx_was_last(r);
   if (v.type == ZX_OBJECT) {
     ZxValue method = zx_kind_method(r, v, name);
     if (method.type == ZX_FUNCTION) {
       ZxValue body = zx_receiver_body(r, method);
       if (body.type == ZX_FUNCTION && n < 4 &&
           r->program.functions[body.heap->function].arity == n + 1) {
-        return call_receiver_body(r, body, v, args, n);
+        return call_receiver_body(r, last, body, v, args, n);
       }
       /* Only a wrapped function uses its receiver. */
       return method.heap->builtin == ZX_HEAP_CLOSURE
-                 ? zx_call(r, method, args, n)
-                 : invoke_with_receiver(r, method, v, args, n);
+                 ? zx_call(zx_pass_last(r, last), method, args, n)
+                 : invoke_with_receiver(zx_pass_last(r, last), method, v, args, n);
     }
     property_error(r, "object method must be callable");
   }
@@ -4325,7 +4366,7 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
         !method_in_place(r, entry)) {
       ZxValue method = zx_get(r, v, name);
       if (!method_intrinsic(r, method, entry)) {
-        return invoke_with_receiver(r, method, v, args, n);
+        return invoke_with_receiver(zx_pass_last(r, last), method, v, args, n);
       }
     } else if (v.type == ZX_STRING) {
       r->texts.methods |= text_direct(entry->core);
@@ -4628,6 +4669,9 @@ void zx_collect(ZxRuntime *r) {
     mark(f->closure);
     mark_values(f->locals, f->nlocals);
     mark_values(f->registers, f->nregisters);
+#ifdef ZX_RESUMABLE
+    mark(f->copied);
+#endif
   }
   for (ZxRoots *roots = r->roots; roots; roots = roots->parent) {
     mark_values(roots->values, roots->count);
@@ -4969,6 +5013,7 @@ ZxValue zx_spread_object(ZxRuntime *r, const ZxValue *entries, size_t count) {
 
 static ZxValue invoke_spread(ZxRuntime *r, ZxValue target, const ZxValue *method,
                              const ZxValue *entries, size_t count) {
+  int last = zx_was_last(r);
   ZxValue collected = spread_iterables(r, &entries, count);
   ZxRoots kept = {r->roots, &collected, 1};
   r->roots = &kept;
@@ -4984,6 +5029,7 @@ static ZxValue invoke_spread(ZxRuntime *r, ZxValue target, const ZxValue *method
   ZxScratch scratch;
   ZxValue *args = zx_scratch_begin(r, &scratch, n);
   spread_into(r, args, entries, count);
+  (void)zx_pass_last(r, last);
   ZxValue result = method ? zx_method(r, target, *method, args, n)
                           : zx_call_values(r, target, args, n);
   /* The argument vector is rooted above the collected iterables. Unwind
@@ -5016,29 +5062,58 @@ static int transfer(ZxValue array) {
 }
 
 ZxValue zx_try_call(ZxRuntime *r, ZxValue body, ZxValue catcher, ZxValue finisher) {
+  int last = zx_was_last(r);
+  ZxRest rest = {ZX_REST_TRY, ZX_TRY_BODY, 1, 0, zx_void(), catcher, finisher, NULL};
   /* The outcome so far must survive a collection in the catcher or finisher. */
-  ZxValue live[2] = {zx_void(), zx_void()};
-  ZxRoots roots = {r->roots, live, 2};
+  ZxRoots roots = {r->roots, &rest.value, 1};
   r->roots = &roots;
-  int tag = 0, ok = zx_protected_call(r, body, NULL, 0, &live[0]);
-  if (!ok && catcher.type == ZX_FUNCTION) {
-    tag = 5;
-    ok = zx_protected_call(r, catcher, &live[0], 1, &live[1]);
-    live[0] = live[1];
-  }
-  if (finisher.type == ZX_FUNCTION &&
-      !zx_protected_call(r, finisher, NULL, 0, &live[1])) {
-    ok = 0;
-    live[0] = live[1];
-  }
+  do {
+    ZxValue value;
+    int ok = zx_protected_rest(zx_pass_last(r, last), body, &rest.value,
+                               rest.stage == ZX_TRY_CATCHER, zx_void(), &rest, &value);
+    body = zx_rest_next(&rest, ok, value);
+  } while (body.type == ZX_FUNCTION);
   r->roots = roots.parent;
+  return zx_rest_end(r, &rest, 1, zx_void());
+}
+
+ZxValue zx_rest_next(ZxRest *rest, int ok, ZxValue value) {
+  int ended = rest->stage;
+  if (rest->kind != ZX_REST_TRY) {
+    return zx_void();
+  }
+  if (ended != ZX_TRY_FINISHER || !ok) {
+    rest->ok = ok;
+    rest->value = value;
+  }
+  if (ended == ZX_TRY_BODY && !ok && rest->catcher.type == ZX_FUNCTION) {
+    rest->stage = ZX_TRY_CATCHER;
+    rest->tag = 5;
+    return rest->catcher;
+  }
+  rest->stage = ZX_TRY_FINISHER;
+  return ended == ZX_TRY_FINISHER ? zx_void() : rest->finisher;
+}
+
+ZxValue zx_rest_end(ZxRuntime *r, ZxRest *rest, int ok, ZxValue value) {
+  if (rest->kind == ZX_REST_PAIR) {
+    ZxValue pair[] = {zx_boolean(ok), value};
+    return zx_array(r, pair, 2);
+  }
+  if (rest->kind == ZX_REST_TRY) {
+    ok = rest->ok;
+    value = rest->value;
+  }
   if (!ok) {
-    zx_throw(r, live[0]);
+    zx_throw(r, value);
   }
-  if (transfer(live[0])) {
-    return live[0];
+  if (rest->kind == ZX_REST_THEN) {
+    return rest->then(r, rest->value);
   }
-  ZxValue items[3] = {zx_number(tag), live[0], zx_number((double)ZX_TRY_MARK)};
+  if (transfer(value)) {
+    return value;
+  }
+  ZxValue items[3] = {zx_number(rest->tag), value, zx_number((double)ZX_TRY_MARK)};
   return zx_array(r, items, 3);
 }
 

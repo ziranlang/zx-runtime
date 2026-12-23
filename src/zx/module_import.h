@@ -126,6 +126,10 @@ static ZxValue module_namespace(ZxRuntime *r, uint32_t index) {
   return value;
 }
 
+static ZxValue evaluated_import(ZxRuntime *r, ZxValue index) {
+  return module_namespace(r, (uint32_t)index.number);
+}
+
 static ZxValue evaluate_import(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                                size_t n) {
   (void)fn;
@@ -137,7 +141,7 @@ static ZxValue evaluate_import(ZxRuntime *r, ZxValue fn, const ZxValue *args,
     if (named(r->program.strings[item.name], "[[evaluate]]")) {
       ZxValue completion = zx_call(r, *zx_global(r, index, item.slot), NULL, 0);
       if (zx_is_promise(completion)) {
-        zx_await(r, completion);
+        return zx_await_then(r, completion, evaluated_import, args[0]);
       }
       break;
     }

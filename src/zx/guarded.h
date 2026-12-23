@@ -301,6 +301,7 @@ static inline int zx_trace_append(ZxHeap *list, ZxValue *pending, ZxValue value)
 static inline ZxValue zx_guarded(ZxRuntime *r, unsigned op, ZxValue fn,
                                  const ZxValue *args, size_t n) {
   if (op == ZX_GUARD_ITER_VALUE && n == 1) {
+    (void)zx_was_last(r);
     zx_heap_safepoint(r);
     return zx_iterator_value(r, fn, args[0]);
   }

@@ -251,6 +251,59 @@ static inline void zx_clear_values(ZxValue *values, size_t count) {
   }
 }
 
+/* A function can wait for a result only when each C function between it and the bottom
+   of its task has nothing left to do. An instruction that ends with a call says so just
+   before it, and the called C function takes the word at once. It gives the word on to
+   a call that is the last thing it does itself. */
+static inline ZxRuntime *zx_last_call(ZxRuntime *r) {
+#ifdef ZX_RESUMABLE
+  r->last_call = 1;
+#endif
+  return r;
+}
+
+static inline int zx_was_last(ZxRuntime *r) {
+#ifdef ZX_RESUMABLE
+  int last = r->last_call;
+  r->last_call = 0;
+  return last;
+#else
+  (void)r;
+  return 0;
+#endif
+}
+
+/* Gives the word of a last call on after the function that took it did other things. */
+static inline ZxRuntime *zx_pass_last(ZxRuntime *r, int last) {
+  return last ? zx_last_call(r) : r;
+}
+
+#ifdef ZX_RESUMABLE
+/* Room for BYTES on the value stack, where a frame outlives the C function that runs
+   it. STACK and USED tell where the stack ended before. */
+static inline void *zx_stack_record(ZxRuntime *r, size_t bytes, ZxStackChunk **stack,
+                                    size_t *used) {
+  if (!r->stack) {
+    zx_stack_values(r, 0);
+  }
+  *stack = r->stack;
+  *used = r->stack->used;
+  return zx_stack_values(r, (bytes + sizeof(ZxValue) - 1) / sizeof(ZxValue));
+}
+
+static inline void zx_frame_begin(ZxRuntime *r, ZxFrame *frame, const ZxValue *args,
+                                  size_t argc) {
+  frame->at = NULL;
+  frame->plan = NULL;
+  frame->args = args;
+  frame->argc = argc;
+  frame->top = r->stack->values + r->stack->used;
+  frame->copied.type = ZX_VOID;
+  frame->entered = (unsigned char)zx_was_last(r);
+  frame->waited = 0;
+}
+#endif
+
 /* A verified untyped signature needs no parameter checks. The compiler passes
    its compact register count here, while direct execution uses the full set.
    A frame that needs a new chunk or a diagnostic goes through the checked
@@ -290,6 +343,9 @@ static inline void zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closur
   frame->native = 0;
   stack->used = start + slots;
   r->stack = stack;
+#ifdef ZX_RESUMABLE
+  zx_frame_begin(r, frame, args, argc);
+#endif
   /* Locals follow the registers. Frames are small, so copy and clear them
      in place instead of calling the C library on every entry. */
   if (arity) {
@@ -330,6 +386,9 @@ int zx_live_loop(ZxRuntime *, ZxFrame *, uint32_t function, uint32_t entry,
  * host's, who leaves it. */
 ZxValue zx_interpret_rest(ZxRuntime *, ZxFrame *, uint32_t pc, const ZxValue *args,
                           size_t argc);
+#endif
+#ifdef ZX_RESUMABLE
+ZxValue zx_interpret_on(ZxRuntime *, ZxFrame *, ZxValue);
 #endif
 
 typedef struct {

@@ -1,4 +1,5 @@
 #include "context.h"
+#include "heap.h"
 #include "memory.h"
 #ifdef ZIRAN_POSIX_RUNNER
 #include "execution_profile.h"
@@ -37,8 +38,16 @@ static void swap_execution(ZxRuntime *r, ZxFiber *fiber) {
   ZxStackChunk *stack = r->stack, *base = r->stack_base;
   ZxRoots *roots = r->roots;
   unsigned depth = r->depth;
+#ifndef ZX_RESUMABLE /* Else both share the C stack. */
   uintptr_t stack_floor = r->stack_floor;
   size_t stack_room = r->stack_room, stack_extra = r->stack_extra;
+  r->stack_floor = fiber->stack_floor;
+  r->stack_room = fiber->stack_room;
+  r->stack_extra = fiber->stack_extra;
+  fiber->stack_floor = stack_floor;
+  fiber->stack_room = stack_room;
+  fiber->stack_extra = stack_extra;
+#endif
   ZxMemory *m = &r->memory;
   uint32_t memory_stack = m->stack, memory_limit = m->stack_limit;
   uint32_t memory_bytes = m->stack_bytes;
@@ -47,9 +56,6 @@ static void swap_execution(ZxRuntime *r, ZxFiber *fiber) {
   r->stack_base = fiber->base;
   r->roots = fiber->roots;
   r->depth = fiber->depth;
-  r->stack_floor = fiber->stack_floor;
-  r->stack_room = fiber->stack_room;
-  r->stack_extra = fiber->stack_extra;
   m->stack = fiber->memory_stack;
   m->stack_limit = fiber->memory_limit;
   m->stack_bytes = fiber->memory_bytes;
@@ -58,9 +64,6 @@ static void swap_execution(ZxRuntime *r, ZxFiber *fiber) {
   fiber->base = base;
   fiber->roots = roots;
   fiber->depth = depth;
-  fiber->stack_floor = stack_floor;
-  fiber->stack_room = stack_room;
-  fiber->stack_extra = stack_extra;
   fiber->memory_stack = memory_stack;
   fiber->memory_limit = memory_limit;
   fiber->memory_bytes = memory_bytes;
@@ -73,10 +76,13 @@ static void swap_execution(ZxRuntime *r, ZxFiber *fiber) {
 #endif
 }
 
+#ifndef ZX_RESUMABLE
 struct ZxThreadCall {
   void (*function)(void *);
   void *argument;
 };
+
+#endif
 
 static _Thread_local ZxFiber *running;
 
@@ -85,10 +91,13 @@ void zx_call_on_thread_stack(void (*function)(void *), void *argument);
 #ifndef __wasm__
 int zx_stack_measure(ZxRuntime *r) {
   uintptr_t low = 0, high = 0;
+#ifndef ZX_RESUMABLE
   if (running && running->context.stack) {
     low = (uintptr_t)running->context.stack + STACK_GUARD;
     high = (uintptr_t)running->context.stack + ZX_FIBER_STACK_BYTES;
-  } else {
+  }
+#endif
+  if (!high) {
     zx_context_stack(&low, &high);
   }
   if (high <= low) {
@@ -104,13 +113,45 @@ int zx_stack_measure(ZxRuntime *r) {
 }
 #endif
 
+/* A fiber that shares the C stack of its caller takes as much of it as so many calls,
+   and does not begin without room for some more. */
+enum { FIBER_DEPTH = 1, FIBER_CALLS = 32 };
+
 /* Call before starting or resuming a fiber, while nothing has changed yet. */
 void zx_fiber_check_nesting(ZxRuntime *r) {
-  if (running && running->nesting >= ZX_FIBER_NESTING) {
+  int deep = running && running->nesting >= ZX_FIBER_NESTING;
+#ifdef ZX_RESUMABLE
+  /* Its calls count as calls of the running code, and it needs some of its own. */
+  deep = deep || r->depth + FIBER_CALLS > ZX_CALL_DEPTH;
+#endif
+  if (deep) {
     zx_depth_error(r);
   }
 }
 
+#ifdef ZX_RESUMABLE
+void zx_fiber_enter(ZxRuntime *r, ZxFiber *fiber) {
+  unsigned depth = r->depth;
+  if (!fiber->memory) {
+    fiber->memory = &r->memory;
+    fiber->memory_bytes = ZX_MEMORY_FIBER_STACK;
+  }
+  fiber->nesting = running ? running->nesting + 1 : 1;
+  fiber->outer = running;
+  swap_execution(r, fiber);
+  r->depth = depth + FIBER_DEPTH;
+  running = fiber;
+}
+
+void zx_fiber_exit(ZxRuntime *r, ZxFiber *fiber) {
+  running = fiber->outer;
+  swap_execution(r, fiber);
+}
+
+void zx_call_on_thread_stack(void (*function)(void *), void *argument) {
+  function(argument);
+}
+#else
 void zx_fiber_resume(ZxRuntime *r, ZxFiber *fiber, void (*entry)(void)) {
   if (!fiber->context.saved) {
     zx_context_create(&fiber->context, ZX_FIBER_STACK_BYTES, STACK_GUARD, entry);
@@ -150,6 +191,7 @@ void zx_call_on_thread_stack(void (*function)(void *), void *argument) {
 void zx_fiber_yield(ZxFiber *fiber) {
   zx_context_switch(&fiber->context.saved, fiber->caller);
 }
+#endif
 
 void zx_fiber_mark(const ZxFiber *fiber, void (*mark)(ZxValue)) {
   for (ZxFrame *frame = fiber->frame; frame; frame = frame->parent) {
@@ -160,7 +202,13 @@ void zx_fiber_mark(const ZxFiber *fiber, void (*mark)(ZxValue)) {
     for (uint32_t i = 0; i < frame->nregisters; i++) {
       mark(frame->registers[i]);
     }
+#ifdef ZX_RESUMABLE
+    mark(frame->copied);
+#endif
   }
+#ifdef ZX_RESUMABLE
+  zx_fiber_waiting_mark(fiber, mark);
+#endif
   for (ZxRoots *roots = fiber->roots; roots; roots = roots->parent) {
     for (size_t i = 0; i < roots->count; i++) {
       mark(roots->values[i]);
@@ -172,8 +220,12 @@ void zx_fiber_dispose(ZxFiber *fiber) {
   if (fiber->memory_limit) {
     zx_memory_free(fiber->memory, fiber->memory_limit);
   }
+#ifdef ZX_RESUMABLE
+  zx_fiber_waiting_free(fiber);
+#else
   zx_context_dispose(&fiber->context, ZX_FIBER_STACK_BYTES);
   zx_context_dispose_caller(fiber->caller);
+#endif
   zx_stack_dispose(fiber->base);
   *fiber = (ZxFiber){0};
 }
@@ -253,6 +305,30 @@ ZxValue zx_fiber_value_new(ZxRuntime *r, ZxValue function) {
   return f->self;
 }
 
+static void value_fiber_end(ValueFiber *f, int ok, ZxValue result) {
+  f->transfer = result;
+  f->outcome = ok ? FIBER_RETURNED : FIBER_RAISED;
+  f->state = FIBER_DEAD;
+}
+
+#ifdef ZX_RESUMABLE
+/* The first run calls the body. Each later one hands it what its yield returns. */
+static void value_fiber_run(ZxRuntime *r, ValueFiber *f) {
+  zx_fiber_enter(r, &f->fiber);
+  ZxValue value = f->transfer;
+  int how;
+  if (f->fiber.started) {
+    f->transfer = zx_void();
+    how = zx_fiber_go(r, &f->fiber, 1, NULL, &value);
+  } else {
+    how = zx_fiber_start(r, &f->fiber, f->function, &f->transfer, 1, 0, NULL, &value);
+  }
+  if (how != ZX_FIBER_WAITS && !r->trapped) {
+    value_fiber_end(f, how == ZX_FIBER_RETURNED, value);
+  }
+  zx_fiber_exit(r, &f->fiber);
+}
+#else
 /* Runs on the fiber's stack: the body once, then the outcome to the resumer.
    A finished fiber is never resumed again, and its stack is released. */
 static void value_fiber_entry(void) {
@@ -264,12 +340,15 @@ static void value_fiber_entry(void) {
     if (f->runtime->trapped) {
       zx_fiber_yield(&f->fiber); /* The resumer continues the trap. */
     }
-    f->transfer = result;
-    f->outcome = ok ? FIBER_RETURNED : FIBER_RAISED;
-    f->state = FIBER_DEAD;
+    value_fiber_end(f, ok, result);
     zx_fiber_yield(&f->fiber);
   }
 }
+
+static void value_fiber_run(ZxRuntime *r, ValueFiber *f) {
+  zx_fiber_resume(r, &f->fiber, value_fiber_entry);
+}
+#endif
 
 ZxValue zx_fiber_value_resume(ZxRuntime *r, ZxValue fiber, ZxValue value) {
   ValueFiber *f = value_fiber_of(fiber);
@@ -286,7 +365,7 @@ ZxValue zx_fiber_value_resume(ZxRuntime *r, ZxValue fiber, ZxValue value) {
   f->state = FIBER_RUNNING;
   f->started = 1;
   value_current = f;
-  zx_fiber_resume(r, &f->fiber, value_fiber_entry);
+  value_fiber_run(r, f);
   value_current = resumer;
   if (resumer) {
     resumer->state = FIBER_RUNNING;
@@ -308,18 +387,27 @@ ZxValue zx_fiber_value_resume(ZxRuntime *r, ZxValue fiber, ZxValue value) {
 }
 
 ZxValue zx_fiber_value_yield(ZxRuntime *r, ZxValue value) {
-  (void)r;
+  int last = zx_was_last(r);
   ValueFiber *f = value_current;
   if (!f) {
     zx_error("yield is only available inside a fiber");
   }
+#ifdef ZX_RESUMABLE
+  zx_fiber_check_leave(r, &f->fiber, last);
+#else
+  (void)last;
+#endif
   f->transfer = value;
   f->outcome = FIBER_YIELDED;
   f->state = FIBER_SUSPENDED;
+#ifdef ZX_RESUMABLE
+  zx_fiber_leave(r, &f->fiber);
+#else
   zx_fiber_yield(&f->fiber);
   ZxValue resumed = f->transfer;
   f->transfer = zx_void();
   return resumed;
+#endif
 }
 
 double zx_fiber_value_state(ZxValue fiber) {

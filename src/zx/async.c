@@ -627,6 +627,69 @@ ZxValue zx_async_start(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) 
 
 static void run_reaction(Task *);
 
+static int own_code(const Task *task) {
+  return task->function.heap->builtin != ZX_HEAP_NATIVE;
+}
+
+/* The body has ended. In a program that has trapped nothing more happens. */
+static void end_task(Task *task, int ok, ZxValue result) {
+  ZxRuntime *r = task->runtime;
+  if (r->trapped) {
+    return;
+  }
+  if (ok && task->finish.type == ZX_FUNCTION) {
+    ZxValue args[] = {task->promise, result};
+    ZxRoots roots = {r->roots, args, 2};
+    r->roots = &roots;
+    ok = zx_protected_call(r, task->finish, args, 2, &result);
+    if (!ok && !r->trapped) {
+      zx_awaitable_settle(r, task->promise, result, 1);
+    }
+    r->roots = roots.parent;
+    if (r->trapped) {
+      return;
+    }
+  } else {
+    zx_awaitable_settle(r, task->promise, result, !ok);
+  }
+  task->state = TASK_DONE;
+}
+
+#ifdef ZX_RESUMABLE
+/* Until the task waits or has ended. It goes on with the outcome of what it waited
+   for. */
+static void run_task(ZxRuntime *r, Task *task) {
+  if (task->reaction) {
+    run_reaction(task);
+    task->state = TASK_DONE;
+    return;
+  }
+  ZxFiber *fiber = &task->fiber;
+  /* The body enters without scheduling the async function again. */
+  int body = own_code(task), how;
+  void (*failed)(ZxRuntime *, ZxValue) = body ? trace_error : NULL;
+  ZxValue value = task->awaiting;
+  if (fiber->started) {
+    const Promise *promise = promise_record(value);
+    int ok = !promise || promise->state == PROMISE_FULFILLED;
+    value = promise ? promise->value : value;
+    task->awaiting = zx_void();
+    how = zx_fiber_go(r, fiber, ok, failed, &value);
+  } else {
+    how = zx_fiber_start(r, fiber, task->function, task->arguments, task->count, body,
+                         failed, &value);
+  }
+  if (how != ZX_FIBER_WAITS) {
+    fiber->started = 0;
+    end_task(task, how == ZX_FIBER_RETURNED, value);
+  }
+}
+
+/* The function that waits leaves its C functions here. */
+static _Noreturn void suspend(ZxRuntime *r, Task *task) {
+  zx_fiber_leave(r, &task->fiber);
+}
+#else
 static void task_entry(void) {
   for (;;) {
     Task *task = task_current;
@@ -638,39 +701,27 @@ static void task_entry(void) {
     }
     ZxValue result;
     /* Enter the body without scheduling the async function again. */
-    int ok =
-        task->function.heap->builtin == ZX_HEAP_NATIVE
-            ? zx_protected_call(task->runtime, task->function, task->arguments,
-                                task->count, &result)
-            : zx_protected_body_call(task->runtime, task->function, task->arguments,
-                                     task->count, trace_error, &result);
-    if (task->runtime->trapped) {
-      zx_fiber_yield(&task->fiber); /* The resumer continues the trap. */
-    }
-    if (ok && task->finish.type == ZX_FUNCTION) {
-      ZxValue args[] = {task->promise, result};
-      ZxRoots roots = {task->runtime->roots, args, 2};
-      task->runtime->roots = &roots;
-      if (!zx_protected_call(task->runtime, task->finish, args, 2, &result) &&
-          !task->runtime->trapped) {
-        zx_awaitable_settle(task->runtime, task->promise, result, 1);
-      }
-      task->runtime->roots = roots.parent;
-      if (task->runtime->trapped) {
-        zx_fiber_yield(&task->fiber); /* The resumer continues the trap. */
-      }
-    } else {
-      zx_awaitable_settle(task->runtime, task->promise, result, !ok);
-    }
-    task->state = TASK_DONE;
+    int ok = own_code(task) ? zx_protected_body_call(task->runtime, task->function,
+                                                     task->arguments, task->count,
+                                                     trace_error, &result)
+                            : zx_protected_call(task->runtime, task->function,
+                                                task->arguments, task->count, &result);
+    end_task(task, ok, result);
+    /* The resumer continues a trap. Otherwise the task has been freed when this goes
+       on, and the next pass reads the new owner. */
     zx_fiber_yield(&task->fiber);
-    /* The previous task has been freed. Read the new owner on each pass. */
   }
 }
 
+static void suspend(ZxRuntime *r, Task *task) {
+  (void)r;
+  zx_fiber_yield(&task->fiber);
+}
+#endif
+
 static void resume_task(ZxRuntime *r, Task *task) {
   Async *async = r->async;
-  if (!task->fiber.context.saved && async->idle_count) {
+  if (zx_fiber_unused(&task->fiber) && async->idle_count) {
     task->fiber = async->idle[--async->idle_count];
   }
   Task *previous = task_current;
@@ -681,7 +732,13 @@ static void resume_task(ZxRuntime *r, Task *task) {
   r->roots = &roots;
   zx_realm_enter(r, task->realm);
   async->context = task->context;
+#ifdef ZX_RESUMABLE
+  zx_fiber_enter(r, &task->fiber);
+  run_task(r, task);
+  zx_fiber_exit(r, &task->fiber);
+#else
   zx_fiber_resume(r, &task->fiber, task_entry);
+#endif
   task->context = async->context;
   async->context = live[0];
   task->realm = r->active_realm;
@@ -709,7 +766,18 @@ static void resume_task(ZxRuntime *r, Task *task) {
   }
 }
 
-static ZxValue await_value(ZxRuntime *r, ZxValue value) {
+/* Before anything is noted for the wait: whether the running code can wait. */
+static void check_suspend(ZxRuntime *r, Task *task, int last) {
+#ifdef ZX_RESUMABLE
+  zx_fiber_check_leave(r, &task->fiber, last);
+#else
+  (void)r;
+  (void)task;
+  (void)last;
+#endif
+}
+
+static ZxValue await_value(ZxRuntime *r, ZxValue value, int last) {
   if (zx_fiber_value_running()) {
     zx_error("await is not available inside a fiber");
   }
@@ -728,6 +796,7 @@ static ZxValue await_value(ZxRuntime *r, ZxValue value) {
   if (!task || task->runtime != r) {
     zx_error("await requires a pending promise inside an async function");
   }
+  check_suspend(r, task, last);
   Waiter *waiter = calloc(1, sizeof *waiter);
   if (!waiter) {
     zx_error("out of memory");
@@ -737,7 +806,7 @@ static ZxValue await_value(ZxRuntime *r, ZxValue value) {
   record->waiters = waiter;
   task->awaiting = value;
   task->state = TASK_SUSPENDED;
-  zx_fiber_yield(&task->fiber);
+  suspend(r, task);
   task->awaiting = zx_void();
   if (record->state == PROMISE_REJECTED) {
     zx_throw(r, promise_value(value));
@@ -748,19 +817,34 @@ static ZxValue await_value(ZxRuntime *r, ZxValue value) {
 /* A running body always lets the queue continue first, even for a value that is
  * there already. */
 ZxValue zx_await(ZxRuntime *r, ZxValue value) {
+  int last = zx_was_last(r);
   Task *task = task_current;
   Promise *record = promise_record(value);
   if (task && task->runtime == r && task->async_body &&
       (!record || record->state >= PROMISE_FULFILLED)) {
+    check_suspend(r, task, last);
     if (record) {
       observe_promise(r, value, record);
     }
     task->awaiting = value;
     enqueue_task(r->async, task);
-    zx_fiber_yield(&task->fiber);
+    suspend(r, task);
     task->awaiting = zx_void();
   }
-  return await_value(r, value);
+  return await_value(r, value, last);
+}
+
+ZxValue zx_await_then(ZxRuntime *r, ZxValue value,
+                      ZxValue (*then)(ZxRuntime *, ZxValue), ZxValue state) {
+#ifdef ZX_RESUMABLE
+  ZxRest rest = {.kind = ZX_REST_THEN, .value = state, .then = then};
+  zx_fiber_rest(r, &task_current->fiber, &rest);
+  (void)zx_await(zx_last_call(r), value);
+  zx_fiber_drop_rest(&task_current->fiber);
+#else
+  (void)zx_await(r, value);
+#endif
+  return then(r, state);
 }
 
 /* A reaction to a still-pending promise must not occupy the

@@ -23,26 +23,83 @@ void zx_context_stack(uintptr_t *low, uintptr_t *high);
 
 typedef struct ZxThreadCall ZxThreadCall;
 
+#ifdef ZX_RESUMABLE
+typedef struct ZxWaiting ZxWaiting;
+
+/* How a fiber stopped: it waits, its function returned, or an error left it. */
+enum { ZX_FIBER_WAITS, ZX_FIBER_RETURNED, ZX_FIBER_RAISED };
+#endif
+
 /* Holds the suspended execution, or its caller while the fiber runs. */
-typedef struct {
+typedef struct ZxFiber {
+#ifdef ZX_RESUMABLE
+  /* The protected calls that wait, the innermost first, and the one on the C stack
+     below all others while the fiber runs. */
+  ZxWaiting *waiting;
+  void *base_protection;
+  struct ZxFiber *outer; /* The one that runs this one. */
+  uint32_t memory_start; /* Its shadow stack before the first call. */
+  int started;
+#else
   ZxContext context;
-  void *caller, *protection;
+  void *caller;
+  ZxThreadCall *thread_call;
+#endif
+  void *protection;
   ZxFrame *frame;
   ZxStackChunk *stack, *base;
   ZxRoots *roots;
   unsigned depth;
+#ifndef ZX_RESUMABLE
   uintptr_t stack_floor;
   size_t stack_room, stack_extra;
+#endif
   /* The fiber's own shadow stack in its runtime's linear memory. */
   ZxMemory *memory;
   uint32_t memory_stack, memory_limit, memory_bytes;
   uint32_t profile_span;
-  ZxThreadCall *thread_call;
   unsigned nesting;
 } ZxFiber;
 
+/* Whether nothing has run in it yet. */
+static inline int zx_fiber_unused(const ZxFiber *fiber) {
+#ifdef ZX_RESUMABLE
+  return !fiber->started;
+#else
+  return !fiber->context.saved;
+#endif
+}
+
+#ifdef ZX_RESUMABLE
+/* A fiber without a C stack of its own. A function that waits leaves the C functions
+   that run it, and its frames on the value stack are all that stays. zx_fiber_go
+   later runs the innermost function on, then those that called it.
+
+   Between zx_fiber_enter and zx_fiber_exit the runtime is in the fiber. Start calls
+   FN, as the BODY of an async function or like any other call. Go hands *VALUE to the
+   function that waits, or throws it there unless OK. FAILED sees an error that nothing
+   in the fiber catches, before its frames go. */
+void zx_fiber_enter(ZxRuntime *, ZxFiber *);
+void zx_fiber_exit(ZxRuntime *, ZxFiber *);
+int zx_fiber_start(ZxRuntime *, ZxFiber *, ZxValue fn, const ZxValue *args,
+                   size_t count, int body, void (*failed)(ZxRuntime *, ZxValue),
+                   ZxValue *value);
+int zx_fiber_go(ZxRuntime *, ZxFiber *, int ok, void (*failed)(ZxRuntime *, ZxValue),
+                ZxValue *value);
+/* Fails when a C function below still has something to do after its call. Comes before
+   anything is noted for the wait. LAST is what zx_was_last told. */
+void zx_fiber_check_leave(ZxRuntime *, ZxFiber *, int last);
+/* Leaves the C functions up to zx_fiber_start or zx_fiber_go. */
+_Noreturn void zx_fiber_leave(ZxRuntime *, ZxFiber *);
+/* Goes on with REST when the call that waits next ends. */
+void zx_fiber_rest(ZxRuntime *, ZxFiber *, const ZxRest *);
+void zx_fiber_drop_rest(ZxFiber *);
+void zx_fiber_waiting_mark(const ZxFiber *, void (*mark)(ZxValue));
+void zx_fiber_waiting_free(ZxFiber *);
+#else
 void zx_fiber_resume(ZxRuntime *, ZxFiber *, void (*entry)(void));
 void zx_fiber_yield(ZxFiber *);
+#endif
 void zx_fiber_check_nesting(ZxRuntime *);
 void zx_fiber_mark(const ZxFiber *, void (*mark)(ZxValue));
 void zx_fiber_dispose(ZxFiber *);

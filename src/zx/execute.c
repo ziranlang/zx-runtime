@@ -191,14 +191,15 @@ struct ZxSteps {
   ZxStep steps[];
 };
 
-/* A frame entered inside the loop, with what its caller resumes. */
+/* A frame entered inside the loop, with the call that its caller goes on after. */
 typedef struct {
   ZxFrame frame;
+#ifndef ZX_RESUMABLE /* The caller's own frame has it. */
   ZxSteps *plan;
-  ZxStep *resume;
+  ZxStep *call;
   const ZxValue *args;
   size_t argc;
-  uint32_t dest;
+#endif
 } ZxStepFrame;
 
 enum {
@@ -857,9 +858,46 @@ static inline ZxStepFrame *zx_step_enter(ZxRuntime *r, const ZxSteps *plan,
   stack->used = start + need;
   r->stack = stack;
   r->frame = frame;
+#ifdef ZX_RESUMABLE
+  zx_frame_begin(r, frame, NULL, 0);
+  frame->entered = ZX_ENTERED_STEP;
+#endif
   zx_clear_values(values, plan->registers);
   zx_clear_values(frame->locals + plan->arity, plan->locals - plan->arity);
   return next;
+}
+
+/* Keeps what CALLER goes on with after the call at step S. */
+static inline void zx_step_keep(ZxStepFrame *next, ZxFrame *caller, ZxSteps *plan,
+                                ZxStep *s, const ZxValue *args, size_t argc) {
+#ifdef ZX_RESUMABLE
+  (void)next;
+  (void)plan;
+  (void)args;
+  (void)argc;
+  caller->at = s;
+#else
+  (void)caller;
+  next->plan = plan;
+  next->call = s;
+  next->args = args;
+  next->argc = argc;
+#endif
+}
+
+/* Notes what FRAME runs from here on. */
+static inline void zx_step_begin(ZxFrame *frame, ZxSteps *plan, const ZxValue *args,
+                                 size_t argc) {
+#ifdef ZX_RESUMABLE
+  frame->plan = plan;
+  frame->args = args;
+  frame->argc = argc;
+#else
+  (void)frame;
+  (void)plan;
+  (void)args;
+  (void)argc;
+#endif
 }
 
 static inline void zx_step_copy(ZxValue *to, const ZxValue *from) {
@@ -879,10 +917,17 @@ static inline int zx_step_same(const ZxValue *a, const ZxValue *b) {
   return zx_same_value(*a, *b);
 }
 
-static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *s,
-                            const ZxValue *args, size_t argc) {
-  ZxFrame *frame = base;
+/* Runs FRAME from step S on, and then its callers up to BASE. */
+static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps *plan,
+                            ZxStep *s, const ZxValue *args, size_t argc) {
   ZxValue *regs = frame->registers;
+  zx_step_begin(frame, plan, args, argc);
+/* The call at this step ends an instruction, so the C function may be left there. */
+#ifdef ZX_RESUMABLE
+#define LAST() (frame->at = s, zx_last_call(r))
+#else
+#define LAST() r
+#endif
 #define NUMBER(i, value) (regs[i].number = (value), regs[i].type = ZX_NUMBER)
 #define SEEN()                                                                         \
   if (s->line) {                                                                       \
@@ -1030,13 +1075,20 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
       zx_leave_frame(r, frame);
       frame = done->frame.parent;
       regs = frame->registers;
+#ifdef ZX_RESUMABLE
+      plan = frame->plan;
+      s = (ZxStep *)(uintptr_t)frame->at;
+      args = frame->args;
+      argc = frame->argc;
+#else
       plan = done->plan;
-      s = done->resume;
+      s = done->call;
       args = done->args;
       argc = done->argc;
-      regs[done->dest].type = value.type;
-      regs[done->dest].word = value.word;
-      continue;
+#endif
+      regs[s->a].type = value.type;
+      regs[s->a].word = value.word;
+      NEXT()
     }
     case STEP_DIRECT: {
       SEEN()
@@ -1053,17 +1105,14 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
         for (uint32_t i = 0; i < callee->arguments; i++) {
           zx_step_copy(registers + callee->steps[i].code->args[0], regs + from[i]);
         }
-        next->plan = plan;
-        next->resume = s + 1;
-        next->args = args;
-        next->argc = argc;
-        next->dest = s->a;
+        zx_step_keep(next, frame, plan, s, args, argc);
         frame = &next->frame;
         regs = registers;
         plan = callee;
         zx_steps_turn(r, plan);
         args = locals;
         argc = callee->arity;
+        zx_step_begin(frame, plan, args, argc);
         s = plan->steps + plan->arguments;
         continue;
       }
@@ -1072,9 +1121,9 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
         for (uint32_t i = 0; i < s->c; i++) {
           zx_step_copy(values + i, regs + from[i]);
         }
-        regs[s->a] = zx_call_direct(r, s->b, values, s->c);
+        regs[s->a] = zx_call_direct(LAST(), s->b, values, s->c);
       } else {
-        zx_step_any(r, frame, s->code, plan->code, args, argc);
+        zx_step_any(LAST(), frame, s->code, plan->code, args, argc);
       }
       NEXT()
     }
@@ -1102,7 +1151,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
         /* Only an ordinary function has no use for its receiver. */
         if (fn.type != ZX_FUNCTION || fn.heap->builtin != ZX_HEAP_CLOSURE ||
             regs[s->b].type != ZX_OBJECT) {
-          zx_step_any(r, frame, s->code, plan->code, args, argc);
+          zx_step_any(LAST(), frame, s->code, plan->code, args, argc);
           NEXT()
         }
       }
@@ -1144,17 +1193,14 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
             zx_step_copy(next->frame.registers + callee->steps[i].code->args[0],
                          self && !i ? regs + s->b : regs + from[i]);
           }
-          next->plan = plan;
-          next->resume = s + 1;
-          next->args = args;
-          next->argc = argc;
-          next->dest = s->a;
+          zx_step_keep(next, frame, plan, s, args, argc);
           frame = &next->frame;
           regs = frame->registers;
           plan = callee;
           zx_steps_turn(r, plan);
           args = extra ? own : locals;
           argc = count;
+          zx_step_begin(frame, plan, args, argc);
           s = plan->steps + plan->plain;
           continue;
         }
@@ -1164,9 +1210,9 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
         for (uint32_t i = 0; i < count; i++) {
           zx_step_copy(values + i, regs + from[i]);
         }
-        regs[s->a] = zx_call_values(r, fn, values, count);
+        regs[s->a] = zx_call_values(LAST(), fn, values, count);
       } else {
-        zx_step_any(r, frame, s->code, plan->code, args, argc);
+        zx_step_any(LAST(), frame, s->code, plan->code, args, argc);
       }
       NEXT()
     }
@@ -1185,7 +1231,8 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
       for (uint32_t i = 0; i < s->c; i++) {
         zx_step_copy(values + i, regs + from[i]);
       }
-      regs[s->a] = zx_call_values(r, (zx_builtin)(r, s->b), values, s->c);
+      ZxValue builtin = (zx_builtin)(r, s->b);
+      regs[s->a] = zx_call_values(LAST(), builtin, values, s->c);
       NEXT()
     }
     case STEP_TYPE:
@@ -1355,10 +1402,11 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
     default:
       SEEN()
       zx_heap_safepoint(r);
-      zx_step_any(r, frame, s->code, plan->code, args, argc);
+      zx_step_any(LAST(), frame, s->code, plan->code, args, argc);
       NEXT()
     }
   }
+#undef LAST
 #undef CONSTANT
 #undef OPERANDS
 #undef NEXT
@@ -1368,14 +1416,15 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
 }
 
 /* Runs the call from instruction PC to its end. */
-static ZxValue interpret_from(ZxRuntime *r, ZxFrame frame, uint32_t pc, int repeats,
+static ZxValue interpret_from(ZxRuntime *r, ZxFrame *active, uint32_t pc, int repeats,
                               const ZxValue *args, size_t argc) {
+  r->frame = active;
+#define frame (*active)
   const ZxValue closure = frame.closure;
   const uint32_t index = closure.heap->function;
 #ifdef ZIRAN_GUEST_PROFILE
   ZxGuest *guest = r->guest_parent ? zx_guest_state(r) : NULL;
 #endif
-  r->frame = &frame;
   uint64_t declined_loops = 0;
   uint8_t declined_edges = 0;
   uint64_t final_iterations = 0;
@@ -1391,6 +1440,9 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame frame, uint32_t pc, int repe
     }
     zx_heap_safepoint(r);
     const ZxInstruction *instruction = &code[pc];
+#ifdef ZX_RESUMABLE
+    frame.at = instruction;
+#endif
     const uint32_t *a = instruction->args;
     size_t count = instruction->count;
     /* Enter the last successful scalar loop on its first trip as well.
@@ -1410,7 +1462,7 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame frame, uint32_t pc, int repe
         /* The loop entry is the only step that keeps an instruction index. */
         for (uint32_t i = 0; plan && i < plan->count; i++) {
           if (plan->steps[i].op == STEP_LOOP && plan->steps[i].b == a[0]) {
-            return zx_run_steps(r, &frame, plan, plan->steps + i, args, argc);
+            return zx_run_steps(r, &frame, &frame, plan, plan->steps + i, args, argc);
           }
         }
         repeats = 0;
@@ -1451,6 +1503,7 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame frame, uint32_t pc, int repe
     }
   }
   zx_error("function has no return");
+#undef frame
 }
 
 ZxValue zx_interpret(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t argc) {
@@ -1471,20 +1524,53 @@ ZxValue zx_interpret(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t 
 #endif
   ZxSteps *plan = repeats ? zx_steps_earned(r, index, 1) : NULL;
   const ZxFunction *function = &r->program.functions[index];
-  ZxFrame frame;
+#ifdef ZX_RESUMABLE
+  ZxStackChunk *stack;
+  size_t used;
+  ZxFrame *frame = zx_stack_record(r, sizeof *frame, &stack, &used);
+#else
+  ZxFrame own, *frame = &own;
+#endif
   if (zx_untyped_signature(function)) {
-    zx_enter_untyped(r, &frame, closure, args, argc, function->registers,
+    zx_enter_untyped(r, frame, closure, args, argc, function->registers,
                      function->locals, function->arity);
   } else {
-    frame = zx_native_frame(r, closure, args, argc, function->registers);
+    *frame = zx_native_frame(r, closure, args, argc, function->registers);
   }
+#ifdef ZX_RESUMABLE
+  frame->stack = stack;
+  frame->stack_used = used;
+#endif
   if (plan) {
-    r->frame = &frame;
+    r->frame = frame;
     zx_steps_turn(r, plan);
-    return zx_run_steps(r, &frame, plan, plan->steps, args, argc);
+    return zx_run_steps(r, frame, frame, plan, plan->steps, args, argc);
   }
   return interpret_from(r, frame, 0, repeats, args, argc);
 }
+
+#ifdef ZX_RESUMABLE
+/* Goes on with FRAME, whose callee has returned VALUE, and with its callers in the same
+   loop. */
+ZxValue zx_interpret_on(ZxRuntime *r, ZxFrame *frame, ZxValue value) {
+  ZxFrame *base = frame;
+  r->depth++;
+  if (!frame->plan) {
+    const ZxInstruction *at = frame->at;
+    const ZxFunction *function = &r->program.functions[frame->closure.heap->function];
+    *zx_frame_register(frame, at->args[0]) = value;
+    return interpret_from(r, frame, (uint32_t)(at - function->code) + 1, 1, frame->args,
+                          frame->argc);
+  }
+  while (base->entered == ZX_ENTERED_STEP) {
+    base = base->parent;
+    r->depth++;
+  }
+  ZxStep *s = (ZxStep *)(uintptr_t)frame->at;
+  *zx_frame_register(frame, s->code->args[0]) = value;
+  return zx_run_steps(r, base, frame, frame->plan, s + 1, frame->args, frame->argc);
+}
+#endif
 
 #ifdef ZX_LIVE_CODE
 ZxValue zx_interpret_rest(ZxRuntime *r, ZxFrame *frame, uint32_t pc,
@@ -1492,7 +1578,8 @@ ZxValue zx_interpret_rest(ZxRuntime *r, ZxFrame *frame, uint32_t pc,
   /* Both the interpreter and the owner of the frame leave it. */
   size_t used = frame->stack->used;
   r->depth++;
-  ZxValue result = interpret_from(r, *frame, pc, 1, args, argc);
+  ZxFrame own = *frame;
+  ZxValue result = interpret_from(r, &own, pc, 1, args, argc);
   r->frame = frame;
   frame->stack->used = used;
   return result;
