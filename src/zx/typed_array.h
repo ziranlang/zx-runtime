@@ -207,7 +207,8 @@ static void view_write_converted(NumericView *view, size_t index, ZxValue value)
     memcpy(bytes, &bits, sizeof bits);
     return;
   }
-  double x = value.number;
+  /* Processors differ in the sign that they give a NaN. A program must not see that. */
+  double x = value.number == value.number ? value.number : (double)NAN;
   switch (view->kind) {
   case ZX_TA_I8:
   case ZX_TA_U8:
