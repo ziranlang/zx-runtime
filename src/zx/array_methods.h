@@ -217,11 +217,11 @@ static double view_search(NumericView *view, double wanted, double from, int ste
   const ptrdiff_t length = (ptrdiff_t)view->length;
   nans = nans && isnan(wanted);
 
-#define SEARCH(type)                                                                   \
+#define SEARCH(type, unordered)                                                        \
   for (ptrdiff_t i = (ptrdiff_t)from; i >= 0 && i < length; i += step) {               \
     type item;                                                                         \
     memcpy(&item, bytes + (size_t)i * sizeof item, sizeof item);                       \
-    if ((double)item == wanted || (nans && item != item)) {                            \
+    if ((double)item == wanted || (nans && (unordered))) {                             \
       return (double)i;                                                                \
     }                                                                                  \
   }                                                                                    \
@@ -229,22 +229,22 @@ static double view_search(NumericView *view, double wanted, double from, int ste
 
   switch (view->kind) {
   case ZX_TA_I8:
-    SEARCH(int8_t);
+    SEARCH(int8_t, 0);
   case ZX_TA_U8:
   case ZX_TA_CLAMPED:
-    SEARCH(uint8_t);
+    SEARCH(uint8_t, 0);
   case ZX_TA_I16:
-    SEARCH(int16_t);
+    SEARCH(int16_t, 0);
   case ZX_TA_U16:
-    SEARCH(uint16_t);
+    SEARCH(uint16_t, 0);
   case ZX_TA_I32:
-    SEARCH(int32_t);
+    SEARCH(int32_t, 0);
   case ZX_TA_U32:
-    SEARCH(uint32_t);
+    SEARCH(uint32_t, 0);
   case ZX_TA_F32:
-    SEARCH(float);
+    SEARCH(float, isnan(item));
   default:
-    SEARCH(double);
+    SEARCH(double, isnan(item));
   }
 #undef SEARCH
 }
@@ -928,7 +928,8 @@ static int no_index_properties(ZxValue fields) {
 }
 
 static int plain_array_chain(ZxRuntime *r) {
-  ZxValue array = known_prototype(r, PARENT_LIST), object = known_prototype(r, PARENT_RECORD);
+  ZxValue array = known_prototype(r, PARENT_LIST),
+          object = known_prototype(r, PARENT_RECORD);
   if (array.type != ZX_VOID) {
     if (array.type != ZX_ARRAY || array.heap->length || array.heap->array_prototype ||
         !no_index_properties(array_fields(r, array, 0))) {
