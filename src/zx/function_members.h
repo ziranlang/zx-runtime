@@ -124,19 +124,28 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
         builtin_field(r, fields, "prototype", proto, PROP_WRITE);
       }
     }
-    if (species) {
+    if (species && ZX_EXISTS(ZX_PART_SYMBOL)) {
       define_species(r, fields);
     }
     const StaticMethod *methods = NULL;
     size_t count = 0;
     if (h->builtin == ZX_BUILTIN_STRING) {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_STRING);
+      ZX_MAKES_BUILTIN(ZX_BUILTIN_FROM_CHAR_CODE);
+      ZX_MAKES_BUILTIN(ZX_BUILTIN_FROM_CODE_POINT);
+      ZX_MAKES_BUILTIN(ZX_BUILTIN_STRING_RAW);
       builtin_field(r, fields, "prototype", intrinsic_prototype(r, PARENT_TEXT), 0);
       methods = string_statics;
       count = sizeof string_statics / sizeof *string_statics;
     } else if (h->builtin == ZX_BUILTIN_OBJECT) {
       /* ziran/javascript/primitive defines the static methods. */
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_OBJECT);
       builtin_field(r, fields, "prototype", intrinsic_prototype(r, PARENT_RECORD), 0);
     } else if (h->builtin == ZX_BUILTIN_NUMBER) {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_NUMBER);
+      ZX_MAKES_BUILTINS(ZX_BUILTIN_IS_FINITE, ZX_BUILTIN_IS_SAFE_INTEGER);
+      ZX_MAKES_BUILTIN(ZX_BUILTIN_PARSE_FLOAT);
+      ZX_MAKES_BUILTIN(ZX_BUILTIN_PARSE_INT);
       builtin_field(r, fields, "prototype", intrinsic_prototype(r, PARENT_NUMBER), 0);
       builtin_field(r, fields, "EPSILON", zx_number(DBL_EPSILON), 0);
       builtin_field(r, fields, "MAX_SAFE_INTEGER", zx_number(9007199254740991.), 0);
@@ -149,11 +158,15 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
       methods = number_statics;
       count = sizeof number_statics / sizeof *number_statics;
     } else if (h->builtin == ZX_BUILTIN_ARRAY) {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_ARRAY);
+      ZX_MAKES_BUILTIN(ZX_BUILTIN_ARRAY_FROM);
+      ZX_MAKES_BUILTIN(ZX_BUILTIN_IS_ARRAY);
+      ZX_MAKES_BUILTIN(ZX_BUILTIN_ARRAY_OF);
       methods = array_statics;
       count = sizeof array_statics / sizeof *array_statics;
     }
     for (size_t i = 0; i < count; i++) {
-      ZxValue method = zx_builtin(r, methods[i].id);
+      ZxValue method = (zx_builtin)(r, methods[i].id);
       builtin_field(r, fields, methods[i].name, method, PROP_CONFIG | PROP_WRITE);
     }
   }
@@ -303,7 +316,7 @@ static ZxValue function_has_instance(ZxRuntime *r, ZxValue receiver,
   ZxValue value = n ? args[0] : zx_void();
   if (native_function_is(r, receiver, call_bound_function)) {
     ZxValue target = receiver.heap->items[0];
-    ZxValue hook = zx_get(r, target, well_known_key(r, "hasInstance"));
+    ZxValue hook = well_known_get(r, target, "hasInstance");
     if (hook.type != ZX_VOID && hook.type != ZX_NULL) {
       return zx_boolean(zx_truth(invoke_with_receiver(r, hook, target, &value, 1)));
     }
@@ -376,6 +389,7 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   }
   if (new_target.type != ZX_VOID && fn.heap->builtin >= ZX_BUILTIN_MAP &&
       fn.heap->builtin <= ZX_BUILTIN_FINALIZATION_REGISTRY) {
+    ZX_ONLY_BUILTINS(ZX_BUILTIN_MAP, ZX_BUILTIN_FINALIZATION_REGISTRY);
     return collection_create(r, fn.heap->builtin, parent_record(receiver), args, n);
   }
   if (native_function_is(r, fn, shadow_constructor) && new_target.type != ZX_VOID) {
@@ -394,10 +408,12 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
     return function_has_instance(r, receiver, args, n);
   }
   if (fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_BUILTIN_ARRAY_FROM) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_ARRAY_FROM);
     return array_from_constructor(r, receiver, args, n);
   }
   if (fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_BUILTIN_ARRAY_OF &&
       is_constructor(r, receiver) && receiver.heap->builtin != ZX_BUILTIN_ARRAY) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_ARRAY_OF);
     /* Array.of uses its constructor receiver and defines each element on the
      * resulting object, which may be an ordinary object from another realm. */
     ZxValue length = zx_number(n);

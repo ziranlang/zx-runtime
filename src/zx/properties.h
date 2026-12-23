@@ -342,6 +342,13 @@ static ZxValue well_known_key(ZxRuntime *r, const char *name) {
   return symbol_builtin(r, ZX_BUILTIN_WELL_KNOWN_SYMBOL, &key, 1);
 }
 
+/* What VALUE has under a well-known symbol: nothing, as long as there are no symbols.
+ */
+static ZxValue well_known_get(ZxRuntime *r, ZxValue value, const char *name) {
+  return ZX_EXISTS(ZX_PART_SYMBOL) ? zx_get(r, value, well_known_key(r, name))
+                                   : zx_void();
+}
+
 /* OrdinaryToPrimitive only calls the two ordinary methods. Date's own
  * Symbol.toPrimitive must not re-enter the exotic conversion hook. */
 static ZxValue primitive_from_methods(ZxRuntime *r, ZxValue value, int prefer_string) {
@@ -383,7 +390,7 @@ static ZxValue ordinary_primitive(ZxRuntime *r, ZxValue value, int prefer_string
   ZxValue live[] = {value, zx_void()};
   ZxRoots roots = {r->roots, live, 2};
   r->roots = &roots;
-  live[1] = zx_get(r, value, well_known_key(r, "toPrimitive"));
+  live[1] = well_known_get(r, value, "toPrimitive");
   if (live[1].type != ZX_VOID && live[1].type != ZX_NULL) {
     if (live[1].type != ZX_FUNCTION) {
       property_error(r, "non-callable primitive conversion");

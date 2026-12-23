@@ -14,7 +14,7 @@ static void symbol_trace(void *data, void (*mark)(ZxValue)) {
 static const ZxClass symbol_class = {"Symbol", free, symbol_trace};
 
 static SymbolData *symbol_data(ZxValue value) {
-  return zx_userdata_data(value, &symbol_class);
+  return ZX_EXISTS(ZX_PART_SYMBOL) ? zx_userdata_data(value, &symbol_class) : NULL;
 }
 
 int zx_is_symbol(ZxValue value) {
@@ -53,6 +53,7 @@ static ZxValue symbol_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t 
                           ? zx_join_strings(r, zx_utf8(r, "Symbol."), key)
                           : key;
   data->registered = registered;
+  ZX_MAKES(ZX_PART_SYMBOL);
   ZxValue value = zx_userdata(r, &symbol_class, data, zx_void());
   if (registry) {
     zx_set(r, *registry, key, value);

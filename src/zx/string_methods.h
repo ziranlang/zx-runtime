@@ -413,6 +413,7 @@ static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
     return 1;
   case CORE_TEXT_UNIT:
   case CORE_TEXT_CHAR: {
+    ZX_ONLY_METHODS(CORE_TEXT_UNIT, CORE_TEXT_CHAR);
     long at = text_absent(args, n, 0) ? 0 : integer(r, args[0]);
     int inside = at >= 0 && (size_t)at < length;
     *out = core == CORE_TEXT_UNIT ? zx_number(inside ? text[at] : NAN)
@@ -422,6 +423,7 @@ static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
   }
   case CORE_TEXT_AT:
   case CORE_TEXT_POINT: {
+    ZX_ONLY_METHODS(CORE_TEXT_POINT, CORE_TEXT_AT);
     long index = text_absent(args, n, 0) ? 0 : integer(r, args[0]);
     if (core == CORE_TEXT_AT && index < 0 && length <= LONG_MAX) {
       index += (long)length;
@@ -433,12 +435,14 @@ static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
     return 1;
   }
   case CORE_TEXT_SLICE: {
+    ZX_ONLY_METHOD(CORE_TEXT_SLICE);
     size_t start = text_offset(r, args, n, 0, 0, length);
     size_t end = text_offset(r, args, n, 1, length, length);
     *out = string_span(r, text + start, end > start ? end - start : 0);
     return 1;
   }
   case CORE_TEXT_SPAN: {
+    ZX_ONLY_METHOD(CORE_TEXT_SPAN);
     size_t start = string_position(r, args, n, 0, 0, length);
     size_t end = string_position(r, args, n, 1, length, length);
     size_t first = start < end ? start : end;
@@ -446,6 +450,7 @@ static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
     return 1;
   }
   case CORE_TEXT_COUNT: {
+    ZX_ONLY_METHOD(CORE_TEXT_COUNT);
     size_t start = text_offset(r, args, n, 0, 0, length);
     size_t rest = length - start;
     *out = string_span(r, text + start, string_position(r, args, n, 1, rest, rest));
@@ -453,6 +458,7 @@ static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
   }
   case CORE_TEXT_INDEX:
   case CORE_TEXT_INCLUDES: {
+    ZX_ONLY_IF(ZX_USES_METHOD(CORE_TEXT_INDEX) || ZX_USES_METHOD(CORE_TEXT_INCLUDES));
     size_t from = string_position(r, args, n, 1, 0, length);
     size_t found = string_find_units(value.heap, args[0].heap, from);
     *out = core == CORE_TEXT_INCLUDES
@@ -461,6 +467,7 @@ static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
     return 1;
   }
   case CORE_TEXT_LAST_INDEX: {
+    ZX_ONLY_METHOD(CORE_TEXT_LAST_INDEX);
     double position = text_absent(args, n, 1) ? NAN : args[1].number;
     size_t from = isnan(position) || position >= (double)length ? length
                   : position <= 0                               ? 0
@@ -471,6 +478,7 @@ static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
   }
   case CORE_TEXT_STARTS:
   case CORE_TEXT_ENDS: {
+    ZX_ONLY_METHODS(CORE_TEXT_STARTS, CORE_TEXT_ENDS);
     int end = core == CORE_TEXT_ENDS;
     size_t count = args[0].heap->length;
     size_t position = string_position(r, args, n, 1, end ? length : 0, length);
@@ -481,9 +489,11 @@ static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
     return 1;
   }
   case CORE_TEXT_CONCAT:
+    ZX_ONLY_METHOD(CORE_TEXT_CONCAT);
     *out = string_concat(r, value, args, n);
     return 1;
   case CORE_TEXT_REPEAT: {
+    ZX_ONLY_METHOD(CORE_TEXT_REPEAT);
     long count = text_absent(args, n, 0) ? 0 : integer(r, args[0]);
     if (count < 0 || (n && isinf(args[0].number)) ||
         (length && (size_t)count > ZX_STRING_LIMIT / length)) {
@@ -494,6 +504,7 @@ static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
   }
   case CORE_TEXT_PAD_START:
   case CORE_TEXT_PAD_END: {
+    ZX_ONLY_METHODS(CORE_TEXT_PAD_START, CORE_TEXT_PAD_END);
     long width = text_absent(args, n, 0) ? 0 : integer(r, args[0]);
     *out =
         width <= 0 || (size_t)width <= length
@@ -504,29 +515,35 @@ static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
   }
   case CORE_TEXT_REPLACE:
   case CORE_TEXT_REPLACE_ALL:
+    ZX_ONLY_METHODS(CORE_TEXT_REPLACE, CORE_TEXT_REPLACE_ALL);
     *out = string_replace(r, value, args[0], args[1], core == CORE_TEXT_REPLACE_ALL);
     return 1;
   case CORE_TEXT_SPLIT:
+    ZX_ONLY_METHOD(CORE_TEXT_SPLIT);
     *out = text_split(r, value, n ? args[0] : zx_void(),
                       text_absent(args, n, 1) ? UINT32_MAX : uint32(args[1].number));
     return 1;
   case CORE_TEXT_LOWER:
   case CORE_TEXT_UPPER:
+    ZX_ONLY_METHODS(CORE_TEXT_LOWER, CORE_TEXT_UPPER);
     *out = string_case(r, value, core == CORE_TEXT_UPPER, CASE_DEFAULT);
     return 1;
   case CORE_TEXT_LANGUAGE_LOWER:
   case CORE_TEXT_LANGUAGE_UPPER:
+    ZX_ONLY_METHODS(CORE_TEXT_LANGUAGE_LOWER, CORE_TEXT_LANGUAGE_UPPER);
     *out = string_case(r, value, core == CORE_TEXT_LANGUAGE_UPPER,
                        case_language(n ? args[0] : zx_void()));
     return 1;
   case CORE_TEXT_TRIM:
   case CORE_TEXT_TRIM_START:
   case CORE_TEXT_TRIM_END:
+    ZX_ONLY_METHODS(CORE_TEXT_TRIM, CORE_TEXT_TRIM_END);
     *out =
         string_trim(r, value, core != CORE_TEXT_TRIM_END, core != CORE_TEXT_TRIM_START);
     return 1;
   case CORE_TEXT_IS_WELL_FORMED:
   case CORE_TEXT_WELL_FORMED:
+    ZX_ONLY_METHODS(CORE_TEXT_IS_WELL_FORMED, CORE_TEXT_WELL_FORMED);
     *out = zx_well_formed(r, value, core == CORE_TEXT_WELL_FORMED);
     return 1;
   default:

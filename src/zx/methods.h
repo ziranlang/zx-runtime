@@ -396,15 +396,19 @@ static int number_core(ZxRuntime *r, unsigned core, double number, const ZxValue
   double digits = omitted ? 0 : args[0].number;
   switch (core) {
   case CORE_NUMBER_RADIX:
+    ZX_ONLY_METHOD(CORE_NUMBER_RADIX);
     *out = zx_radix_string(r, number, omitted ? 10 : digits);
     return 1;
   case CORE_NUMBER_FIXED:
+    ZX_ONLY_METHOD(CORE_NUMBER_FIXED);
     *out = zx_number_string(r, number, digits, 1, 0);
     return 1;
   case CORE_NUMBER_EXPONENT:
+    ZX_ONLY_METHOD(CORE_NUMBER_EXPONENT);
     *out = zx_number_string(r, number, digits, 0, omitted ? -1 : 1);
     return 1;
   case CORE_NUMBER_PRECISION:
+    ZX_ONLY_METHOD(CORE_NUMBER_PRECISION);
     *out = omitted ? zx_text(r, zx_number(number))
                    : zx_number_string(r, number, digits, 0, 0);
     return 1;
@@ -437,6 +441,7 @@ static ZxValue method_apply(ZxRuntime *r, const ZxMethodEntry *entry, ZxValue re
     }
   } else if (entry->core >= CORE_ARRAY_KEYS && entry->core <= CORE_ARRAY_ENTRIES) {
     /* The iterator reads any object by its length and its positions. */
+    ZX_ONLY_METHODS(CORE_ARRAY_KEYS, CORE_ARRAY_ENTRIES);
     return array_iterator(r, entry->core, receiver);
   }
   if (entry->other.type != ZX_FUNCTION) {

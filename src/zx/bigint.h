@@ -9,7 +9,7 @@ static int named(ZxValue, const char *);
 static double property_number(ZxRuntime *, ZxValue);
 
 static const BigInt *big_data(ZxValue v) {
-  return zx_userdata_data(v, &bigint_class);
+  return ZX_EXISTS(ZX_PART_BIG) ? zx_userdata_data(v, &bigint_class) : NULL;
 }
 
 static BigInt *big_new(size_t n) {
@@ -34,6 +34,7 @@ static BigInt *big_trim(BigInt *a) {
 
 static ZxValue big_value(ZxRuntime *r, BigInt *v) {
   r->allocation_bytes += sizeof *v + v->n * sizeof *v->words;
+  ZX_MAKES(ZX_PART_BIG);
   return zx_userdata(r, &bigint_class, big_trim(v), zx_void());
 }
 

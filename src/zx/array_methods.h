@@ -22,7 +22,7 @@ static ZxValue slice_buffer(ZxRuntime *r, ZxValue value, size_t first, size_t le
     if (!proxy_object(ctor)) {
       property_error(r, "invalid buffer constructor");
     }
-    ctor = zx_get(r, ctor, well_known_key(r, "species"));
+    ctor = well_known_get(r, ctor, "species");
   }
   ZxValue result;
   if (ctor.type == ZX_VOID || ctor.type == ZX_NULL) {
@@ -350,6 +350,7 @@ ZxValue zx_array_join(ZxRuntime *r, ZxValue array, ZxValue separator) {
 static ZxValue array_result(ZxRuntime *r, size_t length, int dense) {
   if (!dense) {
     ZxValue size = zx_number((double)length);
+    ZX_MAKES_BUILTIN(ZX_BUILTIN_ARRAY);
     return builtin_call(r, ZX_BUILTIN_ARRAY, &size, 1);
   }
   ZxValue result = heap(r, ZX_ARRAY, length);
@@ -549,6 +550,7 @@ static ZxValue sort_array(ZxRuntime *r, ZxValue v, ZxValue compare, bool copy,
 
 static void delete_array_like(ZxRuntime *r, ZxValue obj, size_t index) {
   ZxValue args[] = {obj, zx_number(index)};
+  ZX_MAKES_BUILTIN(ZX_BUILTIN_DELETE);
   reflection_builtin(r, ZX_BUILTIN_DELETE, args, 2);
 }
 
@@ -690,7 +692,7 @@ static ZxValue array_from_fill(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   ZxValue constructor = state[0];
   int custom =
       is_constructor(r, constructor) && constructor.heap->builtin != ZX_BUILTIN_ARRAY;
-  ZxValue method = state[1] = zx_get(r, source, well_known_key(r, "iterator"));
+  ZxValue method = state[1] = well_known_get(r, source, "iterator");
   int iterable = method.type != ZX_VOID && method.type != ZX_NULL;
   if (iterable && method.type != ZX_FUNCTION) {
     property_error(r, "Array.from requires a callable iterator method");
@@ -1024,7 +1026,8 @@ static int classed_array(ZxRuntime *r, ZxValue v) {
 static int plain_item(ZxRuntime *r, ZxValue item) {
   return !proxy_object(item) ||
          (!is_exotic(item) &&
-          !zx_has(r, item, well_known_key(r, "isConcatSpreadable")));
+          (!ZX_EXISTS(ZX_PART_SYMBOL) ||
+           !zx_has(r, item, well_known_key(r, "isConcatSpreadable"))));
 }
 
 /* The array's own join makes its text, also where no code names that method. */
@@ -1098,23 +1101,29 @@ static int array_core(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *arg
   case CORE_ARRAY_KEYS:
   case CORE_ARRAY_VALUES:
   case CORE_ARRAY_ENTRIES:
+    ZX_ONLY_METHODS(CORE_ARRAY_KEYS, CORE_ARRAY_ENTRIES);
     *out = array_iterator(r, core, v);
     return 1;
   case CORE_ARRAY_AT:
+    ZX_ONLY_METHOD(CORE_ARRAY_AT);
     *out = array_at(r, v, args, n);
     return 1;
   case CORE_ARRAY_SLICE:
+    ZX_ONLY_METHOD(CORE_ARRAY_SLICE);
     *out = array_slice(r, v, args, n);
     return 1;
   case CORE_ARRAY_INCLUDES:
   case CORE_ARRAY_INDEX:
   case CORE_ARRAY_LAST_INDEX:
+    ZX_ONLY_METHODS(CORE_ARRAY_INCLUDES, CORE_ARRAY_LAST_INDEX);
     *out = array_search(r, core, v, args, n);
     return 1;
   case CORE_ARRAY_FLAT:
+    ZX_ONLY_METHOD(CORE_ARRAY_FLAT);
     *out = array_flat(r, v, n && args[0].type == ZX_NUMBER ? args[0].number : 1);
     return 1;
   case CORE_ARRAY_CONCAT:
+    ZX_ONLY_METHOD(CORE_ARRAY_CONCAT);
     for (size_t i = 0; i <= n; i++) {
       if (!plain_item(r, i ? args[i - 1] : v)) {
         return 0;
@@ -1124,14 +1133,19 @@ static int array_core(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *arg
     return 1;
   case CORE_ARRAY_WITH:
   case CORE_ARRAY_TO_SPLICED:
+    ZX_ONLY_IF(ZX_USES_METHOD(CORE_ARRAY_WITH) ||
+               ZX_USES_METHOD(CORE_ARRAY_TO_SPLICED));
     *out = array_replaced(r, core, v, args, n);
     return 1;
   case CORE_ARRAY_REVERSE:
   case CORE_ARRAY_TO_REVERSED:
+    ZX_ONLY_IF(ZX_USES_METHOD(CORE_ARRAY_REVERSE) ||
+               ZX_USES_METHOD(CORE_ARRAY_TO_REVERSED));
     *out = array_reversed(r, v, core == CORE_ARRAY_TO_REVERSED);
     return 1;
   case CORE_ARRAY_SORT:
   case CORE_ARRAY_TO_SORTED:
+    ZX_ONLY_IF(ZX_USES_METHOD(CORE_ARRAY_SORT) || ZX_USES_METHOD(CORE_ARRAY_TO_SORTED));
     *out =
         sort_array(r, v, n ? args[0] : zx_void(), core == CORE_ARRAY_TO_SORTED, false);
     return 1;
@@ -1140,27 +1154,33 @@ static int array_core(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *arg
   case CORE_ARRAY_PUSH:
   case CORE_ARRAY_UNSHIFT:
   case CORE_ARRAY_SPLICE:
+    ZX_ONLY_METHODS(CORE_ARRAY_POP, CORE_ARRAY_SPLICE);
     *out = edit_array(r, core, v, args, n);
     return 1;
   case CORE_ARRAY_FILL:
+    ZX_ONLY_METHOD(CORE_ARRAY_FILL);
     *out = array_fill(r, v, args, n);
     return 1;
   case CORE_ARRAY_COPY_WITHIN:
+    ZX_ONLY_METHOD(CORE_ARRAY_COPY_WITHIN);
     *out = array_copy_within(r, v, args, n);
     return 1;
   case CORE_ARRAY_JOIN:
+    ZX_ONLY_METHOD(CORE_ARRAY_JOIN);
     if (n && args[0].type != ZX_STRING && args[0].type != ZX_VOID) {
       return 0;
     }
     *out = array_join(r, v, n ? args[0] : zx_void());
     return 1;
   case CORE_ARRAY_TEXT:
+    ZX_ONLY_METHOD(CORE_ARRAY_TEXT);
     *out = array_text(r, v);
     return 1;
   default:
     if (core < CORE_ARRAY_FIND || core > CORE_ARRAY_REDUCE_RIGHT) {
       return 0;
     }
+    ZX_ONLY_METHODS(CORE_ARRAY_FIND, CORE_ARRAY_REDUCE_RIGHT);
     *out = visit_array(r, core, v, args, n);
     return 1;
   }
@@ -1191,7 +1211,7 @@ static ZxValue typed_create(ZxRuntime *r, int kind, int op, ZxValue ctor,
     if (source.type == ZX_NULL || source.type == ZX_VOID) {
       property_error(r, "TypedArray.from needs a source");
     }
-    ZxValue method = zx_get(r, source, well_known_key(r, "iterator"));
+    ZxValue method = well_known_get(r, source, "iterator");
     if (method.type != ZX_VOID && method.type != ZX_NULL) {
       live[0] = iterator_direct(r, iterator_invoke(r, source, method));
       source = live[1] = zx_array(r, NULL, 0);
@@ -1337,27 +1357,33 @@ static int view_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
   case CORE_ARRAY_KEYS:
   case CORE_ARRAY_VALUES:
   case CORE_ARRAY_ENTRIES:
+    ZX_ONLY_METHODS(CORE_ARRAY_KEYS, CORE_ARRAY_ENTRIES);
     *out = array_iterator(r, shared, value);
     return 1;
   case CORE_ARRAY_AT:
+    ZX_ONLY_METHOD(CORE_ARRAY_AT);
     *out = array_at(r, value, args, n);
     return 1;
   case CORE_ARRAY_SLICE:
   case CORE_VIEW_SUBARRAY:
+    ZX_ONLY_IF(ZX_USES_METHOD(CORE_ARRAY_SLICE) || ZX_USES_METHOD(CORE_VIEW_SUBARRAY));
     *out = view_part(r, shared, view, args, n);
     return 1;
   case CORE_ARRAY_INCLUDES:
   case CORE_ARRAY_INDEX:
   case CORE_ARRAY_LAST_INDEX:
+    ZX_ONLY_METHODS(CORE_ARRAY_INCLUDES, CORE_ARRAY_LAST_INDEX);
     *out = array_search(r, shared, value, args, n);
     return 1;
   case CORE_ARRAY_WITH: {
+    ZX_ONLY_METHOD(CORE_ARRAY_WITH);
     ZxValue item = view_value(view, n > 1 ? args[1] : zx_void());
     *out = view_replaced(r, view, item,
                          n && args[0].type == ZX_NUMBER ? args[0].number : 0, length);
     return 1;
   }
   case CORE_ARRAY_FILL: {
+    ZX_ONLY_METHOD(CORE_ARRAY_FILL);
     ZxValue item = view_value(view, n ? args[0] : zx_void());
     if (!refresh_view(view)) {
       property_error(r, "out-of-bounds typed array");
@@ -1366,6 +1392,7 @@ static int view_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
     return 1;
   }
   case CORE_ARRAY_COPY_WITHIN: {
+    ZX_ONLY_METHOD(CORE_ARRAY_COPY_WITHIN);
     size_t to = array_position(args, n, 0, 0, length);
     size_t start = array_position(args, n, 1, 0, length);
     size_t end = array_position(args, n, 2, length, length);
@@ -1375,14 +1402,17 @@ static int view_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
     return 1;
   }
   case CORE_ARRAY_TO_REVERSED:
+    ZX_ONLY_METHOD(CORE_ARRAY_TO_REVERSED);
     *out = allocate_view(r, view->kind, length);
     view_reverse(view, as_view(*out));
     return 1;
   case CORE_ARRAY_REVERSE:
+    ZX_ONLY_METHOD(CORE_ARRAY_REVERSE);
     view_reverse(view, view);
     return 1;
   case CORE_ARRAY_SORT:
   case CORE_ARRAY_TO_SORTED: {
+    ZX_ONLY_IF(ZX_USES_METHOD(CORE_ARRAY_SORT) || ZX_USES_METHOD(CORE_ARRAY_TO_SORTED));
     ZxValue sorted =
         sort_array(r, view_snapshot(r, view), n ? args[0] : zx_void(), true, true);
     if (shared == CORE_ARRAY_TO_SORTED) {
@@ -1400,21 +1430,25 @@ static int view_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
     return 1;
   }
   case CORE_ARRAY_JOIN:
+    ZX_ONLY_METHOD(CORE_ARRAY_JOIN);
     if (n && args[0].type != ZX_STRING && args[0].type != ZX_VOID) {
       return 0;
     }
     *out = array_join(r, value, n ? args[0] : zx_void());
     return 1;
   case CORE_ARRAY_TEXT:
+    ZX_ONLY_METHOD(CORE_ARRAY_TEXT);
     *out = array_text(r, value);
     return 1;
   case CORE_VIEW_SET:
+    ZX_ONLY_METHOD(CORE_VIEW_SET);
     *out = zx_void();
     return view_set(r, view, args, n);
   case CORE_VIEW_BASE64:
   case CORE_VIEW_HEX:
   case CORE_VIEW_FROM_BASE64:
   case CORE_VIEW_FROM_HEX:
+    ZX_ONLY_METHODS(CORE_VIEW_BASE64, CORE_VIEW_FROM_HEX);
     if (view->kind != ZX_TA_U8) {
       property_error(r, "expected a Uint8Array");
     }
@@ -1426,6 +1460,7 @@ static int view_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
     if (shared < CORE_ARRAY_FIND || shared > CORE_ARRAY_REDUCE_RIGHT) {
       return 0;
     }
+    ZX_ONLY_METHODS(CORE_ARRAY_FIND, CORE_ARRAY_REDUCE_RIGHT);
     *out = visit_array(r, shared, value, args, n);
     if (shared == CORE_ARRAY_FILTER) {
       ZxValue live[] = {*out, zx_void()};

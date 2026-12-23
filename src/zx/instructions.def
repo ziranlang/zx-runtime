@@ -64,7 +64,7 @@ ZX_INSTRUCTION(SET, 23, 3, {
     zx_set(r, object, key, R(a[2]));
   }
 })
-ZX_INSTRUCTION(BUILTIN, 24, 2, R(a[0]) = zx_builtin(r, a[1]);)
+ZX_INSTRUCTION(BUILTIN, 24, 2, R(a[0]) = (zx_builtin)(r, a[1]);)
 ZX_INSTRUCTION(METHOD, 25, -3, {
   ZX_VALUES(values, R, 3, 1);
   R(a[0]) = zx_method(r, R(a[1]), S(a[2]), values, ZX_COUNT(values));

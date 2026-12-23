@@ -63,7 +63,7 @@ static ZxValue iterator_open(ZxRuntime *r, ZxValue value, int require_iterable) 
   }
   ZxRoots roots = {r->roots, &value, 1};
   r->roots = &roots;
-  ZxValue open = zx_get(r, value, well_known_key(r, "iterator"));
+  ZxValue open = well_known_get(r, value, "iterator");
   if (open.type == ZX_VOID && !image_parent(r, kind_of(r, value)) &&
       own_items(r, &value)) {
     /* Without a parent no name says how to walk the value, so it gives its items. */

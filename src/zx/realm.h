@@ -22,7 +22,8 @@ static ZxValue initialize_realm(ZxRuntime *r, ZxValue *snapshot) {
     if (proto.type == ZX_NULL) {
       continue;
     }
-    ZxValue ctor = zx_builtin(r, constructors[i].id);
+    ZX_MAKES_ANY_BUILTIN();
+    ZxValue ctor = (zx_builtin)(r, constructors[i].id);
     ZxValue fields = function_fields(r, ctor, 1);
     builtin_field(r, fields, "prototype", proto, 0);
     builtin_field(r, global, label, ctor, method);

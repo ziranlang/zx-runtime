@@ -46,6 +46,17 @@ _Noreturn void zx_error(const char *fmt, ...) {
   zx_exit(1);
 }
 
+#ifdef ZX_PARTS
+/* The tool puts this call in place of the code it cuts out. No program catches it. */
+__attribute__((export_name("zx_part_missing"))) _Noreturn void
+zx_part_missing(unsigned part) {
+  char message[64];
+  snprintf(message, sizeof message, "this engine was made without part %x", part);
+  zx_report_error(message);
+  zx_exit(1);
+}
+#endif
+
 static void *allocate(size_t n) {
   void *p = calloc(n ? n : 1, 1);
   if (!p) {
@@ -887,7 +898,7 @@ static long local_offset(double seconds, const struct tm *local) {
 #endif
 }
 
-ZxValue zx_builtin(ZxRuntime *r, unsigned id) {
+ZxValue(zx_builtin)(ZxRuntime *r, unsigned id) {
   if (!zx_wire_builtin_valid(id)) {
     zx_error("invalid builtin");
   }
@@ -1897,6 +1908,7 @@ ZxValue zx_binary_plain(ZxRuntime *r, unsigned op, ZxValue a, ZxValue b) {
       return zx_number(zx_number_remainder(x, y));
     }
     if (op == 5) {
+      ZX_ONLY_WITH(ZX_PART_POWER);
       return zx_number(ziran_scalar(ZIRAN_POW, x, y));
     }
     if (op >= 12 && op <= 17) {
@@ -2594,6 +2606,7 @@ ZxValue zx_string_units(ZxRuntime *r, ZxValue text, double first, double limit) 
 static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
   if (id == ZX_BUILTIN_FROM_CHAR_CODE && n == 1 && args[0].type == ZX_NUMBER &&
       args[0].number >= 0 && args[0].number <= UINT16_MAX) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_FROM_CHAR_CODE);
     uint16_t unit = (uint16_t)args[0].number;
     return string_span(r, &unit, 1);
   }
@@ -2603,9 +2616,11 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     switch (id) {
 
     case ZX_BUILTIN_SAME_VALUE:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_SAME_VALUE);
       return zx_number(n == 2 && storage_equal(args[0], args[1]));
 
     case ZX_BUILTIN_BYTES_OF: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_BYTES_OF);
       if (!n || args[0].type != ZX_ARRAY) {
         zx_error("a byte string requires an array of byte values");
       }
@@ -2623,11 +2638,13 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return result;
     }
     case ZX_BUILTIN_INVOKE_VALUES:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_INVOKE_VALUES);
       if (n != 2 || args[1].type != ZX_ARRAY) {
         zx_error("a dynamic call requires a function and an argument array");
       }
       return zx_call_values(r, args[0], args[1].heap->items, args[1].heap->length);
     case ZX_BUILTIN_VALUE_ID: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_VALUE_ID);
       int identified =
           n && (args[0].type == ZX_ARRAY || args[0].type == ZX_OBJECT ||
                 args[0].type == ZX_FUNCTION || args[0].type == ZX_USERDATA ||
@@ -2636,15 +2653,18 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
                                   : 0.0);
     }
     case ZX_BUILTIN_IS_CLOSURE:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_IS_CLOSURE);
       return zx_number(n && args[0].type == ZX_FUNCTION &&
                        args[0].heap->builtin == ZX_HEAP_CLOSURE);
     case ZX_BUILTIN_CALL_WITH_RECEIVER:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_CALL_WITH_RECEIVER);
       if (n != 3 || args[2].type != ZX_ARRAY) {
         zx_error("a receiver call requires a function, a receiver and arguments");
       }
       return zx_call_receiver(r, args[0], args[1], args[2].heap->items,
                               args[2].heap->length);
     case ZX_BUILTIN_PARAMETER_TYPE: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_PARAMETER_TYPE);
       if (n != 2 || args[0].type != ZX_FUNCTION ||
           args[0].heap->builtin != ZX_HEAP_CLOSURE || args[1].type != ZX_NUMBER) {
         return zx_number(0);
@@ -2657,6 +2677,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return zx_number(f->parameters[index]);
     }
     case ZX_BUILTIN_RESULT_TYPE:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_RESULT_TYPE);
       if (n != 1) {
         zx_error("a result type requires one value");
       }
@@ -2665,26 +2686,32 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
                            ? r->program.functions[args[0].heap->function].result
                            : -1);
     case ZX_BUILTIN_VALUE_TYPE:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_VALUE_TYPE);
       return zx_number(n ? (double)args[0].type : 0.0);
 
     case ZX_BUILTIN_IS_BYTES:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_IS_BYTES);
       return zx_number(n && args[0].type == ZX_STRING &&
                        args[0].heap->builtin == ZX_HEAP_BYTES);
 
     case ZX_BUILTIN_USERDATA_STATE:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_USERDATA_STATE);
       return n && args[0].type == ZX_USERDATA &&
                      args[0].heap->items[0].type == ZX_OBJECT
                  ? args[0].heap->items[0]
                  : zx_void();
     case ZX_BUILTIN_IS_ACCESSOR:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_IS_ACCESSOR);
       return zx_number(n && args[0].type == ZX_USERDATA &&
                        args[0].heap->builtin == ZX_USERDATA_ACCESSOR);
 
     case ZX_BUILTIN_USERDATA_CLASS:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_USERDATA_CLASS);
       return n && args[0].type == ZX_USERDATA
                  ? zx_utf8(r, args[0].heap->userdata_class->name)
                  : zx_void();
     case ZX_BUILTIN_LENGTH_OF: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_LENGTH_OF);
       if (n == 1 && args[0].type == ZX_STRING) {
         return zx_number((double)args[0].heap->length);
       }
@@ -2698,6 +2725,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return zx_number((double)view->length);
     }
     case ZX_BUILTIN_UNIT_AT: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_UNIT_AT);
       if (n != 2 || args[0].type != ZX_STRING || args[1].type != ZX_NUMBER) {
         zx_error("a code unit requires a string and an index");
       }
@@ -2707,6 +2735,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
                            : NAN);
     }
     case ZX_BUILTIN_UNITS: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_UNITS);
       if (n != 3 || args[0].type != ZX_STRING || args[1].type != ZX_NUMBER ||
           args[2].type != ZX_NUMBER) {
         zx_error("a run of code units requires a string, a start and a count");
@@ -2714,11 +2743,13 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return zx_string_units(r, args[0], args[1].number, args[2].number);
     }
     case ZX_BUILTIN_JOIN:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_JOIN);
       if (n != 2) {
         zx_error("joining requires two strings");
       }
       return zx_join_strings(r, args[0], args[1]);
     case ZX_BUILTIN_UNIT_STRING: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_UNIT_STRING);
       if (n != 1 || args[0].type != ZX_NUMBER || !(args[0].number >= 0) ||
           args[0].number > 0xffff || trunc(args[0].number) != args[0].number) {
         zx_error("a code unit string requires a unit from 0 through 65535");
@@ -2728,6 +2759,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return unit;
     }
     case ZX_BUILTIN_ITEMS_APPEND: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_ITEMS_APPEND);
       if (n != 2) {
         zx_error("appending requires an array and a value");
       }
@@ -2740,6 +2772,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return zx_number((double)items->length);
     }
     case ZX_BUILTIN_ITEMS_SPLICE: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_ITEMS_SPLICE);
       if (n != 4 || args[1].type != ZX_NUMBER || args[2].type != ZX_NUMBER ||
           (args[3].type != ZX_VOID && args[3].type != ZX_ARRAY)) {
         zx_error("a splice requires an array, a start, a count and inserted items");
@@ -2778,6 +2811,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return result;
     }
     case ZX_BUILTIN_ITEMS_RANGE: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_ITEMS_RANGE);
       if (n != 3 || args[1].type != ZX_NUMBER || args[2].type != ZX_NUMBER) {
         zx_error("an item range requires an array, a start and a count");
       }
@@ -2791,6 +2825,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return range;
     }
     case ZX_BUILTIN_ITEMS_FIND: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_ITEMS_FIND);
       if (n != 3 || args[2].type != ZX_NUMBER) {
         zx_error("an item search requires an array, a value and a start");
       }
@@ -2804,6 +2839,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return zx_number(-1);
     }
     case ZX_BUILTIN_UNITS_FIND:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_UNITS_FIND);
       if (n != 4 || args[0].type != ZX_STRING || args[1].type != ZX_STRING ||
           args[2].type != ZX_NUMBER || args[3].type != ZX_NUMBER ||
           (args[3].number != 0 && args[3].number != 1)) {
@@ -2812,11 +2848,13 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return zx_number(
           units_find(args[0], args[1], args[2].number, args[3].number == 1));
     case ZX_BUILTIN_TEXT_HASH:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_TEXT_HASH);
       if (n != 1 || args[0].type != ZX_STRING) {
         zx_error("a text hash requires a string");
       }
       return zx_number(text_hash(args[0]));
     case ZX_BUILTIN_TABLE_CHANGES:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_TABLE_CHANGES);
       return table_changes(args, n);
     case ZX_BUILTIN_PROPERTY_GET:
     case ZX_BUILTIN_PROPERTY_SET:
@@ -2829,36 +2867,45 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     case ZX_BUILTIN_CALL_THIS:
     case ZX_BUILTIN_CONSTRUCT:
     case ZX_BUILTIN_IS_CONSTRUCTOR:
+      ZX_ONLY_BUILTINS(ZX_BUILTIN_PROPERTY_GET, ZX_BUILTIN_IS_CONSTRUCTOR);
       return reflection_builtin(r, id, args, n);
     case ZX_BUILTIN_EXOTIC_NEW:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_EXOTIC_NEW);
       return exotic_new(r, args, n);
     case ZX_BUILTIN_RECEIVER_FUNCTION:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_RECEIVER_FUNCTION);
       return receiver_function(r, args, n);
     case ZX_BUILTIN_EXOTIC_STATE:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_EXOTIC_STATE);
       if (n != 1) {
         zx_error("a delegating object's state takes one value");
       }
       return exotic_state(args[0]);
     case ZX_BUILTIN_STATE_SET:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_STATE_SET);
       return state_set(r, args, n);
     case ZX_BUILTIN_STATE_GET:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_STATE_GET);
       if (n != 2) {
         zx_error("a hidden state takes a value and a key");
       }
       return state_get(args[0], args[1]);
     case ZX_BUILTIN_STATE_NAME: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_STATE_NAME);
       if (n != 1) {
         zx_error("STATE_NAME takes one value");
       }
       return state_name(args[0]);
     }
     case ZX_BUILTIN_EXOTIC_REVOKE:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_EXOTIC_REVOKE);
       if (n != 1) {
         zx_error("revoking a delegating object takes one value");
       }
       exotic_revoke(args[0]);
       return zx_void();
     case ZX_BUILTIN_OWN_KEYS: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_OWN_KEYS);
       if (n != 1 || args[0].type != ZX_OBJECT || is_exotic(args[0])) {
         zx_error("own keys require a record");
       }
@@ -2867,6 +2914,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return zx_object_names(r, args[0], 0);
     }
     case ZX_BUILTIN_HANDLE_CALL: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_HANDLE_CALL);
       if (n != 2 || args[0].type != ZX_FUNCTION || args[1].type != ZX_FUNCTION) {
         zx_error("HandledCallArgumentError: expected a body and a handler function");
       }
@@ -2886,16 +2934,19 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     case ZX_BUILTIN_SET_CAPTURE:
     case ZX_BUILTIN_FRAME_LOCAL:
     case ZX_BUILTIN_SET_FRAME_LOCAL:
+      ZX_ONLY_BUILTINS(ZX_BUILTIN_FRAME_AT, ZX_BUILTIN_SET_FRAME_LOCAL);
       return code_reflection_builtin(r, id, args, n);
     case ZX_BUILTIN_GC_COLLECT:
     case ZX_BUILTIN_GC_COUNT:
     case ZX_BUILTIN_GC_AUTOMATIC:
+      ZX_ONLY_BUILTINS(ZX_BUILTIN_GC_COLLECT, ZX_BUILTIN_GC_AUTOMATIC);
       return collector_builtin(r, id, args, n);
     case ZX_BUILTIN_FIBER_NEW:
     case ZX_BUILTIN_FIBER_RESUME:
     case ZX_BUILTIN_FIBER_YIELD:
     case ZX_BUILTIN_FIBER_STATE:
     case ZX_BUILTIN_FIBER_CURRENT:
+      ZX_ONLY_BUILTINS(ZX_BUILTIN_FIBER_NEW, ZX_BUILTIN_FIBER_CURRENT);
       return fiber_builtin(r, id, args, n);
     case ZX_BUILTIN_AWAITABLE_NEW:
     case ZX_BUILTIN_AWAITABLE_SETTLE:
@@ -2903,27 +2954,33 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     case ZX_BUILTIN_AWAITABLE_PARENT:
     case ZX_BUILTIN_JOB_ENQUEUE:
     case ZX_BUILTIN_TASK_FINISH:
+      ZX_ONLY_BUILTINS(ZX_BUILTIN_AWAITABLE_NEW, ZX_BUILTIN_TASK_FINISH);
       return awaitable_builtin(r, id, args, n);
     case ZX_BUILTIN_BOXED_VALUE:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_BOXED_VALUE);
       if (n != 1 || args[0].type != ZX_OBJECT || !args[0].heap->data ||
           ((ObjectIndex *)args[0].heap->data)->boxed.type == ZX_VOID) {
         zx_error("BOXED_VALUE takes an object that wraps a plain value");
       }
       return ((ObjectIndex *)args[0].heap->data)->boxed;
     case ZX_BUILTIN_KEY_DESCRIPTION:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_KEY_DESCRIPTION);
       if (n != 1 || !zx_is_symbol(args[0])) {
         zx_error("KEY_DESCRIPTION takes a unique key");
       }
       return symbol_data(args[0])->description;
     case ZX_BUILTIN_LOCALE:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_LOCALE);
       return locale_call(r, args, n);
     case ZX_BUILTIN_ERROR_TEXT:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_ERROR_TEXT);
       if (n != 1 || args[0].type != ZX_FUNCTION) {
         zx_error("ERROR_TEXT takes a function");
       }
       zx_error_text_add(r, args[0]);
       return zx_void();
     case ZX_BUILTIN_DIGITS: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_DIGITS);
       double radix = n == 2 && args[1].type == ZX_NUMBER ? args[1].number : 0;
       if (n != 2 || !big_data(args[0]) || radix != trunc(radix) || radix < 2 ||
           radix > 36) {
@@ -2932,6 +2989,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return big_text(r, big_data(args[0]), (unsigned)radix);
     }
     case ZX_BUILTIN_BIND: {
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_BIND);
       if (n != 3 || args[0].type != ZX_FUNCTION || args[2].type != ZX_ARRAY) {
         zx_error("BIND takes a function, a receiver and an array");
       }
@@ -2940,23 +2998,30 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return zx_native_closure(r, call_bound_function, captures, 3);
     }
     case ZX_BUILTIN_PATTERN_COMPILE:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_PATTERN_COMPILE);
       return zx_pattern_compile(r, args, n);
     case ZX_BUILTIN_PATTERN_MATCH:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_PATTERN_MATCH);
       return zx_pattern_match(r, args, n);
     case ZX_BUILTIN_METHOD_DEFINE:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_METHOD_DEFINE);
       return method_define(r, args, n);
     case ZX_BUILTIN_INSTANCE:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_INSTANCE);
       return instance_new(r, args, n);
     case ZX_BUILTIN_METHODS:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_METHODS);
       return methods_of(r, args, n);
     default:
       zx_error("invalid value builtin");
     }
   }
   if (id == ZX_BUILTIN_STRING_RAW) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_STRING_RAW);
     return string_raw(r, args, n);
   }
   if (id == ZX_BUILTIN_TEMPLATE_OBJECT) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_TEMPLATE_OBJECT);
     if (n != 2 || args[0].type != ZX_ARRAY || args[1].type != ZX_ARRAY ||
         args[0].heap->length != args[1].heap->length) {
       zx_error("invalid template literal arrays");
@@ -2966,27 +3031,37 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return args[0];
   }
   if (id == ZX_BUILTIN_ATOMICS) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_ATOMICS);
     return atomics_namespace(r);
   }
 #ifndef ZX_NO_ASYNC
   if (id == ZX_BUILTIN_DYNAMIC_IMPORT) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_DYNAMIC_IMPORT);
     return import_call(r, args, n);
   }
 #endif
   if (id == ZX_BUILTIN_CREATE_REALM) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_CREATE_REALM);
     return create_realm(r);
   }
   if (id >= ZX_BUILTIN_OBJECT && id <= ZX_BUILTIN_DELETE) {
+    ZX_ONLY_BUILTINS(ZX_BUILTIN_OBJECT, ZX_BUILTIN_DELETE);
     return reflection_builtin(r, id, args, n);
   }
   if (id == ZX_BUILTIN_FOR_IN_KEYS || id == ZX_BUILTIN_OBJECT_VALUES ||
       id == ZX_BUILTIN_OBJECT_ENTRIES || id == ZX_BUILTIN_OBJECT_ASSIGN) {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_FOR_IN_KEYS) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_OBJECT_VALUES) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_OBJECT_ENTRIES) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_OBJECT_ASSIGN));
     return object_builtin(r, id, args, n);
   }
   if (id == ZX_BUILTIN_ITERATOR_OPEN) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_ITERATOR_OPEN);
     return iterator_open(r, n ? args[0] : zx_void(), 0).heap->items[0];
   }
   if (id == ZX_BUILTIN_JSX_BINDING) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_JSX_BINDING);
     if (n != 2 || args[0].type != ZX_FUNCTION) {
       zx_error("invalid JSX binding");
     }
@@ -2994,18 +3069,22 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_native_closure(r, read_jsx_binding, state, 3);
   }
   if (id >= ZX_BUILTIN_SYMBOL && id <= ZX_BUILTIN_WELL_KNOWN_SYMBOL) {
+    ZX_ONLY_BUILTINS(ZX_BUILTIN_SYMBOL, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
     return symbol_builtin(r, id, args, n);
   }
   if (ZX_ERROR_CONSTRUCTOR(id)) {
+    ZX_ONLY_BUILTINS(ZX_BUILTIN_ERROR, ZX_BUILTIN_SUPPRESSED_ERROR);
     return error_new(r, id, args, n);
   }
   if (id == ZX_BUILTIN_IS_ERROR) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_IS_ERROR);
     int kind = n ? error_kind(args[0]) : 0;
     int target =
         n > 1 && args[1].type == ZX_FUNCTION ? args[1].heap->builtin : ZX_BUILTIN_ERROR;
     return zx_boolean(kind && (target == ZX_BUILTIN_ERROR || kind == target));
   }
   if (id == ZX_BUILTIN_PRIVATE_RECEIVER) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_PRIVATE_RECEIVER);
     if (n != 1) {
       zx_error("private initialization requires a receiver");
     }
@@ -3021,6 +3100,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_void();
   }
   if (id == ZX_BUILTIN_GET_PROTOTYPE_OF) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_GET_PROTOTYPE_OF);
     ZxValue target = n ? args[0] : zx_void();
     if (target.type == ZX_VOID || target.type == ZX_NULL) {
       property_error(r, "cannot get the prototype of null or undefined");
@@ -3032,16 +3112,20 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   }
   if (id == ZX_BUILTIN_PROTOTYPE && (n == 3 || n == 4) &&
       named(args[0], "ShadowRealm")) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_PROTOTYPE);
+    ZX_ONLY_WITH(ZX_PART_REALM);
     return shadow_link(r, args[1], args[2], n == 4 ? args[3] : zx_void());
   }
   if (id == ZX_BUILTIN_PROTOTYPE && (n == 2 || n == 3) &&
       named(args[0], "PropertyKey")) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_PROTOTYPE);
     if (n == 3 && (args[2].type == ZX_NULL || args[2].type == ZX_VOID)) {
       property_error(r, "cannot convert null or undefined to object");
     }
     return property_key(r, args[1]);
   }
   if (id == ZX_BUILTIN_PROTOTYPE && n == 2 && named(args[0], "ClassPrototype")) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_PROTOTYPE);
     if (args[1].type == ZX_NULL) {
       return args[1];
     }
@@ -3055,17 +3139,21 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return prototype;
   }
   if (id == ZX_BUILTIN_PROTOTYPE && n == 1 && args[0].type == ZX_STRING) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_PROTOTYPE);
     return named_prototype(r, args[0]);
   }
   if (id == ZX_BUILTIN_PROTOTYPE && n == 1 && args[0].type == ZX_NUMBER) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_PROTOTYPE);
     int kind =
         args[0].number >= 0 && args[0].number <= INT16_MAX ? (int)args[0].number : 0;
     return image_parent(r, kind) ? parent_make(r, kind) : zx_null();
   }
   if (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) {
+    ZX_ONLY_BUILTINS(ZX_BUILTIN_MAP, ZX_BUILTIN_FINALIZATION_REGISTRY);
     property_error(r, "collection constructor requires new");
   }
   if (id == ZX_BUILTIN_ARRAY && n == 1 && args[0].type == ZX_NUMBER) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_ARRAY);
     size_t length = checked_array_length(r, args[0]);
     if (length > 1048576) {
       ZxValue result = zx_array(r, NULL, 0);
@@ -3079,12 +3167,16 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return result;
   }
   if (id == ZX_BUILTIN_ARRAY_OF || id == ZX_BUILTIN_ARRAY) {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_ARRAY_OF) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_ARRAY));
     return zx_array(r, args, n);
   }
   if (id == ZX_BUILTIN_ARRAY_FROM) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_ARRAY_FROM);
     return array_from(r, args, n);
   }
   if (id == ZX_BUILTIN_PROTECT) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_PROTECT);
     if (!n || args[0].type != ZX_FUNCTION) {
       zx_error("protected call requires a function");
     }
@@ -3096,13 +3188,20 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   if (id == ZX_BUILTIN_ASYNC_GET || id == ZX_BUILTIN_ASYNC_RUN ||
       id == ZX_BUILTIN_DELAY || id == ZX_BUILTIN_AWAITABLE_INFO ||
       id == ZX_BUILTIN_TASK_AWAITABLE) {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_ASYNC_GET) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_ASYNC_RUN) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_DELAY) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_AWAITABLE_INFO) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_TASK_AWAITABLE));
     return zx_promise_builtin(r, id, args, n);
   }
 #endif
   if (id == ZX_BUILTIN_NUMERIC_ARRAY) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_NUMERIC_ARRAY);
     return numeric_constructor(r, args, n);
   }
   if (id == ZX_BUILTIN_C_TERMINATE) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_C_TERMINATE);
     if (n != 2 || args[0].type != ZX_NUMBER || args[1].type != ZX_NUMBER ||
         !(args[0].number >= INT_MIN && args[0].number <= INT_MAX)) {
       zx_error("C termination requires an exit status and mode");
@@ -3120,6 +3219,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
 #endif
   }
   if (id == ZX_BUILTIN_C_ENVIRONMENT || id == ZX_BUILTIN_C_SYSTEM) {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_C_ENVIRONMENT) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_C_SYSTEM));
     if (n != 1 || (args[0].type != ZX_STRING &&
                    !(id == ZX_BUILTIN_C_SYSTEM && args[0].type == ZX_NULL))) {
       zx_error("invalid C environment or command argument");
@@ -3144,11 +3245,13 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
 #endif
   }
   if (id == ZX_BUILTIN_C_CLOCK) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_C_CLOCK);
     clock_t ticks = clock();
     return zx_number(
         ticks == (clock_t)-1 ? -1 : floor((double)ticks * 1e6 / CLOCKS_PER_SEC));
   }
   if (id == ZX_BUILTIN_C_STREAM) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_C_STREAM);
     if (n != 2 || args[0].type != ZX_NUMBER || args[1].type != ZX_NUMBER) {
       zx_error("C standard streams require a stream and byte");
     }
@@ -3182,6 +3285,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_number(fputc(byte, file));
   }
   if (id == ZX_BUILTIN_PRINT) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_PRINT);
     for (size_t i = 0; i < n; i++) {
       size_t length;
       char *s = zx_to_utf8_bytes(r, args[i], &length);
@@ -3210,6 +3314,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_void();
   }
   if (id == ZX_BUILTIN_SIGNAL) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_SIGNAL);
     if (n != 1) {
       zx_error("signal needs one argument");
     }
@@ -3217,16 +3322,21 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_object(r, &key, args, 1);
   }
   if (id >= ZX_BUILTIN_ENCODE_URI && id <= ZX_BUILTIN_DECODE_COMPONENT) {
+    ZX_ONLY_BUILTINS(ZX_BUILTIN_ENCODE_URI, ZX_BUILTIN_DECODE_COMPONENT);
     return uri_builtin(r, id, n ? args[0] : zx_void());
   }
   if (id == ZX_BUILTIN_BOOLEAN) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_BOOLEAN);
     return zx_boolean(n && zx_truth(args[0]));
   }
   if (id == ZX_BUILTIN_GLOBAL_NAN || id == ZX_BUILTIN_GLOBAL_FINITE) {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_GLOBAL_NAN) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_GLOBAL_FINITE));
     double x = n ? property_number(r, args[0]) : NAN;
     return zx_boolean(id == ZX_BUILTIN_GLOBAL_NAN ? isnan(x) : isfinite(x));
   }
   if (id == ZX_BUILTIN_FUNCTION_WRAP) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_FUNCTION_WRAP);
     if (n != 4 || args[0].type != ZX_FUNCTION ||
         args[0].heap->builtin != ZX_HEAP_CLOSURE || args[3].type != ZX_NUMBER ||
         r->program.functions[args[0].heap->function].arity <
@@ -3236,6 +3346,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_native_closure(r, call_wrapped_function, args, n);
   }
   if (id == ZX_BUILTIN_BOXED_IS) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_BOXED_IS);
     double kind = n == 2 && args[1].type == ZX_NUMBER ? args[1].number : 0;
     if (kind != 2 && kind != ZX_BUILTIN_NUMBER && kind != ZX_BUILTIN_BIGINT &&
         kind != ZX_BUILTIN_SYMBOL && kind != ZX_BUILTIN_BOOLEAN) {
@@ -3255,6 +3366,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
                                                                   : ZX_USERDATA));
   }
   if (id == ZX_BUILTIN_STRING) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_STRING);
     if (!n) {
       return zx_utf8(r, "");
     }
@@ -3265,6 +3377,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
                                  : zx_text(r, ordinary_primitive(r, args[0], 1));
   }
   if (id == ZX_BUILTIN_BIGINT) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_BIGINT);
     ZxValue value = n ? args[0] : zx_void();
     if (value.type == ZX_NUMBER &&
         (!isfinite(value.number) || trunc(value.number) != value.number)) {
@@ -3273,6 +3386,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return big_convert(r, value);
   }
   if (id == ZX_BUILTIN_BIGINT_AS_INT_N || id == ZX_BUILTIN_BIGINT_AS_UINT_N) {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_BIGINT_AS_INT_N) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_BIGINT_AS_UINT_N));
     if (n != 2 || args[0].type != ZX_NUMBER || args[0].number < 0 ||
         args[0].number > 9007199254740991.0 || !big_data(args[1])) {
       zx_error("an integer is cut to a number of bits");
@@ -3281,6 +3396,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
                         id == ZX_BUILTIN_BIGINT_AS_INT_N);
   }
   if (id == ZX_BUILTIN_NUMBER) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_NUMBER);
     ZxValue value = n ? ordinary_primitive(r, args[0], 0) : zx_number(0);
     const BigInt *integer = big_data(value);
     if (integer) {
@@ -3289,6 +3405,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_number(property_number(r, value));
   }
   if (id >= ZX_BUILTIN_IS_FINITE && id <= ZX_BUILTIN_IS_SAFE_INTEGER) {
+    ZX_ONLY_BUILTINS(ZX_BUILTIN_IS_FINITE, ZX_BUILTIN_IS_SAFE_INTEGER);
     if (!n || args[0].type != ZX_NUMBER) {
       return zx_boolean(0);
     }
@@ -3304,6 +3421,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
         (id == ZX_BUILTIN_IS_INTEGER || fabs(value) <= 9007199254740991.0));
   }
   if (id == ZX_BUILTIN_PARSE_INT || id == ZX_BUILTIN_PARSE_FLOAT) {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_PARSE_INT) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_PARSE_FLOAT));
     if (!n) {
       return zx_number(NAN);
     }
@@ -3316,6 +3435,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_parse_number(text, id == ZX_BUILTIN_PARSE_INT, radix);
   }
   if (id == ZX_BUILTIN_RANDOM) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_RANDOM);
     if (n) {
       zx_error("numeric primitive has invalid arity");
     }
@@ -3327,12 +3447,14 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_number((double)(bits >> 11) * 0x1p-53);
   }
   if (id == ZX_BUILTIN_TODAY) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_TODAY);
     if (n) {
       zx_error("today takes no arguments");
     }
     return zx_number(floor((r->now ? r->now(r->host) : (double)time(NULL)) / 86400));
   }
   if (id == ZX_BUILTIN_ELEMENT) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_ELEMENT);
     if (n != 3) {
       zx_error("invalid JSX call");
     }
@@ -3340,9 +3462,20 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_object(r, keys, args, 3);
   }
   if ((unsigned)id < sizeof numeric_operations && numeric_operations[id]) {
+    if (id <= ZX_BUILTIN_MAXIMUM) {
+      ZX_ONLY_BUILTINS(ZX_BUILTIN_FLOOR, ZX_BUILTIN_MAXIMUM);
+    } else if (id <= ZX_BUILTIN_COS) {
+      ZX_ONLY_BUILTINS(ZX_BUILTIN_SIN, ZX_BUILTIN_COS);
+    } else if (id <= ZX_BUILTIN_HYPOT) {
+      ZX_ONLY_BUILTINS(ZX_BUILTIN_TAN, ZX_BUILTIN_HYPOT);
+    } else {
+      ZX_ONLY_BUILTINS(ZX_BUILTIN_ACOSH, ZX_BUILTIN_IMUL);
+    }
     return zx_math(numeric_operations[id] - 1, args, n);
   }
   if (id == ZX_BUILTIN_READ_DATA || id == ZX_BUILTIN_WRITE_DATA) {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_READ_DATA) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_WRITE_DATA));
     if (n != 3 || args[0].type != ZX_STRING || args[1].type != ZX_STRING ||
         (args[2].type != ZX_STRING && args[2].type != ZX_NUMBER)) {
       zx_error("data access requires a namespace, key and scalar value");
@@ -3376,6 +3509,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return result;
   }
   if (id == ZX_BUILTIN_STYLESHEET) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_STYLESHEET);
     if (n != 1 || args[0].type != ZX_STRING) {
       zx_error("invalid stylesheet");
     }
@@ -3386,6 +3520,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_void();
   }
   if (id == ZX_BUILTIN_NOW) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_NOW);
     if (r->now) {
       return zx_number(floor(r->now(r->host) * 1000));
     }
@@ -3401,6 +3536,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   }
 
   if (id == ZX_BUILTIN_TYPE_NAME) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_TYPE_NAME);
     if (n != 1) {
       zx_error("typeof requires one value");
     }
@@ -3421,10 +3557,12 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_utf8(r, names[args[0].type]);
   }
   if (id == ZX_BUILTIN_IS_ARRAY) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_IS_ARRAY);
     ZxValue item = n ? args[0] : zx_void();
     return zx_boolean(is_array_object(r, item));
   }
   if (id == ZX_BUILTIN_OBJECT_KEYS) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_OBJECT_KEYS);
     if (n != 1) {
       zx_error("Object.keys requires one argument");
     }
@@ -3435,6 +3573,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
                                      : object_builtin(r, id, args, n);
   }
   if (id == ZX_BUILTIN_FROM_CHAR_CODE || id == ZX_BUILTIN_FROM_CODE_POINT) {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_FROM_CHAR_CODE) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_FROM_CODE_POINT));
     if (n > SIZE_MAX / 2) {
       zx_error("string size overflow");
     }
@@ -3467,6 +3607,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return result;
   }
   if (id == ZX_BUILTIN_LOCAL_TIME) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_LOCAL_TIME);
     if (!n || n > 2 || args[0].type != ZX_NUMBER) {
       zx_error("localTime requires a valid epoch timestamp in seconds");
     }
@@ -3506,6 +3647,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_object(r, keys, values, PARTS);
   }
   if (id == ZX_BUILTIN_RANDOM_ID) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_RANDOM_ID);
     if (n) {
       zx_error("randomId takes no arguments");
     }
@@ -3523,6 +3665,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_utf8(r, result);
   }
   if (id == ZX_BUILTIN_VIEWPORT) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_VIEWPORT);
     if (n) {
       zx_error("viewport takes no arguments");
     }
@@ -3532,6 +3675,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return r->viewport(r);
   }
   if (id == ZX_BUILTIN_BOUNDS) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_BOUNDS);
     if (n != 1 || args[0].type != ZX_STRING) {
       zx_error("bounds requires an element ID");
     }
@@ -3544,6 +3688,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return box;
   }
   if (id == ZX_BUILTIN_DROPPED) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_DROPPED);
     if (n) {
       zx_error("droppedFiles takes no arguments");
     }
@@ -3556,12 +3701,14 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_boolean(r->window_close && r->window_close(r, id == ZX_BUILTIN_CLOSE));
   }
   if (id == ZX_BUILTIN_MONITOR_BOUNDS) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_MONITOR_BOUNDS);
     if (n) {
       zx_error("monitorBounds takes no arguments");
     }
     return r->monitor_bounds ? r->monitor_bounds(r) : zx_void();
   }
   if (id == ZX_BUILTIN_WINDOW_BOUNDS) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_WINDOW_BOUNDS);
     if (n != 4) {
       zx_error("setWindowBounds requires x, y, width and height");
     }
@@ -3577,6 +3724,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
                                        (int)args[2].number, (int)args[3].number));
   }
   if (id == ZX_BUILTIN_FOCUS) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_FOCUS);
     if (n < 1 || n > 2 || args[0].type != ZX_STRING ||
         (n == 2 && args[1].type != ZX_NUMBER)) {
       zx_error("focus requires an element ID and optional caret");
@@ -3590,6 +3738,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_void();
   }
   if (id == ZX_BUILTIN_UI_CAPABILITIES) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_UI_CAPABILITIES);
     if (n) {
       zx_error("uiCapabilities takes no arguments");
     }
@@ -3600,6 +3749,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return zx_object(r, keys, values, 3);
   }
   if (id == ZX_BUILTIN_DOCUMENT) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_DOCUMENT);
     /* A DOM host replaces this binding when attached. Host-free programs
      * must be able to test for a document before touching document APIs. */
     return zx_void();
@@ -3609,6 +3759,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     zx_error("document access requires a DOM host");
   }
   if (id == ZX_BUILTIN_HOST_LOCALE) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_HOST_LOCALE);
     if (n) {
       zx_error("hostLocale takes no arguments");
     }
@@ -3883,6 +4034,7 @@ ZxValue zx_call_values(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) 
   }
 #endif
   if (fn.heap->builtin == ZX_VALUE_SERVICE) {
+    ZX_ONLY_OPERATION(ZX_OP_VALUE_SERVICE);
     if (n != 1) {
       zx_error("value service requires one request");
     }
@@ -3890,6 +4042,7 @@ ZxValue zx_call_values(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) 
                                  : zx_void();
   }
   if (fn.heap->builtin == ZX_BUILTIN_COUNT) {
+    ZX_ONLY_OPERATION(ZX_OP_SERVICE);
     if (n != 1 || args[0].type != ZX_STRING) {
       zx_error("service requires one string request");
     }
@@ -4670,7 +4823,7 @@ static ZxValue spread_open(ZxRuntime *r, ZxValue value) {
   }
   ZxRoots roots = {r->roots, &value, 1};
   r->roots = &roots;
-  ZxValue open = zx_get(r, value, well_known_key(r, "iterator"));
+  ZxValue open = well_known_get(r, value, "iterator");
   if ((open.type != ZX_VOID && open.type != ZX_NULL) ||
       read_field(r, value, "next").type != ZX_FUNCTION) {
     value = iterator_invoke(r, value, open);

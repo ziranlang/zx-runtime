@@ -556,7 +556,7 @@ static ZxValue object_tag(ZxRuntime *r, ZxValue target) {
                     : error_kind(target)           ? "Error"
                                                    : "Object";
   ZxValue obj = proxy_object(target) ? target : object_prototype(r, target);
-  ZxValue custom = zx_get(r, obj, well_known_key(r, "toStringTag"));
+  ZxValue custom = well_known_get(r, obj, "toStringTag");
   if (custom.type != ZX_STRING) {
     const ZxValue *state = object_state(target);
     custom = state ? state[STATE_NAME] : zx_utf8(r, tag);
@@ -570,7 +570,10 @@ static ZxValue object_tag(ZxRuntime *r, ZxValue target) {
  * prototype, and records find it through their parent from then on. */
 static ZxValue object_member(ZxRuntime *r, ZxValue obj, ZxValue key) {
   (void)obj;
-  return named(key, "constructor") ? zx_builtin(r, ZX_BUILTIN_OBJECT) : zx_void();
+  if (!named(key, "constructor")) {
+    return zx_void();
+  }
+  return zx_builtin(r, ZX_BUILTIN_OBJECT);
 }
 
 #include "exotic.h"
@@ -699,6 +702,7 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
   ZxValue target = n ? args[0] : zx_void(), arg = n > 1 ? args[1] : zx_void(),
           third = n > 2 ? args[2] : zx_void();
   if (id == ZX_BUILTIN_OBJECT) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_OBJECT);
     if (target.type == ZX_OBJECT || target.type == ZX_ARRAY ||
         target.type == ZX_FUNCTION ||
         (target.type == ZX_USERDATA && !zx_is_symbol(target) && !big_data(target))) {
@@ -757,8 +761,11 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
   switch (id) {
   case ZX_BUILTIN_OBJECT_DESCRIPTOR:
   case METHOD_DESCRIPTOR:
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_OBJECT_DESCRIPTOR) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_PROPERTY_GET) || ZX_EXISTS(ZX_PART_EXOTIC));
     return get_descriptor(r, target, property_key(r, arg));
   case ZX_BUILTIN_OBJECT_CREATE: {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_OBJECT_CREATE));
     ZxValue result = zx_object(r, NULL, NULL, 0);
     if (!set_parent(r, result, target)) {
       property_error(r, "invalid object prototype");
@@ -767,6 +774,9 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
   }
   case ZX_BUILTIN_OBJECT_DEFINE:
   case METHOD_DEFINE: {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_OBJECT_DEFINE) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_PROPERTY_DEFINE) ||
+               ZX_EXISTS(ZX_PART_EXOTIC));
     int ok = define_field(r, target, property_key(r, arg), third);
     if (reflect) {
       return zx_boolean(ok);
@@ -777,12 +787,16 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
     return target;
   }
   case ZX_BUILTIN_OBJECT_FREEZE:
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_OBJECT_FREEZE));
     if (!freeze(r, target)) {
       property_error(r, "cannot set object integrity level");
     }
     return target;
   case ZX_BUILTIN_OBJECT_PREVENT:
   case METHOD_PREVENT:
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_OBJECT_PREVENT) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_EXTENSIONS_PREVENT) ||
+               ZX_EXISTS(ZX_PART_EXOTIC));
     if (!prevent_extensions(r, target)) {
       if (reflect) {
         return zx_boolean(0);
@@ -792,11 +806,15 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
     return reflect ? zx_boolean(1) : target;
   case ZX_BUILTIN_OBJECT_EXTENSIBLE:
   case METHOD_EXTENSIBLE:
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_OBJECT_EXTENSIBLE) ||
+               ZX_EXISTS(ZX_PART_EXOTIC));
     return zx_boolean(extensible(r, target));
   case METHOD_PROTOTYPE:
     return object_prototype(r, target);
   case ZX_BUILTIN_OBJECT_SET_PROTOTYPE:
   case METHOD_SET_PROTOTYPE: {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_OBJECT_SET_PROTOTYPE) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_PARENT_SET) || ZX_EXISTS(ZX_PART_EXOTIC));
     if (!reflect && !proxy_object(target)) {
       if (target.type == ZX_NULL || target.type == ZX_VOID ||
           (arg.type != ZX_NULL && !proxy_object(arg))) {
@@ -814,6 +832,8 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
     return target;
   }
   case METHOD_GET: {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_PROPERTY_GET) || ZX_EXISTS(ZX_PART_VIEW) ||
+               ZX_EXISTS(ZX_PART_EXOTIC));
     ZxValue key = property_key(r, arg), receiver = n > 2 ? third : target;
     if (target.type == ZX_ARRAY) {
       return array_get_as(r, target, key, receiver);
@@ -850,6 +870,7 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
     return zx_get(r, target, key);
   }
   case METHOD_SET: {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_PROPERTY_SET) || ZX_EXISTS(ZX_PART_EXOTIC));
     ZxValue key = property_key(r, arg);
     if (as_view(target)) {
       return zx_boolean(record_write(r, target, key, third, n > 3 ? args[3] : target));
@@ -865,11 +886,16 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
     return zx_boolean(1);
   }
   case METHOD_HAS:
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_PROPERTY_HAS) || ZX_EXISTS(ZX_PART_EXOTIC));
     return zx_boolean(zx_has(r, target, arg));
   case METHOD_KEYS:
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_PROPERTY_KEYS) || ZX_EXISTS(ZX_PART_EXOTIC));
     return all_keys(r, target);
   case METHOD_DELETE:
   case ZX_BUILTIN_DELETE: {
+    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_DELETE) ||
+               ZX_USES_BUILTIN(ZX_BUILTIN_PROPERTY_DELETE) ||
+               ZX_EXISTS(ZX_PART_EXOTIC));
     ZxValue key = property_key(r, arg);
     NumericView *view = as_view(target);
     double numeric;
@@ -995,6 +1021,7 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
       ZxValue primitive = target.heap->builtin == ZX_BUILTIN_STRING && arg.heap->length
                               ? zx_text(r, ordinary_primitive(r, arg.heap->items[0], 1))
                               : zx_call(r, target, arg.heap->items, arg.heap->length);
+      ZX_MAKES_BUILTIN(ZX_BUILTIN_OBJECT);
       receiver = reflection_builtin(r, ZX_BUILTIN_OBJECT, &primitive, 1);
     }
     /* A host-backed Function and a standalone one use the same creation

@@ -57,7 +57,7 @@ static const char *zx_collection_name(int index) {
 }
 
 int zx_collection_kind(ZxValue value) {
-  if (value.type != ZX_USERDATA) {
+  if (!ZX_EXISTS(ZX_PART_TABLE) || value.type != ZX_USERDATA) {
     return 0;
   }
   uintptr_t offset =
@@ -71,6 +71,7 @@ ZxValue zx_collection_new(ZxRuntime *r, int kind) {
   if (kind < ZX_BUILTIN_MAP || kind > ZX_BUILTIN_FINALIZATION_REGISTRY) {
     zx_error("invalid collection kind");
   }
+  ZX_MAKES(ZX_PART_TABLE);
   Collection *c = allocate(sizeof *c);
   c->kind = kind;
   const ZxClass *cls = &collection_classes[kind - ZX_BUILTIN_MAP];

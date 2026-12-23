@@ -23,7 +23,7 @@ static ExoticData *exotic_data(ZxValue value) {
       value.heap->function_properties) {
     value = *value.heap->function_properties;
   }
-  return zx_userdata_data(value, &exotic_class);
+  return ZX_EXISTS(ZX_PART_EXOTIC) ? zx_userdata_data(value, &exotic_class) : NULL;
 }
 
 static int is_exotic(ZxValue value) {
@@ -106,6 +106,9 @@ static ZxValue exotic_new(ZxRuntime *r, const ZxValue *args, size_t n) {
   exotic->state = args[1];
   exotic->kind = (int)args[2].number;
   exotic->revoked = 0;
+  ZX_MAKES(ZX_PART_EXOTIC);
+  /* Its handler sees the symbols that the engine asks for. */
+  ZX_MAKES(ZX_PART_SYMBOL);
   ZxValue object = zx_userdata(r, &exotic_class, exotic,
                                zx_native_closure(r, exotic_access, NULL, 0));
   if (exotic->kind & EXOTIC_CALLABLE) {

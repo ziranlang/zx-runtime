@@ -568,7 +568,7 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
   return 1;
 }
 
-#ifndef ZX_TRACE_LLVM
+#if !defined ZX_LIVE_CODE && !defined ZX_TRACE_LLVM
 static int zx_step_plain(uint32_t op) {
   return op != STEP_ANY && op != STEP_GET && op != STEP_DIRECT && op != STEP_CALL &&
          op != STEP_METHOD && op != STEP_UNBOX &&
@@ -710,7 +710,9 @@ static inline int zx_steps_ripe(ZxSteps *plan) {
 static inline void zx_steps_turn(ZxRuntime *r, ZxSteps *plan) {
   if (zx_steps_ripe(plan)) {
 #ifdef ZX_LIVE_CODE
-    zx_live_busy(r, plan->function);
+    if (ZX_EXISTS(ZX_PART_LIVE)) {
+      zx_live_busy(r, plan->function);
+    }
 #else
     if (zx_steps_busy) {
       zx_steps_busy(r);
@@ -785,6 +787,7 @@ static __attribute__((noinline)) void zx_step_any(ZxRuntime *r, ZxFrame *active,
   switch (instruction->op) {
 #define ZX_INSTRUCTION(name, number, operands, ...)                                    \
   case number:                                                                         \
+    ZX_ONLY_OPERATION(number);                                                         \
     __VA_ARGS__ break;
 #include "instructions.def"
 #undef ZX_INSTRUCTION
@@ -889,7 +892,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
   ZxStep finished = {.op = STEP_RETURN};
 /* The host may finish the call from the start of the loop on. */
 #define TURN()                                                                         \
-  if (zx_steps_ripe(plan)) {                                                           \
+  if (ZX_EXISTS(ZX_PART_LIVE) && zx_steps_ripe(plan)) {                                \
     int result = zx_live_loop(r, frame, plan->function, s->b, args, argc);             \
     if (result >= 0) {                                                                 \
       finished.a = (uint32_t)result;                                                   \
@@ -1170,7 +1173,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
     case STEP_BUILTIN:
       SEEN()
       if (r->builtins[s->b].type != ZX_FUNCTION) {
-        zx_builtin(r, s->b);
+        (zx_builtin)(r, s->b);
       }
       zx_step_copy(regs + s->a, r->builtins + s->b);
       NEXT()
@@ -1182,7 +1185,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
       for (uint32_t i = 0; i < s->c; i++) {
         zx_step_copy(values + i, regs + from[i]);
       }
-      regs[s->a] = zx_call_values(r, zx_builtin(r, s->b), values, s->c);
+      regs[s->a] = zx_call_values(r, (zx_builtin)(r, s->b), values, s->c);
       NEXT()
     }
     case STEP_TYPE:
@@ -1439,6 +1442,7 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame frame, uint32_t pc, int repe
     switch (instruction->op) {
 #define ZX_INSTRUCTION(name, number, operands, ...)                                    \
   case number:                                                                         \
+    ZX_ONLY_OPERATION(number);                                                         \
     __VA_ARGS__ break;
 #include "instructions.def"
 #undef ZX_INSTRUCTION

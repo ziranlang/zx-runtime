@@ -68,6 +68,7 @@ static ZxValue error_new(ZxRuntime *r, int id, const ZxValue *args, size_t count
   r->roots = &roots;
   if (id == ZX_BUILTIN_AGGREGATE_ERROR) {
     ZxValue iterable = count ? args[0] : zx_void();
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_AGGREGATE_ERROR);
     live[1] = zx_call(r, zx_builtin(r, ZX_BUILTIN_ARRAY_FROM), &iterable, 1);
   }
   ZxValue result = live[0] = zx_object(r, NULL, NULL, 0);

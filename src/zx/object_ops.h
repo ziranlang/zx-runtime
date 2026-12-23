@@ -215,6 +215,7 @@ static ZxValue for_in_keys(ZxRuntime *r, ZxValue source) {
         put_array_index(r, live[2], live[2].heap->length, key);
       }
     }
+    ZX_MAKES_BUILTIN(ZX_BUILTIN_GET_PROTOTYPE_OF);
     live[0] = builtin_call(r, ZX_BUILTIN_GET_PROTOTYPE_OF, live, 1);
   }
   r->roots = roots.parent;
@@ -251,6 +252,7 @@ static ZxValue for_in_next(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t
         return result;
       }
     }
+    ZX_MAKES_BUILTIN(ZX_BUILTIN_GET_PROTOTYPE_OF);
     state[0] = builtin_call(r, ZX_BUILTIN_GET_PROTOTYPE_OF, state, 1);
     state[2] = zx_void();
   }
@@ -285,6 +287,7 @@ static ZxValue object_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t 
       property_error(r, "cannot assign to null or undefined");
     }
     if (!proxy_object(source)) {
+      ZX_MAKES_BUILTIN(ZX_BUILTIN_OBJECT);
       source = reflection_builtin(r, ZX_BUILTIN_OBJECT, args, 1);
     }
     ZxRoots target = {r->roots, &source, 1};

@@ -59,6 +59,9 @@ static const ZxClass buffer_class = {"ArrayBuffer", release_buffer, NULL};
 static const ZxClass shared_buffer_class = {"SharedArrayBuffer", release_buffer, NULL};
 
 static NumericBuffer *as_buffer(ZxValue v) {
+  if (!ZX_EXISTS(ZX_PART_VIEW)) {
+    return NULL;
+  }
   NumericBuffer *b = zx_userdata_data(v, &buffer_class);
   return b ? b : zx_userdata_data(v, &shared_buffer_class);
 }
@@ -81,6 +84,9 @@ static int refresh_view(NumericView *view) {
 static const ZxClass view_class = {"TypedArray", free, trace_view};
 
 static NumericView *as_view(ZxValue v) {
+  if (!ZX_EXISTS(ZX_PART_VIEW)) {
+    return NULL;
+  }
   NumericView *view = zx_userdata_data(v, &view_class);
   if (view) {
     refresh_view(view);
@@ -249,6 +255,9 @@ static void view_write(NumericView *view, size_t index, ZxValue value) {
  * The scalar helpers refresh the bounds, including after resize or detach. */
 static bool typed_number_element(ZxValue target, ZxValue key, ZxValue *value,
                                  bool store) {
+  if (!ZX_EXISTS(ZX_PART_VIEW)) {
+    return false;
+  }
   NumericView *view = zx_userdata_data(target, &view_class);
   size_t index;
   if (!view || view->kind == ZX_TA_BIG_I64 || view->kind == ZX_TA_BIG_U64 ||
@@ -300,7 +309,8 @@ static ZxValue buffer_get_as(ZxRuntime *r, ZxValue target, ZxValue key,
  * that never asked for a prototype needs only the table of methods. */
 static ZxValue view_member(ZxRuntime *r, ZxValue value, ZxValue key) {
   ZxValue values = zx_utf8(r, "values");
-  int iterator = zx_is_symbol(key) && equal(key, well_known_key(r, "iterator"));
+  int iterator = ZX_EXISTS(ZX_PART_SYMBOL) && zx_is_symbol(key) &&
+                 equal(key, well_known_key(r, "iterator"));
   if (iterator && !method_find(r, CORE_VIEW / CORE_KIND, values)) {
     /* Every view has an iterator, also where no code names its method. */
     method_register(r, CORE_VIEW + CORE_ARRAY_VALUES - CORE_ARRAY, values, 0,
@@ -379,6 +389,7 @@ static ZxValue view_access(ZxRuntime *r, ZxValue fn, const ZxValue *args,
 }
 
 static ZxValue buffer_object(ZxRuntime *r, NumericBuffer *data) {
+  ZX_MAKES(ZX_PART_VIEW);
   return zx_userdata(r, data->shareable ? &shared_buffer_class : &buffer_class, data,
                      zx_void());
 }
