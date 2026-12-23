@@ -704,7 +704,6 @@ void zx_object_delete(ZxRuntime *, ZxValue, ZxValue);
 ZxValue zx_binary(ZxRuntime *, unsigned, ZxValue, ZxValue);
 ZxValue zx_unary(ZxRuntime *, unsigned, ZxValue);
 int zx_truth(ZxValue);
-ZxValue zx_function_constructor(ZxRuntime *);
 ZxValue zx_call(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 ZxValue zx_call_direct(ZxRuntime *, uint32_t, const ZxValue *, size_t);
 ZxValue zx_direct_closure(ZxRuntime *, uint32_t);

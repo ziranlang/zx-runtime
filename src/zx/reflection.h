@@ -713,6 +713,13 @@ static ZxValue strict_operation(ZxRuntime *r, int id, const ZxValue *args, size_
                                                        : zx_number(zx_truth(result));
 }
 
+/* The parent that a new object around a plain value stores. The initializer of that
+ * parent can make one, which gets its own parent afterwards. */
+static ZxValue boxed_parent(ZxRuntime *r, ZxValue value) {
+  const ZxImageParent *parent = image_parent(r, kind_of(r, value));
+  return parent && parent->making ? zx_null() : object_prototype(r, value);
+}
+
 static ZxValue reflection_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
   if (id >= ZX_BUILTIN_PROPERTY_GET && id <= ZX_BUILTIN_IS_CONSTRUCTOR) {
     return strict_operation(r, id, args, n);
@@ -733,7 +740,7 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
     if (target.type != ZX_VOID && target.type != ZX_NULL) {
       ObjectIndex *info = object_info(r, result);
       info->boxed = target;
-      info->prototype = object_prototype(r, target);
+      info->prototype = boxed_parent(r, target);
       if (target.type == ZX_STRING) {
         builtin_field(r, result, "length", zx_number(target.heap->length), 0);
         for (size_t i = 0; i < target.heap->length; i++) {
@@ -1036,10 +1043,9 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
     }
     /* A host-backed Function and a standalone one use the same creation
      * rules. The original constructor is independent of property writes. */
-    ZxValue function_proto = known_prototype(r, PARENT_FUNCTION);
     int function_ctor = native_function_is(r, target, standalone_function) ||
-                        (function_proto.type == ZX_FUNCTION &&
-                         equal(function_proto.heap->items[0], target));
+                        (r->function_constructor &&
+                         native_function_is(r, target, r->function_constructor));
     ZxValue prototype = constructor_prototype(r, constructor);
     ZxValue realm =
         proxy_object(prototype) ? zx_void() : constructor_realm_target(r, constructor);
@@ -1205,6 +1211,24 @@ static ZxValue prototype_method(ZxRuntime *r, int setter) {
   return fn;
 }
 
+/* Remembers where the parent holds the method, so that a call finds it there. */
+static void method_place(ZxRuntime *r, ZxValue parent, ZxMethodEntry *entry) {
+  entry->prototypes = r->prototypes.heap;
+  entry->fields = parent.heap;
+  entry->slot = object_key(r, parent.heap, entry->name, NULL);
+}
+
+/* The parent that an image made for KIND can hold the methods of the runner. */
+static void methods_adopt(ZxRuntime *r, int kind, ZxValue parent) {
+  for (size_t i = 0; parent.type == ZX_OBJECT && i < r->method_capacity; i++) {
+    ZxMethodEntry *entry = &r->methods[i];
+    if (entry->name.type == ZX_STRING && method_owner(entry->core) == kind &&
+        own_field(r, parent, entry->name)) {
+      method_place(r, parent, entry);
+    }
+  }
+}
+
 /* The prototype of a kind of plain value or table carries the registered methods. */
 static void method_field(ZxRuntime *r, ZxValue proto, ZxMethodEntry *entry) {
   if (!own_field(r, proto, entry->name)) {
@@ -1229,9 +1253,7 @@ static void method_field(ZxRuntime *r, ZxValue proto, ZxMethodEntry *entry) {
     }
     put_field(r, proto, entry->name, fn);
     save_state(r, proto, entry->name, state);
-    entry->prototypes = r->prototypes.heap;
-    entry->fields = proto.heap;
-    entry->slot = object_key(r, proto.heap, entry->name, NULL);
+    method_place(r, proto, entry);
   }
 }
 
@@ -1245,8 +1267,10 @@ static void methods_publish(ZxRuntime *r, int owner, ZxValue proto) {
 }
 
 static void method_publish(ZxRuntime *r, ZxMethodEntry *entry) {
-  ZxValue proto = known_prototype(r, method_owner(entry->core));
-  if (image_parents(r)) {
+  int kind = method_owner(entry->core);
+  ZxValue proto = known_prototype(r, kind);
+  if (image_parents(r) &&
+      (proto.type == ZX_VOID || !parent_names(r, image_parent(r, kind), entry->name))) {
     return;
   }
   if (proto.type == ZX_ARRAY) {
@@ -1267,6 +1291,77 @@ static void list_methods(ZxRuntime *r, unsigned values, ZxValue proto) {
   methods_publish(r, method_owner(values), proto);
   put_field(r, proto, iterator, raw_field(r, proto, key));
   save_state(r, proto, iterator, (PropertyState){.flags = PROP_WRITE | PROP_CONFIG});
+}
+
+static void kind_function(ZxRuntime *r, ZxValue out, const char *name, ZxValue fn) {
+  ZxRoots roots = {r->roots, &fn, 1};
+  r->roots = &roots;
+  zx_array_push(r, out, zx_utf8(r, name));
+  zx_array_push(r, out, zx_number(0));
+  zx_array_push(r, out, fn);
+  r->roots = roots.parent;
+}
+
+static ZxValue view_static(ZxRuntime *r, ZxNative method, ZxValue operation,
+                           const char *name, int length) {
+  ZxValue fn = zx_native_closure(r, method, &operation, 1);
+  ZxValue fields = function_fields(r, fn, 1);
+  builtin_field(r, fields, "name", zx_utf8(r, name), PROP_CONFIG);
+  builtin_field(r, fields, "length", zx_number(length), PROP_CONFIG);
+  return fn;
+}
+
+/* The kind of a numeric array, or nothing for any other value. */
+static ZxValue view_kind(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
+  (void)r;
+  (void)fn;
+  const NumericView *view = n ? as_view(args[0]) : NULL;
+  return view ? zx_number(view->kind) : zx_void();
+}
+
+/* What reads and makes buffers and numeric arrays. */
+static void view_functions(ZxRuntime *r, int kind, ZxValue out) {
+  if (kind == PARENT_VIEW) {
+    initialize_typed_array_getters(r, out);
+    kind_function(r, out, "kind", zx_native_closure(r, view_kind, NULL, 0));
+    kind_function(r, out, "from",
+                  view_static(r, typed_static, zx_number(ZX_TA_FROM), "from", 1));
+    kind_function(r, out, "of",
+                  view_static(r, typed_static, zx_number(ZX_TA_OF), "of", 0));
+    return;
+  }
+  int view = kind - PARENT_VIEWS;
+  kind_function(r, out, "construct",
+                view_static(r, construct_numeric, zx_number(view), "construct", 0));
+  if (zx_buffer_or_data_view(view)) {
+    initialize_buffer_prototype(r, out, view);
+  } else if (view == ZX_TA_U8) {
+    kind_function(r, out, "fromBase64",
+                  view_static(r, typed_byte_decoder, zx_boolean(0), "fromBase64", 1));
+    kind_function(r, out, "fromHex",
+                  view_static(r, typed_byte_decoder, zx_boolean(1), "fromHex", 1));
+  }
+}
+
+/* The functions that only the runner has for a KIND: the two of its own iterators, the
+ * test for a function's objects, the host's compiler of source text, and what buffers
+ * and numeric arrays need. */
+static void kind_functions(ZxRuntime *r, int kind, ZxValue out) {
+  if (kind == PARENT_VIEW || (kind > PARENT_VIEWS && kind < PARENT_ERRORS)) {
+    view_functions(r, kind, out);
+  } else if (kind > PARENT_ITERATORS && kind <= PARENT_ITERATORS + ITER_SET) {
+    kind_function(r, out, "next", iterator_function_of(r, kind, 0));
+    kind_function(r, out, "open", iterator_function_of(r, kind, 1));
+  } else if (kind == PARENT_FUNCTION) {
+    kind_function(r, out, "inherits",
+                  zx_native_closure(r, function_has_instance, NULL, 0));
+    ZxValue document = r->builtins[ZX_BUILTIN_DOCUMENT];
+    if (r->function_constructor && document.type == ZX_FUNCTION &&
+        document.heap->builtin == ZX_HEAP_NATIVE) {
+      kind_function(r, out, "compile",
+                    zx_native_closure(r, r->function_constructor, &document, 1));
+    }
+  }
 }
 
 static void initialize_prototype(ZxRuntime *r, int kind, ZxValue proto) {
@@ -1377,15 +1472,11 @@ static void initialize_prototype(ZxRuntime *r, int kind, ZxValue proto) {
     define_species(r, fields);
     initialize_typed_array_getters(r, proto);
     list_methods(r, CORE_VIEW + CORE_ARRAY_VALUES - CORE_ARRAY, proto);
-    const char *const names[] = {"from", "of"};
-    for (int j = 0; j < 2; j++) {
-      ZxValue op = zx_number(j ? ZX_TA_OF : ZX_TA_FROM);
-      ZxValue fn = zx_native_closure(r, typed_static, &op, 1);
-      ZxValue props = function_fields(r, fn, 1);
-      builtin_field(r, props, "name", zx_utf8(r, names[j]), PROP_CONFIG);
-      builtin_field(r, props, "length", zx_number(!j), PROP_CONFIG);
-      builtin_field(r, fields, names[j], fn, method);
-    }
+    builtin_field(r, fields, "from",
+                  view_static(r, typed_static, zx_number(ZX_TA_FROM), "from", 1),
+                  method);
+    builtin_field(r, fields, "of",
+                  view_static(r, typed_static, zx_number(ZX_TA_OF), "of", 0), method);
     return;
   }
   if (kind > PARENT_VIEWS && kind < PARENT_ERRORS) {
@@ -1410,17 +1501,17 @@ static void initialize_prototype(ZxRuntime *r, int kind, ZxValue proto) {
       builtin_field(r, proto, "BYTES_PER_ELEMENT", width, 0);
       if (i == ZX_TA_U8) {
         methods_publish(r, kind, proto);
-        const char *const names[] = {"fromBase64", "fromHex"};
-        for (int j = 0; j < 2; j++) {
-          ZxValue hex = zx_boolean(j);
-          ZxValue fn = zx_native_closure(r, typed_byte_decoder, &hex, 1);
-          ZxValue props = function_fields(r, fn, 1);
-          builtin_field(r, props, "name", zx_utf8(r, names[j]), PROP_CONFIG);
-          builtin_field(r, props, "length", zx_number(1), PROP_CONFIG);
-          builtin_field(r, fields, names[j], fn, method);
-        }
+        builtin_field(
+            r, fields, "fromBase64",
+            view_static(r, typed_byte_decoder, zx_boolean(0), "fromBase64", 1), method);
+        builtin_field(r, fields, "fromHex",
+                      view_static(r, typed_byte_decoder, zx_boolean(1), "fromHex", 1),
+                      method);
       }
     } else {
+      ZxValue tag = well_known_key(r, "toStringTag");
+      put_field(r, proto, tag, zx_utf8(r, parent_name(kind)));
+      save_state(r, proto, tag, (PropertyState){.flags = PROP_CONFIG});
       initialize_buffer_prototype(r, proto, i);
     }
     return;

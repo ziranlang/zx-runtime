@@ -315,6 +315,15 @@ static ZxValue view_member(ZxRuntime *r, ZxValue value, ZxValue key) {
   if (own_field(r, fields, key)) {
     return read_record_as(r, fields, key, value);
   }
+  int kind = PARENT_VIEWS + as_view(value)->kind;
+  if (image_parents(r) &&
+      (value.heap->items[1].type != ZX_VOID || image_parent(r, kind))) {
+    ZxValue parent = value.heap->items[1];
+    parent = parent.type == ZX_VOID ? parent_search(r, kind, key) : parent;
+    ZxValue params[] = {parent, key, value};
+    return proxy_object(parent) ? object_operation(r, METHOD_GET, params, 3)
+                                : zx_void();
+  }
   key = iterator ? values : key;
   const ZxMethodEntry *entry = method_find(r, CORE_VIEW / CORE_KIND, key);
   if (entry && (entry->core < CORE_VIEW_BASE64 || as_view(value)->kind == ZX_TA_U8)) {
@@ -544,7 +553,10 @@ static ZxValue typed_byte_decoder(ZxRuntime *r, ZxValue fn, const ZxValue *args,
 
 static ZxValue numeric_prototype(ZxRuntime *, ZxValue, int);
 
-/* The closure describes the intrinsic, never the object it was read from.
+static void kind_function(ZxRuntime *, ZxValue, const char *, ZxValue);
+
+/* The closure describes the intrinsic, never the object it was read from. PROTO is the
+ * object that gets the member, or the list that METHODS gives.
  * A negative arity denotes an accessor. DataView operations also carry a scalar format.
  */
 static void define_numeric_member(ZxRuntime *r, ZxValue proto, int kind,
@@ -556,7 +568,9 @@ static void define_numeric_member(ZxRuntime *r, ZxValue proto, int kind,
   ZxValue label = arity >= 0 ? key : zx_join_strings(r, zx_utf8(r, "get "), key);
   builtin_field(r, fields, "name", label, PROP_CONFIG);
   builtin_field(r, fields, "length", zx_number(arity < 0 ? 0 : arity), PROP_CONFIG);
-  if (arity >= 0) {
+  if (proto.type == ZX_ARRAY) {
+    kind_function(r, proto, name, fn);
+  } else if (arity >= 0) {
     builtin_field(r, proto, name, fn, PROP_WRITE | PROP_CONFIG);
   } else {
     put_field(r, proto, key, zx_void());
@@ -583,9 +597,6 @@ static int buffer_or_data_view(ZxValue value) {
 }
 
 static void initialize_buffer_prototype(ZxRuntime *r, ZxValue proto, int kind) {
-  ZxValue tag = well_known_key(r, "toStringTag");
-  put_field(r, proto, tag, zx_utf8(r, zx_view_names[kind]));
-  save_state(r, proto, tag, (PropertyState){.flags = PROP_CONFIG});
   if (kind == ZX_TA_DATA_VIEW) {
     define_numeric_member(r, proto, kind, "buffer", -1, 0);
     define_numeric_member(r, proto, kind, "byteLength", -1, 0);

@@ -8,7 +8,7 @@
 - A host that translates functions while they run, as in a browser, can build the runner with `ZX_LIVE_CODE`: it hears of busy functions and can finish a call from a running loop on.
 - A new field of a record no longer searches the parents each time: making 300,000 objects of a class takes 26 ms instead of 47 in native code.
 - Calls of methods on instances of a class that the image names remember the method, and enter a function that takes its receiver directly: a million calls take 37 ms instead of 94.
-- `METHODS` gives the methods that an image registered for a kind of value.
+- `METHODS` gives the methods that an image registered for a kind of value and what only the runner has for iterators and functions. A parent made of them keeps calls as fast as before.
 - Native code can read and write the elements of every typed array of numbers directly; the native layout version is 3.
 - An image can name the parents of all its values, such as lists, texts and errors; the runner then adds none of its own.
 - Functions that keep running take about a fifth less time: the repeated form follows constants and copies, calls built-in functions directly and drops writes nobody reads.

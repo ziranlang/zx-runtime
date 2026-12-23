@@ -66,8 +66,19 @@ int main(void) {
   kind = zx_number(PARENT_TABLES + 2);
   methods = methods_of(&r, &kind, 1);
   assert(methods.heap->length == 3 && methods.heap->items[1].number == CORE_TABLE_GET);
-  kind = zx_number(PARENT_FUNCTION);
+  kind = zx_number(PARENT_BOOLEAN);
   assert(!methods_of(&r, &kind, 1).heap->length);
+
+  /* What only the runner has: walking a text, and the test for a function's objects. */
+  kind = zx_number(PARENT_ITERATORS + ITER_STRING);
+  methods = methods_of(&r, &kind, 1);
+  assert(methods.heap->length == 6 && equal(methods.heap->items[0], text("next")));
+  ZxValue walk = zx_call_receiver(&r, methods.heap->items[5], text("ab"), NULL, 0);
+  ZxValue first = zx_call_receiver(&r, methods.heap->items[2], walk, NULL, 0);
+  assert(equal(zx_get(&r, first, text("value")), text("a")));
+  kind = zx_number(PARENT_FUNCTION);
+  methods = methods_of(&r, &kind, 1);
+  assert(methods.heap->length == 3 && equal(methods.heap->items[0], text("inherits")));
   puts("PASS changes of shared parents");
   return 0;
 }

@@ -1,7 +1,10 @@
 /* The parents that an image names for whole kinds of values: ZX01's Parents table.
  * The initializer of a kind runs once per realm, when a key it names is searched or
  * the parent itself is asked for. */
-enum { PARENT_CLASSES = 128 };
+enum {
+  PARENT_CLASSES = 128,
+  PARENT_TYPE_ERROR = PARENT_ERRORS + ZX_BUILTIN_TYPE_ERROR - ZX_BUILTIN_ERROR
+};
 
 /* Kept out of its callers, which programs without named parents run often. */
 #define ZX_RARE __attribute__((noinline))
@@ -42,10 +45,14 @@ static int parent_names(ZxRuntime *r, const ZxImageParent *parent, ZxValue key) 
   return 0;
 }
 
+static ZxValue parent_fields(ZxRuntime *r, ZxValue parent, int create) {
+  return parent.type == ZX_ARRAY      ? array_fields(r, parent, create)
+         : parent.type == ZX_FUNCTION ? function_fields(r, parent, create)
+                                      : parent;
+}
+
 static void parent_check(ZxRuntime *r, const ZxImageParent *parent, ZxValue made) {
-  ZxValue fields = made.type == ZX_ARRAY      ? array_fields(r, made, 0)
-                   : made.type == ZX_FUNCTION ? function_fields(r, made, 0)
-                                              : made;
+  ZxValue fields = parent_fields(r, made, 0);
   for (size_t i = 0; fields.type == ZX_OBJECT && i < fields.heap->length; i++) {
     ZxValue key = fields.heap->keys[i];
     if (key.type == ZX_STRING && !parent_names(r, parent, key)) {
@@ -54,14 +61,14 @@ static void parent_check(ZxRuntime *r, const ZxImageParent *parent, ZxValue made
   }
 }
 
+static void methods_adopt(ZxRuntime *, int, ZxValue);
+
 static void parent_link(ZxRuntime *r, ZxValue object, ZxValue parent) {
   if (object.type == ZX_USERDATA) {
     object.heap->items[1] = parent;
     return;
   }
-  ZxValue fields = object.type == ZX_ARRAY      ? array_fields(r, object, 1)
-                   : object.type == ZX_FUNCTION ? function_fields(r, object, 1)
-                                                : object;
+  ZxValue fields = parent_fields(r, object, 1);
   ObjectIndex *info = object_info(r, fields);
   info->prototype = parent;
   info->shared = 1;
@@ -75,6 +82,13 @@ static ZX_RARE ZxValue parent_make(ZxRuntime *r, int kind) {
     return known;
   }
   if (parent->making) {
+    /* The error itself has parents, which can be among those that are made now. */
+    for (ZxImageParent *error = image_parent(r, PARENT_TYPE_ERROR); error;
+         error = image_parent(r, (int)error->base)) {
+      if (error->making) {
+        zx_error("a parent is needed while it is made");
+      }
+    }
     property_error(r, "a parent is needed while it is made");
   }
   ZxValue live[] = {zx_void(), zx_void(), zx_void()};
@@ -98,8 +112,10 @@ static ZX_RARE ZxValue parent_make(ZxRuntime *r, int kind) {
   }
   parent_check(r, parent, live[2]);
   parent_link(r, live[2], live[0]);
+  *parent_slot(r, kind) = live[2];
+  methods_adopt(r, kind, parent_fields(r, live[2], 0));
   r->roots = roots.parent;
-  return *parent_slot(r, kind) = live[2];
+  return live[2];
 }
 
 /* Where a search for KEY goes on after a value of KIND: a parent that already exists or

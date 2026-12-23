@@ -340,7 +340,10 @@ static ZxValue method_define(ZxRuntime *r, const ZxValue *args, size_t n) {
   return zx_void();
 }
 
-/* METHODS kind: name, core number and a function of each registered method. */
+static void kind_functions(ZxRuntime *, int, ZxValue);
+
+/* METHODS kind: name, core number and a function of each registered method, and what
+ * only the runner can do for the kind. */
 static ZxValue methods_of(ZxRuntime *r, const ZxValue *args, size_t n) {
   if (n != 1 || args[0].type != ZX_NUMBER) {
     zx_error("METHODS takes a kind of value");
@@ -348,6 +351,9 @@ static ZxValue methods_of(ZxRuntime *r, const ZxValue *args, size_t n) {
   ZxValue out = zx_array(r, NULL, 0);
   ZxRoots roots = {r->roots, &out, 1};
   r->roots = &roots;
+  if (args[0].number >= 0 && args[0].number < PARENT_COUNT) {
+    kind_functions(r, (int)args[0].number, out);
+  }
   for (size_t i = 0; i < r->method_capacity; i++) {
     const ZxMethodEntry *entry = &r->methods[i];
     if (entry->name.type == ZX_STRING && method_owner(entry->core) == args[0].number) {

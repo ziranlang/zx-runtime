@@ -1704,10 +1704,6 @@ static ZxValue named_prototype(ZxRuntime *r, ZxValue name) {
   return prototype;
 }
 
-ZxValue zx_function_constructor(ZxRuntime *r) {
-  return intrinsic_prototype(r, PARENT_FUNCTION).heap->items[0];
-}
-
 /* The kind that decides about the parent of a value without one of its own, or 0. */
 static ZX_RARE int kind_of(ZxRuntime *r, ZxValue value) {
   switch (value.type) {
@@ -1733,6 +1729,10 @@ static ZX_RARE int kind_of(ZxRuntime *r, ZxValue value) {
            : big_data(value)      ? PARENT_BIG
            : zx_is_promise(value) ? PARENT_AWAITABLE
            : as_view(value)       ? PARENT_VIEWS + as_view(value)->kind
+           : as_buffer(value) ? PARENT_VIEWS + (zx_userdata_data(value, &buffer_class)
+                                                    ? ZX_TA_BUFFER
+                                                    : ZX_TA_SHARED_BUFFER)
+           : zx_userdata_data(value, &data_view_class) ? PARENT_VIEWS + ZX_TA_DATA_VIEW
            : zx_collection_kind(value)
                ? PARENT_TABLES + zx_collection_kind(value) - ZX_BUILTIN_MAP
                : 0;
@@ -1786,7 +1786,14 @@ static ZxValue object_prototype(ZxRuntime *r, ZxValue value) {
     return own;
   }
   if (image_parents(r)) {
-    return intrinsic_prototype(r, kind_of(r, value));
+    /* The initializer of what a constructor makes can give the constructor a parent. */
+    int made = value.type == ZX_FUNCTION ? constructor_kind(value.heap->builtin) : 0;
+    ZxImageParent *parent = image_parent(r, made);
+    if (parent && !parent->making) {
+      parent_make(r, made);
+      own = own_parent(r, value);
+    }
+    return own.type != ZX_VOID ? own : intrinsic_prototype(r, kind_of(r, value));
   }
   if (value.type == ZX_FUNCTION && async_function(r, value)) {
     return intrinsic_prototype(r, PARENT_ASYNC_FUNCTION);
@@ -3759,10 +3766,7 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
                  ? zx_call(r, method, args, n)
                  : invoke_with_receiver(r, method, v, args, n);
     }
-    if (n || !named(name, "toString")) {
-      property_error(r, "object method must be callable");
-    }
-    return zx_text(r, v);
+    property_error(r, "object method must be callable");
   }
   const ZxMethodEntry *entry = method_find(r, value_kind(v), name);
   if (entry) {

@@ -170,6 +170,13 @@ static void close_and_throw(ZxRuntime *r, ZxValue record, ZxValue error) {
 }
 
 static ZxValue iterator_dispatch(ZxRuntime *r, ZxValue source, ZxValue name) {
+  if (name.type == ZX_NUMBER && name.number < 0) {
+    if (!own_items(r, &source) ||
+        ((ObjectIndex *)source.heap->data)->iterator_kind != -name.number) {
+      property_error(r, "incompatible iterator receiver");
+    }
+    return source;
+  }
   if (named(name, "iterator") || named(name, "asyncIterator")) {
     return source;
   }
@@ -281,6 +288,14 @@ static ZxValue iterator_function(ZxRuntime *r, ZxNative method, ZxValue operatio
   builtin_field(r, fields, "name", zx_utf8(r, name), PROP_CONFIG);
   builtin_field(r, fields, "length", zx_number(length), PROP_CONFIG);
   return fn;
+}
+
+/* The function that advances an iterator of KIND, or that makes one over its receiver.
+ */
+static ZxValue iterator_function_of(ZxRuntime *r, int kind, int open) {
+  ZxValue operation =
+      zx_number(open ? PARENT_ITERATORS - kind : kind - PARENT_ITERATORS);
+  return iterator_function(r, iterator_call, operation, open ? "open" : "next", 0);
 }
 
 static void iterator_symbol(ZxRuntime *r, ZxValue proto, const char *key,
