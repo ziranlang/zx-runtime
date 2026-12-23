@@ -535,6 +535,13 @@ struct ZxRuntime {
     uint64_t changes;
     int kind;
   } free_keys[32];
+  /* The same for all fields that an operation in compiled code gives a new record. */
+  struct ZxFreeLayout {
+    const ZxHeap *parents;
+    const uint32_t *names;
+    uint64_t changes;
+    int kind;
+  } free_layouts[16];
 };
 
 /* Ends the process. A host with threads of its own sets zx_before_exit to stop
@@ -719,6 +726,14 @@ ZxValue zx_kind_method(ZxRuntime *, ZxValue record, ZxValue name);
 /* The closure that takes the receiver as its first argument when FUNCTION is only a
  * wrapper that puts it there, or else undefined. */
 ZxValue zx_receiver_body(ZxRuntime *, ZxValue function);
+/* The function with a receiver that zx_method would run for RECORD, when an earlier
+   call remembered it, or undefined. Runs no program code and allocates nothing. */
+ZxValue zx_known_method(ZxRuntime *, ZxValue record, ZxValue name);
+/* A new record of a class, or a plain one for kind 0, with fields named by these text
+   numbers. NULL when a field may not simply be added; an instance made the ordinary way
+   then tells. NAMES stay where they are for as long as the program runs. */
+ZxHeap *zx_new_record(ZxRuntime *, int kind, const uint32_t *names,
+                      const ZxValue *values, size_t count);
 void zx_stack_dispose(ZxStackChunk *);
 ZxValue *zx_stack_values(ZxRuntime *, size_t count);
 ZxFrame zx_frame(ZxRuntime *, ZxValue, const ZxValue *, size_t);

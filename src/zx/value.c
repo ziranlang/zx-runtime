@@ -1364,6 +1364,45 @@ static int key_is_free(ZxRuntime *r, ZxValue record, ZxValue key) {
   return 1;
 }
 
+/* Whether the parents of KIND leave each of these names to a new record. Runs nothing,
+ * so it says no before the first instance has made the parents. */
+static int free_layout(ZxRuntime *r, int kind, const uint32_t *names, size_t count) {
+  size_t slots = sizeof r->free_layouts / sizeof *r->free_layouts;
+  struct ZxFreeLayout *known =
+      &r->free_layouts[((size_t)kind ^ (uintptr_t)names >> 2) % slots];
+  if (known->names == names && known->kind == kind &&
+      known->changes == r->parent_changes && known->parents == r->prototypes.heap) {
+    return 1;
+  }
+  if (!image_parent(r, kind) || parent_slot(r, kind)->type != ZX_OBJECT) {
+    return 0;
+  }
+  ZxHeap probe = {.type = ZX_OBJECT, .builtin = (int16_t)kind};
+  ZxValue record = {.type = ZX_OBJECT, .heap = &probe};
+  for (size_t i = 0; i < count; i++) {
+    ZxValue name = r->program.strings[names[i]];
+    if (named(name, "__proto__") || !key_is_free(r, record, name)) {
+      return 0;
+    }
+  }
+  *known = (struct ZxFreeLayout){r->prototypes.heap, names, r->parent_changes, kind};
+  return 1;
+}
+
+ZxHeap *zx_new_record(ZxRuntime *r, int kind, const uint32_t *names,
+                      const ZxValue *values, size_t count) {
+  if (kind && !free_layout(r, kind, names, count)) {
+    return NULL;
+  }
+  ZxHeap *record = heap(r, ZX_OBJECT, count).heap;
+  record->builtin = (int16_t)kind;
+  for (size_t i = 0; i < count; i++) {
+    record->keys[i] = r->program.strings[names[i]];
+    record->items[i] = values[i];
+  }
+  return record;
+}
+
 void zx_set(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
   if (v.type == ZX_OBJECT) {
     key = property_key(r, key);
@@ -3756,6 +3795,22 @@ ZxValue zx_receiver_body(ZxRuntime *r, ZxValue fn) {
              : zx_void();
 }
 
+ZxValue zx_known_method(ZxRuntime *r, ZxValue record, ZxValue name) {
+  int kind = instance_kind(record);
+  if (!kind || record.heap->data ||
+      object_key(r, record.heap, name, NULL) < record.heap->length) {
+    return zx_void();
+  }
+  size_t slots = sizeof r->kind_methods / sizeof *r->kind_methods;
+  size_t at = ((size_t)kind ^ (uintptr_t)name.heap >> 5) % slots;
+  const struct ZxKindMethod *known = &r->kind_methods[at];
+  return known->kind == kind && known->name == name.heap &&
+                 known->changes == r->parent_changes &&
+                 known->parents == r->prototypes.heap
+             ? zx_receiver_body(r, known->method)
+             : zx_void();
+}
+
 /* Calls BODY, whose first parameter is the receiver. It can change what ARGS views. */
 static ZxValue call_receiver_body(ZxRuntime *r, ZxValue body, ZxValue receiver,
                                   const ZxValue *args, size_t n) {
@@ -4020,6 +4075,7 @@ void zx_collect(ZxRuntime *r) {
   mark(r->prototypes);
   memset(r->kind_methods, 0, sizeof r->kind_methods);
   memset(r->free_keys, 0, sizeof r->free_keys);
+  memset(r->free_layouts, 0, sizeof r->free_layouts);
   methods_mark(r, mark);
   mark(r->active_realm);
   mark(r->symbol_registry);
