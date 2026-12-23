@@ -35,36 +35,76 @@ static size_t neutral_locate(ZxRuntime *r, unsigned level, char *out, size_t siz
   return written > 0 ? (size_t)written : 0;
 }
 
+static void report_line(const char *line) {
+#ifdef __ANDROID__
+  __android_log_write(ANDROID_LOG_ERROR, "Ziran", line);
+#endif
+  fprintf(stderr, "\t%s\n", line);
+}
+
+static void report_frame(ZxRuntime *r, uint32_t function, uint32_t line) {
+  const ZxFunction *f = r->program.functions + function;
+  char located[2048];
+  char *module = zx_to_utf8(r, r->program.strings[r->program.modules[f->module].source]);
+  char *name = zx_to_utf8(r, r->program.strings[f->name]);
+  if (line) {
+    snprintf(located, sizeof located, "%s:%u: in %s", module, line, name);
+  } else {
+    snprintf(located, sizeof located, "%s: in %s (ZX function %u)", module, name,
+             function);
+  }
+  report_line(located);
+  free(module);
+  free(name);
+}
+
+void zx_trace_take(const ZxRuntime *r, ZxTrace *trace) {
+  *trace = (ZxTrace){0};
+  for (const ZxFrame *frame = r->frame; frame; frame = frame->parent) {
+    if (frame->closure.type != ZX_FUNCTION ||
+        frame->closure.heap->builtin != ZX_HEAP_CLOSURE) {
+      continue;
+    }
+    if (trace->count == ZX_TRACE_FRAMES) {
+      trace->dropped++;
+      continue;
+    }
+    trace->frames[trace->count].function = frame->closure.heap->function;
+    trace->frames[trace->count++].line = frame->line;
+  }
+}
+
+void zx_report_trace(ZxRuntime *r, const ZxTrace *trace) {
+  if (!trace->count) {
+    return;
+  }
+  fputs("stack traceback:\n", stderr);
+  for (uint32_t i = 0; i < trace->count; i++) {
+    report_frame(r, trace->frames[i].function, trace->frames[i].line);
+  }
+  if (trace->dropped) {
+    char more[64];
+    snprintf(more, sizeof more, "... %u more", trace->dropped);
+    report_line(more);
+  }
+}
+
 /* Plain ziran images list every closure frame. */
 static void neutral_traceback(ZxRuntime *r) {
   if (!r || !r->frame) {
     return;
   }
   int header = 0;
-  char located[2048];
   for (ZxFrame *frame = r->frame; frame; frame = frame->parent) {
     ZxFunction *f = closure_function(r, frame);
     if (!f) {
       continue;
     }
-    char *module = zx_to_utf8(r, r->program.strings[r->program.modules[f->module].source]);
-    char *name = zx_to_utf8(r, r->program.strings[f->name]);
     if (!header) {
       fputs("stack traceback:\n", stderr);
       header = 1;
     }
-    if (frame->line) {
-      snprintf(located, sizeof located, "%s:%u: in %s", module, frame->line, name);
-    } else {
-      snprintf(located, sizeof located, "%s: in %s (ZX function %u)", module, name,
-               frame->closure.heap->function);
-    }
-#ifdef __ANDROID__
-    __android_log_write(ANDROID_LOG_ERROR, "Ziran", located);
-#endif
-    fprintf(stderr, "\t%s\n", located);
-    free(module);
-    free(name);
+    report_frame(r, frame->closure.heap->function, frame->line);
   }
 }
 

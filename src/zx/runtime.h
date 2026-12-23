@@ -390,6 +390,17 @@ struct ZxFrame {
   unsigned native;
 };
 
+/* Where an error came from: the innermost frames, for a report after they are gone. */
+enum { ZX_TRACE_FRAMES = 12 };
+
+typedef struct {
+  uint32_t count, dropped;
+
+  struct {
+    uint32_t function, line;
+  } frames[ZX_TRACE_FRAMES];
+} ZxTrace;
+
 struct ZxRoots {
   ZxRoots *parent;
   ZxValue *values;
@@ -931,6 +942,12 @@ int zx_promise_settled(ZxValue);
 ZxValue zx_promise_value(ZxValue);
 int zx_promise_rejected(ZxValue);
 int zx_promise_notify_unhandled(ZxValue);
+/* What the runner does without a promise_rejection hook, for hooks that leave PROMISE to
+ * it: if nothing has asked for its error when the queue of jobs is empty, a program
+ * without a view ends as after any uncaught error, and one with a view reports it. */
+void zx_promise_rejection_default(ZxRuntime *, ZxValue promise);
+/* Reports ERROR, which nothing will catch. ENDS says whether the program ends. */
+void zx_report_lost(ZxRuntime *, ZxValue error, const ZxTrace *, int ends);
 ZxValue zx_async_start(ZxRuntime *, ZxValue fn, const ZxValue *args,
                        size_t count);
 ZxValue zx_async_call(ZxRuntime *, ZxValue fn, const ZxValue *args,
@@ -953,8 +970,10 @@ ZxValue zx_await(ZxRuntime *, ZxValue value);
 #endif
 ZxValue zx_closure_body_call(ZxRuntime *, ZxValue fn, const ZxValue *args,
                              size_t count);
+/* FAILED sees an error that leaves the body while its frames are still there. */
 int zx_protected_body_call(ZxRuntime *, ZxValue fn, const ZxValue *args,
-                           size_t count, ZxValue *result);
+                           size_t count, void (*failed)(ZxRuntime *, ZxValue),
+                           ZxValue *result);
 
 double zx_async_time(void);
 double zx_async_delay_ms(ZxRuntime *, double host_delay);

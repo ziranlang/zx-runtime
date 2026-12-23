@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- An error of an async function that nobody catches is reported with its trace: a program without a view ends with code 1, one with a view keeps running. Hosts with a `promise_rejection` hook decide themselves, or call `zx_promise_rejection_default`.
 - The runner makes no `Object.prototype`, `Array.prototype` or other shared object itself any more: only an image brings them, so a value in a program that names none has no methods from JavaScript.
 - Native code can add to an array and take its last item in place, as long as no program changed what arrays do.
 - Methods of `Map` and `Set` are remembered between calls, and `zx_call_this` calls a method without a list of its arguments.

@@ -25,6 +25,7 @@ struct ZxProtection {
   ZxProtection *parent;
   jmp_buf jump;
   ZxValue handler;
+  void (*failed)(ZxRuntime *, ZxValue); /* Sees an error before its frames go. */
   int extended; /* A handler in this chain got its extra calls. */
 };
 
@@ -248,11 +249,30 @@ static void report_uncaught(ZxRuntime *r, ZxValue error) {
   report(text, 0);
 }
 
+void zx_report_lost(ZxRuntime *r, ZxValue error, const ZxTrace *trace, int ends) {
+  if (ends && protection) {
+    zx_throw(r, error); /* The host has its own way to end a program. */
+  }
+  ZxRuntime *saved = current;
+  current = r;
+  report_uncaught(r, error);
+  if (trace) {
+    zx_report_trace(r, trace);
+  }
+  if (ends) {
+    zx_exit(1);
+  }
+  current = saved;
+}
+
 _Noreturn void zx_throw(ZxRuntime *r, ZxValue error) {
   if (!protection) {
     current = r;
     report_uncaught(r, error);
     zx_exit(1);
+  }
+  if (protection->failed) {
+    protection->failed(r, error);
   }
   if (protection->handler.type == ZX_FUNCTION) {
     current = r;
@@ -335,11 +355,11 @@ void *zx_protection_swap(void *next) {
 }
 
 static int protected_call(ZxRuntime *, ZxValue, const ZxValue *, size_t, ZxValue, int,
-                          ZxValue *);
+                          void (*)(ZxRuntime *, ZxValue), ZxValue *);
 
 int zx_protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count,
                       ZxValue *result) {
-  return protected_call(r, fn, args, count, zx_void(), 0, result);
+  return protected_call(r, fn, args, count, zx_void(), 0, NULL, result);
 }
 
 /* Close to the limits the call still gets calls and stack of its own, as a handler
@@ -355,7 +375,7 @@ int zx_reserved_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count
     r->stack_extra = HANDLER_STACK;
     r->stack_room = 0;
   }
-  int done = protected_call(r, fn, args, count, zx_void(), 0, result);
+  int done = protected_call(r, fn, args, count, zx_void(), 0, NULL, result);
   if (r->stack_extra != extra) {
     r->stack_extra = extra;
     r->stack_room = 0;
@@ -375,7 +395,8 @@ static void below_trapped(ZxRuntime *below, const ZxRuntime *r) {
 }
 
 static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count,
-                          ZxValue handler, int body, ZxValue *result) {
+                          ZxValue handler, int body,
+                          void (*failed)(ZxRuntime *, ZxValue), ZxValue *result) {
   if (r->trapped) {
     const char *message = "the program has trapped";
     *result = zx_bridge_string(r, message, strlen(message));
@@ -384,6 +405,7 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
   ZxProtection *saved_protection = protection;
   ZxProtection frame = {.parent = saved_protection,
                         .handler = handler,
+                        .failed = failed,
                         .extended = saved_protection && saved_protection->extended};
   ZxFrame *saved_frame = r->frame;
   unsigned saved_native = saved_frame ? saved_frame->native : 0;
@@ -460,14 +482,14 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
 
 int zx_protected_call_handler(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                               size_t count, ZxValue handler, ZxValue *result) {
-  return protected_call(r, fn, args, count, handler, 2, result);
+  return protected_call(r, fn, args, count, handler, 2, NULL, result);
 }
 
 /* Protects a raw closure-body call; async task bodies start here so their
    result byte does not route the call back through the promise gate. */
 int zx_protected_body_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count,
-                           ZxValue *result) {
-  return protected_call(r, fn, args, count, zx_void(), 1, result);
+                           void (*failed)(ZxRuntime *, ZxValue), ZxValue *result) {
+  return protected_call(r, fn, args, count, zx_void(), 1, failed, result);
 }
 
 static int protected_load(ZxRuntime *r, const unsigned char *bytes, size_t size,

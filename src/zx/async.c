@@ -1,4 +1,5 @@
 #include "context.h"
+#include "frontend.h"
 #include "heap.h"
 #include "runtime.h"
 #include <stdlib.h>
@@ -24,6 +25,9 @@ enum { TASK_RUNNING, TASK_RUNNABLE, TASK_SUSPENDED, TASK_DEFERRED, TASK_DONE };
 
 /* Reuse a parent/child pair only within one pump. */
 enum { IDLE_FIBERS = 2 };
+
+/* Errors on their way through async functions whose first frames are remembered. */
+enum { TRACED_ERRORS = 4 };
 
 typedef struct Task Task;
 typedef struct Waiter Waiter;
@@ -84,6 +88,11 @@ struct Async {
   Hook *hooks;
   ZxHeap **retained;
   size_t retained_count, retained_capacity;
+  ZxValue *rejected; /* Promises whose error nobody had asked for when it came. */
+  size_t rejected_count, rejected_capacity;
+  ZxValue traced[TRACED_ERRORS];
+  ZxTrace traces[TRACED_ERRORS];
+  unsigned traced_next;
   int pumping;
 };
 
@@ -132,6 +141,12 @@ void zx_async_mark(ZxRuntime *r, void (*mark)(ZxValue)) {
     }
     mark(task->awaiting);
     zx_fiber_mark(&task->fiber, mark);
+  }
+  for (size_t i = 0; i < async->rejected_count; i++) {
+    mark(async->rejected[i]);
+  }
+  for (size_t i = 0; i < TRACED_ERRORS; i++) {
+    mark(async->traced[i]);
   }
   for (size_t i = 0; i < async->retained_count; i++) {
     mark((ZxValue){ZX_USERDATA, .heap = async->retained[i]});
@@ -190,6 +205,73 @@ int zx_promise_notify_unhandled(ZxValue promise) {
   return 1;
 }
 
+void zx_promise_rejection_default(ZxRuntime *r, ZxValue promise) {
+  Async *async = state(r);
+  if (async->rejected_count == async->rejected_capacity) {
+    size_t capacity = async->rejected_capacity ? async->rejected_capacity * 2 : 8;
+    ZxValue *more = capacity > SIZE_MAX / sizeof *more
+                        ? NULL
+                        : realloc(async->rejected, capacity * sizeof *more);
+    if (!more) {
+      zx_error("out of memory");
+    }
+    async->rejected = more;
+    async->rejected_capacity = capacity;
+  }
+  async->rejected[async->rejected_count++] = promise;
+}
+
+static int same_error(ZxValue a, ZxValue b) {
+  return a.type == b.type && a.type != ZX_VOID &&
+         (a.type == ZX_NUMBER || a.type == ZX_BOOLEAN ? a.number == b.number
+                                                      : a.heap == b.heap);
+}
+
+static const ZxTrace *trace_of(const Async *async, ZxValue error) {
+  for (size_t i = 0; i < TRACED_ERRORS; i++) {
+    if (same_error(async->traced[i], error)) {
+      return async->traces + i;
+    }
+  }
+  return NULL;
+}
+
+/* An error that leaves an async body. One that came from an awaited promise keeps the
+ * frames of the body where it started. */
+static void trace_error(ZxRuntime *r, ZxValue error) {
+  Async *async = r->async;
+  if (!trace_of(async, error)) {
+    unsigned at = async->traced_next++ % TRACED_ERRORS;
+    async->traced[at] = error;
+    zx_trace_take(r, async->traces + at);
+  }
+}
+
+/* The jobs have run: an error that nobody asked for by now is lost. */
+static int report_rejections(ZxRuntime *r) {
+  Async *async = r->async;
+  int reported = 0;
+  for (size_t i = 0; i < async->rejected_count; i++) {
+    ZxValue promise = async->rejected[i];
+    if (!zx_promise_notify_unhandled(promise)) {
+      continue;
+    }
+    reported = 1;
+    int ends = r->program.view < 0;
+    if (ends) {
+      async->rejected_count = 0;
+      async->pumping = 0;
+    }
+    ZxValue error = zx_promise_value(promise);
+    zx_report_lost(r, error, trace_of(async, error), ends);
+  }
+  async->rejected_count = 0;
+  for (size_t i = 0; i < TRACED_ERRORS; i++) {
+    async->traced[i] = zx_void();
+  }
+  return reported;
+}
+
 static void observe_promise(ZxRuntime *r, ZxValue promise, Promise *record) {
   if (!record || record->handled) {
     return;
@@ -230,8 +312,12 @@ static Waiter *publish(ZxRuntime *r, ZxValue promise, ZxValue value, int ok,
   Promise *record = promise_record(promise);
   record->state = ok ? PROMISE_FULFILLED : PROMISE_REJECTED;
   record->value = value;
-  if (!ok && !record->handled && r->promise_rejection) {
-    r->promise_rejection(r, promise, 0);
+  if (!ok && !record->handled) {
+    if (r->promise_rejection) {
+      r->promise_rejection(r, promise, 0);
+    } else {
+      zx_promise_rejection_default(r, promise);
+    }
   }
   if (record->slot) {
     Async *async = r->async;
@@ -530,7 +616,8 @@ static void task_entry(void) {
             ? zx_protected_call(task->runtime, task->function, task->arguments,
                                 task->count, &result)
             : zx_protected_body_call(task->runtime, task->function,
-                                     task->arguments, task->count, &result);
+                                     task->arguments, task->count, trace_error,
+                                     &result);
     if (task->runtime->trapped) {
       zx_fiber_yield(&task->fiber); /* The resumer continues the trap. */
     }
@@ -781,7 +868,8 @@ int zx_async_pending(ZxRuntime *r) {
   if (!async || r->trapped) {
     return 0;
   }
-  if (async->ready || first_delay(async) || (async->hooks && async->tasks)) {
+  if (async->ready || async->rejected_count || first_delay(async) ||
+      (async->hooks && async->tasks)) {
     return 1;
   }
   /* A registered reaction alone cannot make progress or keep the
@@ -824,7 +912,7 @@ void zx_async_advance(ZxRuntime *r, void (*advance)(void *), void *host,
 int zx_async_ready(ZxRuntime *r) {
   Async *async = r->async;
   return async &&
-         (async->ready || (async->tasks && async->hooks) ||
+         (async->ready || async->rejected_count || (async->tasks && async->hooks) ||
           (first_delay(async) && async->delays->deadline <= zx_async_time()));
 }
 
@@ -840,6 +928,9 @@ int zx_async_step(ZxRuntime *r, size_t limit) {
   while (limit > 0) {
     for (Hook *hook = async->hooks; hook; hook = hook->next) {
       hook->advance(hook->host);
+    }
+    if (!async->ready && async->rejected_count) {
+      progress |= report_rejections(r);
     }
     /* Drain microtasks between consecutive timer callbacks. */
     if (!async->ready && first_delay(async) &&
@@ -894,6 +985,7 @@ void zx_async_dispose(ZxRuntime *r) {
     free(task);
   }
   free(async->retained);
+  free(async->rejected);
   free(async);
   r->async = NULL;
 }

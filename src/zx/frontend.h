@@ -21,6 +21,8 @@ typedef struct ZxFrontend {
 size_t zx_location(ZxRuntime *, unsigned level, char *out, size_t size);
 /* The stderr traceback after a report's message line. */
 void zx_report_traceback(ZxRuntime *);
+void zx_report_trace(ZxRuntime *, const ZxTrace *);
+void zx_trace_take(const ZxRuntime *, ZxTrace *);
 ZxValue zx_bridge_call(ZxRuntime *, ZxValue fn, const ZxValue *, size_t);
 ZxValue zx_bridge_string(ZxRuntime *, const char *, size_t);
 /* The THROW instruction crosses the protected boundary through here. */
