@@ -141,7 +141,7 @@ int zx_fiber_go(ZxRuntime *r, ZxFiber *f, int ok, void (*failed)(ZxRuntime *, Zx
   return fiber_run(r, f, zx_void(), NULL, 0, 0, ok, failed, value);
 }
 
-void zx_fiber_check_leave(ZxRuntime *r, ZxFiber *f, int last) {
+int zx_fiber_can_leave(const ZxRuntime *r, const ZxFiber *f, int last) {
   for (ZxProtection *p = protection; last && p != f->base_protection; p = p->parent) {
     last = p->rest != NULL;
   }
@@ -149,7 +149,11 @@ void zx_fiber_check_leave(ZxRuntime *r, ZxFiber *f, int last) {
        frame = frame->parent) {
     last = frame->entered;
   }
-  if (!last) {
+  return last;
+}
+
+void zx_fiber_check_leave(ZxRuntime *r, const ZxFiber *f, int last) {
+  if (!zx_fiber_can_leave(r, f, last)) {
     zx_error("a function that the engine itself has called cannot wait");
   }
   /* The arguments can be in a C function that is about to go. */

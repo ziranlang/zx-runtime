@@ -4061,7 +4061,7 @@ ZxValue zx_call_values(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) 
   /* A direct async call runs until its first await before returning. */
   if (fn.heap->builtin == ZX_HEAP_CLOSURE &&
       r->program.functions[fn.heap->function].result == ZX_RESULT_ASYNC) {
-    return zx_async_start(r, fn, args, n);
+    return zx_async_start(zx_pass_last(r, last), fn, args, n);
   }
 #else
   /* Web builds admit no async functions, so this byte never appears; fail

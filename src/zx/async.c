@@ -56,6 +56,13 @@ struct Task {
   ZxValue promise, function, awaiting, context, realm;
   ZxValue finish; /* Settles the result of a body that ended without an error. */
   int state, async_body;
+#ifdef ZX_RESUMABLE
+  /* The task that its call waits for until that has started, and the other way round;
+     see start_below(). */
+  struct Task *starts, *starter;
+  unsigned nesting;
+  int started;
+#endif
   int reaction; /* The arguments are an awaitable, two functions and their
                    state. */
   ZxFiber fiber;
@@ -601,8 +608,44 @@ static Task *add_task(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
   return task;
 }
 
+#ifdef ZX_RESUMABLE
+/* Beyond so many calls an async function that starts another one first leaves the C
+   stack, and goes on when the other one waits or has ended. So the depth of the C stack
+   does not limit how many start each other, but this number does. */
+enum { START_BELOW = ZX_CALL_DEPTH / 4, STARTS = 8000 };
+
+static void start_below(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n,
+                        int last) {
+  Task *caller = task_current;
+  if (r->depth < START_BELOW || !caller || caller->runtime != r ||
+      !zx_fiber_is_running(&caller->fiber) ||
+      !zx_fiber_can_leave(r, &caller->fiber, last)) {
+    return;
+  }
+  if (caller->nesting >= STARTS) {
+    zx_depth_error(r);
+  }
+  zx_fiber_check_leave(r, &caller->fiber, last);
+  Task *task = add_task(r, fn, args, n);
+  task->nesting = caller->nesting + 1;
+  task->async_body = 1;
+  caller->starts = task;
+  task->promise = new_promise(r, fn);
+  caller->awaiting = task->promise;
+  caller->started = 1;
+  task->starter = caller;
+  zx_fiber_leave(r, &caller->fiber);
+}
+#endif
+
 static ZxValue create_task(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n,
                            int async_body) {
+#ifdef ZX_RESUMABLE
+  int last = zx_was_last(r);
+  if (async_body) {
+    start_below(r, fn, args, n, last);
+  }
+#endif
   if (async_body) {
     zx_fiber_check_nesting(r);
   }
@@ -670,7 +713,9 @@ static void run_task(ZxRuntime *r, Task *task) {
   void (*failed)(ZxRuntime *, ZxValue) = body ? trace_error : NULL;
   ZxValue value = task->awaiting;
   if (fiber->started) {
-    const Promise *promise = promise_record(value);
+    /* A call that has started a task gets its promise, any other what became of it. */
+    const Promise *promise = task->started ? NULL : promise_record(value);
+    task->started = 0;
     int ok = !promise || promise->state == PROMISE_FULFILLED;
     value = promise ? promise->value : value;
     task->awaiting = zx_void();
@@ -719,7 +764,9 @@ static void suspend(ZxRuntime *r, Task *task) {
 }
 #endif
 
-static void resume_task(ZxRuntime *r, Task *task) {
+/* Runs the task until it waits or has ended, and then frees it. Returns the task that
+   is to run next, if one waits for this. */
+static Task *run_turn(ZxRuntime *r, Task *task) {
   Async *async = r->async;
   if (zx_fiber_unused(&task->fiber) && async->idle_count) {
     task->fiber = async->idle[--async->idle_count];
@@ -748,6 +795,16 @@ static void resume_task(ZxRuntime *r, Task *task) {
   if (r->trapped) {
     zx_trap_continue(r);
   }
+#ifdef ZX_RESUMABLE
+  Task *next = task->starts;
+  task->starts = NULL;
+  if (!next) {
+    next = task->starter;
+    task->starter = NULL;
+  }
+#else
+  Task *next = NULL;
+#endif
   if (task->state == TASK_DONE) {
     if (task->previous) {
       task->previous->next = task->next;
@@ -763,6 +820,13 @@ static void resume_task(ZxRuntime *r, Task *task) {
       zx_fiber_dispose(&task->fiber);
     }
     free(task);
+  }
+  return next;
+}
+
+static void resume_task(ZxRuntime *r, Task *task) {
+  while (task) {
+    task = run_turn(r, task);
   }
 }
 

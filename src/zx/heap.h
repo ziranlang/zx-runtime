@@ -301,6 +301,7 @@ static inline void zx_frame_begin(ZxRuntime *r, ZxFrame *frame, const ZxValue *a
   frame->copied.type = ZX_VOID;
   frame->entered = (unsigned char)zx_was_last(r);
   frame->waited = 0;
+  frame->hosted = 0;
 }
 #endif
 
@@ -388,6 +389,12 @@ ZxValue zx_interpret_rest(ZxRuntime *, ZxFrame *, uint32_t pc, const ZxValue *ar
                           size_t argc);
 #endif
 #ifdef ZX_RESUMABLE
+#ifdef ZX_LIVE_CODE
+/* The callee that FUNCTION has waited for is done, and FRAME goes on at instruction
+ * ENTRY. A host that runs the call to its end leaves the frame and returns 1. */
+int zx_live_on(ZxRuntime *, ZxFrame *, uint32_t function, uint32_t entry,
+               ZxValue *result);
+#endif
 ZxValue zx_interpret_on(ZxRuntime *, ZxFrame *, ZxValue);
 #endif
 

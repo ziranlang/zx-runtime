@@ -129,6 +129,10 @@ void zx_fiber_check_nesting(ZxRuntime *r) {
   }
 }
 
+int zx_fiber_is_running(const ZxFiber *fiber) {
+  return running == fiber;
+}
+
 #ifdef ZX_RESUMABLE
 void zx_fiber_enter(ZxRuntime *r, ZxFiber *fiber) {
   unsigned depth = r->depth;

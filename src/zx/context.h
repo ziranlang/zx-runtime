@@ -86,9 +86,11 @@ int zx_fiber_start(ZxRuntime *, ZxFiber *, ZxValue fn, const ZxValue *args,
                    ZxValue *value);
 int zx_fiber_go(ZxRuntime *, ZxFiber *, int ok, void (*failed)(ZxRuntime *, ZxValue),
                 ZxValue *value);
-/* Fails when a C function below still has something to do after its call. Comes before
-   anything is noted for the wait. LAST is what zx_was_last told. */
-void zx_fiber_check_leave(ZxRuntime *, ZxFiber *, int last);
+/* Whether no C function below has something to do after its call. LAST is what
+   zx_was_last told. */
+int zx_fiber_can_leave(const ZxRuntime *, const ZxFiber *, int last);
+/* Fails when it has. Comes before anything is noted for the wait. */
+void zx_fiber_check_leave(ZxRuntime *, const ZxFiber *, int last);
 /* Leaves the C functions up to zx_fiber_start or zx_fiber_go. */
 _Noreturn void zx_fiber_leave(ZxRuntime *, ZxFiber *);
 /* Goes on with REST when the call that waits next ends. */
@@ -101,6 +103,7 @@ void zx_fiber_resume(ZxRuntime *, ZxFiber *, void (*entry)(void));
 void zx_fiber_yield(ZxFiber *);
 #endif
 void zx_fiber_check_nesting(ZxRuntime *);
+int zx_fiber_is_running(const ZxFiber *);
 void zx_fiber_mark(const ZxFiber *, void (*mark)(ZxValue));
 void zx_fiber_dispose(ZxFiber *);
 #endif

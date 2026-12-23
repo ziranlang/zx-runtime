@@ -1554,20 +1554,26 @@ ZxValue zx_interpret(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t 
    loop. */
 ZxValue zx_interpret_on(ZxRuntime *r, ZxFrame *frame, ZxValue value) {
   ZxFrame *base = frame;
+  ZxStep *s = frame->plan ? (ZxStep *)(uintptr_t)frame->at : NULL;
+  const ZxInstruction *at = s ? s->code : frame->at;
+  const uint32_t index = frame->closure.heap->function;
+  const ZxInstruction *code = r->program.functions[index].code;
+  *zx_frame_register(frame, at->args[0]) = value;
   r->depth++;
-  if (!frame->plan) {
-    const ZxInstruction *at = frame->at;
-    const ZxFunction *function = &r->program.functions[frame->closure.heap->function];
-    *zx_frame_register(frame, at->args[0]) = value;
-    return interpret_from(r, frame, (uint32_t)(at - function->code) + 1, 1, frame->args,
+#ifdef ZX_LIVE_CODE
+  if (ZX_EXISTS(ZX_PART_LIVE) &&
+      zx_live_on(r, frame, index, (uint32_t)(at - code) + 1, &value)) {
+    return value;
+  }
+#endif
+  if (!s) {
+    return interpret_from(r, frame, (uint32_t)(at - code) + 1, 1, frame->args,
                           frame->argc);
   }
   while (base->entered == ZX_ENTERED_STEP) {
     base = base->parent;
     r->depth++;
   }
-  ZxStep *s = (ZxStep *)(uintptr_t)frame->at;
-  *zx_frame_register(frame, s->code->args[0]) = value;
   return zx_run_steps(r, base, frame, frame->plan, s + 1, frame->args, frame->argc);
 }
 #endif

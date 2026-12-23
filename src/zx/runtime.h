@@ -418,6 +418,7 @@ struct ZxFrame {
   ZxValue *top;   /* The end of its values on the value stack. */
   ZxValue copied; /* Its own copy of arguments that its caller held. */
   unsigned char entered, waited;
+  unsigned char hosted; /* It is in a record of the host that runs translated code. */
 #endif
 };
 
