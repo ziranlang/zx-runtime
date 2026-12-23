@@ -576,6 +576,10 @@ ZxValue zx_null(void);
 ZxValue zx_string(ZxRuntime *, const uint16_t *, size_t);
 ZxValue zx_utf8(ZxRuntime *, const char *);
 ZxValue zx_utf8_bytes(ZxRuntime *, const char *, size_t);
+#ifdef __ANDROID__
+/* Bytes of standard output (1), errors (2) or warnings (3) for the device's log. */
+void zx_log_bytes(int stream, const char *, size_t);
+#endif
 ZxValue zx_byte_string(ZxRuntime *, const char *bytes, size_t length);
 /* The code units of LEFT followed by those of RIGHT; both must be strings.
    Two byte strings join to a byte string. No value converts. */

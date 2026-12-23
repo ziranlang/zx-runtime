@@ -2796,7 +2796,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       clearerr(stdin);
       return zx_number(getchar());
     }
-    if (stream != 1 && stream != 2) {
+    if (stream != 1 && stream != 2 && stream != 3) {
       zx_error("invalid C standard stream");
     }
     FILE *file = stream == 1 ? stdout : stderr;
@@ -2811,6 +2811,11 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       r->write(r->host, (const char *)&byte, 1);
       return zx_number(byte);
     }
+#ifdef __ANDROID__
+    if (stream > 1) {
+      zx_log_bytes((int)stream, (const char *)&byte, 1);
+    }
+#endif
     return zx_number(fputc(byte, file));
   }
   if (id == ZX_BUILTIN_PRINT) {

@@ -109,6 +109,32 @@ void zx_raise_message(const char *message) {
   longjmp(protection->jump, 1);
 }
 
+#ifdef __ANDROID__
+/* One entry a line. The log cuts entries at about 4 KB, so longer lines take several,
+   split between characters. */
+void zx_log_bytes(int stream, const char *bytes, size_t length) {
+  static const int levels[] = {ANDROID_LOG_INFO, ANDROID_LOG_ERROR, ANDROID_LOG_WARN};
+
+  static _Thread_local struct {
+    char text[4000];
+    size_t used;
+  } lines[3], *line;
+
+  line = &lines[stream - 1];
+  for (size_t i = 0; i < length; i++) {
+    int ends = bytes[i] == '\n', starts = ((unsigned char)bytes[i] & 0xc0) != 0x80;
+    if (ends || (starts && line->used + 4 >= sizeof line->text)) {
+      line->text[line->used] = 0;
+      line->used = 0;
+      __android_log_write(levels[stream - 1], "Ziran", line->text);
+    }
+    if (!ends && line->used + 1 < sizeof line->text) {
+      line->text[line->used++] = bytes[i];
+    }
+  }
+}
+#endif
+
 static void report(const char *message, int with_location) {
   char located[2048];
   if (with_location) {
