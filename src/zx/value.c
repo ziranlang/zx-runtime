@@ -1523,14 +1523,19 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
     }
     ZxValue name = property_key(r, key);
     /* What the host itself knows about its object comes first. */
-    if (v.heap->builtin == ZX_USERDATA_ACCESSOR && v.heap->items[1].type != ZX_VOID &&
-        !zx_is_symbol(key)) {
-      ZxValue known = zx_userdata_get(r, v, key);
+    ZxValue parent;
+    if (v.heap->builtin == ZX_USERDATA_ACCESSOR && r->host_method &&
+        r->host_method(r, ZX_OPERATION_PARENT, &v, 1, &parent)) {
+      ZxValue known = zx_is_symbol(key) ? zx_void() : zx_userdata_get(r, v, key);
       if (known.type != ZX_VOID) {
         return known;
       }
+      if (parent.type == ZX_OBJECT && zx_has(r, parent, name)) {
+        return read_record_as(r, parent, name, v);
+      }
+      return zx_is_symbol(key) ? zx_userdata_get(r, v, key) : known;
     }
-    ZxValue parent = value_parent(r, v, name);
+    parent = value_parent(r, v, name);
     if (proxy_object(parent) && zx_has(r, parent, name)) {
       return parent_get(r, v, name);
     }
