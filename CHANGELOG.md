@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Functions that keep running take about a fifth less time: the repeated form follows constants and copies, calls built-in functions directly and drops writes nobody reads.
+- A host can replace functions of a running program by compiled ones: `zx_steps_busy`, `zx_steps_work` and `zx_steps_replace`.
 - `LOCALE` writes every NaN the same way.
 - On 32-bit targets, as in a browser, deleting a field of a record with 16 or more no longer finds removed fields or stops with a memory error.
 - `INSTANCE` can reserve room for the fields of a record, and `parent_changes` counts changes of the parents that an image names.

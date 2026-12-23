@@ -293,8 +293,20 @@ static inline void zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closur
  * allocation without heap references. */
 typedef struct ZxSteps ZxSteps;
 
+/* A host that can compile functions while a program runs sets this. The loop calls
+ * it from time to time as long as some function stays busy. */
+extern void (*zx_steps_busy)(ZxRuntime *);
+/* How much a function has done in its repeated form. */
+double zx_steps_work(const ZxRuntime *, uint32_t function);
+/* Later calls of the function enter COMPILED. Active calls finish as they are. */
+void zx_steps_replace(ZxRuntime *, uint32_t function,
+                      ZxValue (*compiled)(ZxRuntime *, ZxValue, const ZxValue *,
+                                          size_t));
+
 typedef struct {
   ZxSteps *steps;
+  ZxInstruction *tidied; /* Instructions the steps point at, unless the original. */
+  ZxSteps *replaced;     /* Steps of calls that began before compiled code came. */
   uint32_t entries;
 } ZxStepSite;
 
@@ -306,6 +318,8 @@ struct ZxStepTable {
 static inline void zx_steps_dispose(ZxRuntime *r) {
   for (uint32_t i = 0; r->steps && i < r->steps->count; i++) {
     free(r->steps->sites[i].steps);
+    free(r->steps->sites[i].tidied);
+    free(r->steps->sites[i].replaced);
   }
   free(r->steps);
   r->steps = NULL;
