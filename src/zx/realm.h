@@ -9,6 +9,7 @@ static ZxValue initialize_realm(ZxRuntime *r, ZxValue *snapshot) {
   r->roots = &roots;
   memset(r->builtins, 0, sizeof r->builtins);
   r->prototypes = zx_void();
+  r->texts.methods = 0;
   ZxValue global = zx_object(r, NULL, NULL, 0);
   ZxRoots child = {r->roots, &global, 1};
   r->roots = &child;
@@ -53,6 +54,7 @@ static ZxValue initialize_realm(ZxRuntime *r, ZxValue *snapshot) {
     snapshot[ZX_BUILTIN_COUNT] = r->prototypes;
   }
   r->prototypes = parent[ZX_BUILTIN_COUNT];
+  r->texts.methods = 0;
   memcpy(r->builtins, parent, sizeof r->builtins);
   r->roots = roots.parent;
   return global;

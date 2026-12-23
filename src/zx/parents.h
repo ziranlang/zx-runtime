@@ -113,6 +113,7 @@ static ZX_RARE ZxValue parent_make(ZxRuntime *r, int kind) {
   parent_check(r, parent, live[2]);
   parent_link(r, live[2], live[0]);
   *parent_slot(r, kind) = live[2];
+  r->texts.methods = 0;
   methods_adopt(r, kind, parent_fields(r, live[2], 0));
   r->roots = roots.parent;
   return live[2];

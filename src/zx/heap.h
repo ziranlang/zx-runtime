@@ -72,6 +72,7 @@ typedef struct {
   ZxFrame frame;
   const ZxValue *strings;
   const ZxModule *modules;
+  const ZxTexts *texts;
 } ZxNativeContext;
 
 static inline ZxValue *zx_module_slot(ZxRuntime *r, uint32_t module, uint32_t slot) {

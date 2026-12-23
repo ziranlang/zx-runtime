@@ -262,7 +262,7 @@ ZxValue zx_boolean(int n) {
 }
 
 ZxValue zx_string(ZxRuntime *r, const uint16_t *p, size_t n) {
-  ZxValue v = heap(r, ZX_STRING, n);
+  ZxValue v = allocate_heap(r, ZX_STRING, n, true);
   if (n) {
     memcpy(v.heap->text, p, n * 2);
   }
@@ -334,6 +334,13 @@ static size_t decode_utf8(const char *s, size_t n, uint16_t *p) {
 /* Only immutable results may use this weak index. Keep zx_string available
    to callers that fill or repair a new buffer after allocation. */
 static ZxValue string_span(ZxRuntime *r, const uint16_t *text, size_t length) {
+  if (length == 1 && *text < 128) {
+    ZxHeap **letter = &r->texts.letters[*text];
+    if (!*letter) {
+      *letter = zx_string(r, text, 1).heap;
+    }
+    return (ZxValue){ZX_STRING, .heap = *letter};
+  }
   if (length > ZX_SHORT_TEXT_LIMIT) {
     return zx_string(r, text, length);
   }
@@ -399,8 +406,31 @@ _Noreturn void zx_throw_error(ZxRuntime *r, int constructor, const char *message
   zx_throw(r, error_new(r, constructor, &text, 1));
 }
 
+/* The most units that a number has as a text. */
+enum { ZX_NUMBER_UNITS = 40 };
+
+static size_t number_units(double number, uint16_t *out) {
+  if (number >= 0 && number <= UINT32_MAX && (double)(uint32_t)number == number) {
+    uint32_t rest = (uint32_t)number;
+    size_t count = 1;
+    for (uint32_t high = rest; high >= 10; high /= 10) {
+      count++;
+    }
+    for (size_t i = count; i-- > 0; rest /= 10) {
+      out[i] = (uint16_t)('0' + rest % 10);
+    }
+    return count;
+  }
+  char text[ZX_NUMBER_UNITS];
+  zx_format_number(number, text, sizeof text);
+  size_t count = 0;
+  for (; text[count]; count++) {
+    out[count] = (unsigned char)text[count];
+  }
+  return count;
+}
+
 ZxValue zx_text(ZxRuntime *r, ZxValue v) {
-  char buf[128];
   if (big_data(v)) {
     return big_text(r, big_data(v), 10);
   }
@@ -408,8 +438,9 @@ ZxValue zx_text(ZxRuntime *r, ZxValue v) {
     return v;
   }
   if (v.type == ZX_NUMBER) {
-    zx_format_number(v.number, buf, sizeof buf);
-    return zx_utf8(r, buf);
+    uint16_t units[ZX_NUMBER_UNITS];
+    size_t count = number_units(v.number, units);
+    return string_span(r, units, count);
   }
   if (v.type == ZX_BOOLEAN) {
     return zx_utf8(r, v.number ? "true" : "false");
@@ -838,7 +869,7 @@ static ZxValue joined_text(ZxRuntime *r, size_t length, int spare) {
   /* Marks a text that was joined once. It has no units in common with others. */
   static ZxTextRoom once;
   if (length < TEXT_ROOM_MIN) {
-    return heap(r, ZX_STRING, length);
+    return allocate_heap(r, ZX_STRING, length, true);
   }
   size_t capacity = length + length / 4;
   size_t header = sizeof(ZxHeap) + sizeof(ZxTextRoom);
@@ -1725,6 +1756,7 @@ static ZxValue intrinsic_prototype(ZxRuntime *r, int kind) {
       }
     }
     r->prototypes.heap->items[kind] = prototype;
+    r->texts.methods = 0;
     if (kind == PARENT_RECORD) {
       object_info(r, prototype)->shared = 1;
       r->parent_changes++;
@@ -3853,6 +3885,8 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
       if (!method_intrinsic(r, method, entry)) {
         return invoke_with_receiver(r, method, v, args, n);
       }
+    } else if (v.type == ZX_STRING) {
+      r->texts.methods |= text_direct(entry->core);
     }
     return method_apply(r, entry, v, args, n);
   }
@@ -4068,6 +4102,9 @@ void zx_collect(ZxRuntime *r) {
   }
   for (uint32_t m = 0; m < r->program.module_count; m++) {
     mark_values(r->program.modules[m].globals, r->program.modules[m].slots);
+  }
+  for (size_t i = 0; i < sizeof r->texts.letters / sizeof *r->texts.letters; i++) {
+    mark((ZxValue){ZX_STRING, .heap = r->texts.letters[i]});
   }
   mark(r->root);
   mark(r->retained);

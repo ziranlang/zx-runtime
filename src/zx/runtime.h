@@ -413,6 +413,17 @@ typedef struct {
   int refused; /* The host had no room for the first page. */
 } ZxMemory;
 
+/* What compiled code needs to read a text in place. */
+enum { ZX_TEXT_UNIT = 1, ZX_TEXT_LETTER = 2, ZX_TEXT_AT = 4, ZX_TEXT_POINT = 8 };
+
+typedef struct {
+  /* The operations above whose method is where the runner published it. A call sets
+     its bit after it looked, and each change of a parent of the runner clears all. */
+  uint32_t methods;
+  /* The texts of one ASCII unit, made when they are first needed. */
+  ZxHeap *letters[128];
+} ZxTexts;
+
 struct ZxRuntime {
   ZxProgram program;
   ZxHeap *heap;
@@ -420,6 +431,7 @@ struct ZxRuntime {
   struct ZxHeapPool *heap_pool;
   ZxHeap *interned_bytes[64];
   ZxHeap *short_ascii[128];
+  ZxTexts texts;
   ZxValue empty_pack;
   ZxValue direct_functions;
   ZxFrame *frame;

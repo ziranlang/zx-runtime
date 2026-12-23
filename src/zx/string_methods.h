@@ -103,33 +103,64 @@ static ZxValue string_fill(ZxRuntime *r, ZxValue value, ZxValue fill, size_t cou
   return result;
 }
 
+typedef struct {
+  const uint16_t *text;
+  size_t length;
+} TextPart;
+
+/* The arguments are texts or values that have one text in every language. */
 static ZxValue string_concat(ZxRuntime *r, ZxValue value, const ZxValue *args,
                              size_t count) {
+  enum { FEW = 8 };
+
+  struct {
+    TextPart part;
+    uint16_t units[ZX_NUMBER_UNITS];
+  } few[FEW], *parts = count > FEW ? allocate(count * sizeof *parts) : few;
+
   size_t total = value.heap->length;
-  ZxValue parts = heap(r, ZX_ARRAY, count);
-  ZxRoots roots = {r->roots, &parts, 1};
-  r->roots = &roots;
-  for (size_t i = 0; i < count; i++) {
-    ZxValue part = parts.heap->items[i] = zx_text(r, args[i]);
-    if (total > ZX_STRING_LIMIT || part.heap->length > ZX_STRING_LIMIT - total) {
-      numeric_range_error(r, "invalid string length");
-    }
-    total += part.heap->length;
-  }
   /* The first part that is not empty may be a text that grows by each call. */
   size_t next = 0;
-  while (!value.heap->length && next < count) {
-    value = parts.heap->items[next++];
+  for (size_t i = 0; i < count; i++) {
+    TextPart *part = &parts[i].part;
+    if (args[i].type == ZX_STRING) {
+      *part = (TextPart){args[i].heap->text, args[i].heap->length};
+      if (!total) {
+        value = args[i];
+        next = i + 1;
+      }
+    } else if (args[i].type == ZX_NUMBER) {
+      *part = (TextPart){parts[i].units, number_units(args[i].number, parts[i].units)};
+    } else {
+      const char *name = args[i].type == ZX_NULL      ? "null"
+                         : args[i].type != ZX_BOOLEAN ? "undefined"
+                         : args[i].number             ? "true"
+                                                      : "false";
+      *part = (TextPart){parts[i].units, strlen(name)};
+      for (size_t j = 0; j < part->length; j++) {
+        parts[i].units[j] = (unsigned char)name[j];
+      }
+    }
+    if (total > ZX_STRING_LIMIT || part->length > ZX_STRING_LIMIT - total) {
+      if (parts != few) {
+        free(parts);
+      }
+      numeric_range_error(r, "invalid string length");
+    }
+    total += part->length;
   }
-  ZxValue result = extended_text(r, value, total);
-  size_t at = value.heap->length;
-  for (size_t i = next; i < count; i++) {
-    ZxValue part = parts.heap->items[i];
-    memcpy(result.heap->text + at, part.heap->text,
-           part.heap->length * sizeof(uint16_t));
-    at += part.heap->length;
+  ZxValue result = value;
+  if (total != value.heap->length || value.heap->builtin == ZX_HEAP_BYTES) {
+    result = extended_text(r, value, total);
+    uint16_t *out = result.heap->text + value.heap->length;
+    for (size_t i = next; i < count; i++) {
+      memcpy(out, parts[i].part.text, parts[i].part.length * sizeof *out);
+      out += parts[i].part.length;
+    }
   }
-  r->roots = roots.parent;
+  if (parts != few) {
+    free(parts);
+  }
   return result;
 }
 
@@ -285,6 +316,15 @@ static int text_operands(unsigned core, const ZxValue *args, size_t n) {
     }
   }
   return 1;
+}
+
+/* The bit that lets compiled code do CORE without a call. */
+static uint32_t text_direct(unsigned core) {
+  return core == CORE_TEXT_UNIT    ? ZX_TEXT_UNIT
+         : core == CORE_TEXT_CHAR  ? ZX_TEXT_LETTER
+         : core == CORE_TEXT_AT    ? ZX_TEXT_AT
+         : core == CORE_TEXT_POINT ? ZX_TEXT_POINT
+                                   : 0;
 }
 
 static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *args,

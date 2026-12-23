@@ -75,6 +75,7 @@ static void note_parent_change(ZxRuntime *r, const ZxHeap *object) {
   const ObjectIndex *info = object->data;
   if (info && info->shared) {
     r->parent_changes++;
+    r->texts.methods = 0;
   }
 }
 

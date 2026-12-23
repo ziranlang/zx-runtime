@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Texts of one letter are made once, compiled code may read letters in place while no program replaced the methods, and `concat` writes all parts at once.
 - Native code can ask for the method that an earlier call found, and make a record of a class with all its fields at once.
 - Collecting memory no longer reads values that are gone: pages keep a table of the live ones.
 - Adding to the front of a long text again and again takes linear time too: 100,000 letters take 3 ms instead of 200.
