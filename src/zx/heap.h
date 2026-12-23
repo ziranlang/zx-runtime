@@ -312,8 +312,6 @@ void zx_live_busy(ZxRuntime *, uint32_t function);
  * finishes the call returns the register of its result, any other -1. */
 int zx_live_loop(ZxRuntime *, ZxFrame *, uint32_t function, uint32_t entry,
                  const ZxValue *args, size_t argc);
-/* Whether a loop of the function already runs in batches. */
-int zx_steps_batched(const ZxRuntime *, uint32_t function);
 #endif
 
 typedef struct {

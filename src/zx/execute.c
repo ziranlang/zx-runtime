@@ -707,19 +707,6 @@ static inline void zx_steps_turn(ZxRuntime *r, ZxSteps *plan) {
   }
 }
 
-#ifdef ZX_LIVE_CODE
-int zx_steps_batched(const ZxRuntime *r, uint32_t function) {
-  const ZxSteps *plan =
-      r->steps && function < r->steps->count ? r->steps->sites[function].steps : NULL;
-  for (uint32_t i = 0; plan && i < plan->count; i++) {
-    if (plan->steps[i].op == STEP_LOOP && plan->steps[i].d != ZX_STEP_COLD) {
-      return 1;
-    }
-  }
-  return 0;
-}
-#endif
-
 double zx_steps_work(const ZxRuntime *r, uint32_t function) {
   const ZxSteps *plan =
       r->steps && function < r->steps->count ? r->steps->sites[function].steps : NULL;
