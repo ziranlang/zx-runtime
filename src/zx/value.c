@@ -201,6 +201,89 @@ static bool inline_values(const ZxHeap *h) {
          h->items == ((const FixedHeap *)h)->items;
 }
 
+enum { ZX_SHARED_FIELDS = 16 };
+
+/* The list that a record shares its names with, or NULL when it has its own. Its values
+ * then follow its header, and there is room for no more. */
+static ZxNames *shared_names(const ZxHeap *record) {
+  return record->keys == record->items + record->capacity || !record->capacity
+             ? NULL
+             : (ZxNames *)((char *)record->keys - offsetof(ZxNames, keys));
+}
+
+/* The shared list of these names. Unless they come from the program's text, the first
+ * record with them gets none, because such names may never come again. */
+static ZxNames *share_names(ZxRuntime *r, const ZxValue *keys, size_t count,
+                            bool program) {
+  uintptr_t hash = count;
+  for (size_t i = 0; i < count; i++) {
+    hash = hash * 31 + ((uintptr_t)keys[i].heap >> 4);
+  }
+  struct ZxNameSlot *slot =
+      &r->name_slots[(hash ^ hash >> 7) %
+                     (sizeof r->name_slots / sizeof *r->name_slots)];
+  ZxNames *names = slot->names;
+  if (slot->hash == hash && names && names->count == count) {
+    size_t i = 0;
+    while (i < count && keys[i].type == ZX_STRING &&
+           keys[i].heap == names->keys[i].heap) {
+      i++;
+    }
+    if (i == count) {
+      return names;
+    }
+  }
+  if (slot->hash != hash && !program) {
+    *slot = (struct ZxNameSlot){hash, NULL};
+    return NULL;
+  }
+  for (size_t i = 0; i < count; i++) {
+    if (keys[i].type != ZX_STRING) {
+      return NULL;
+    }
+  }
+  names = allocate(sizeof *names + count * sizeof *keys);
+  names->next = r->names;
+  names->count = (uint32_t)count;
+  memcpy(names->keys, keys, count * sizeof *keys);
+  r->names = names;
+  *slot = (struct ZxNameSlot){hash, names};
+  return names;
+}
+
+/* A record that shares its names. The caller fills in its values. */
+static ZxHeap *shared_record(ZxRuntime *r, int kind, ZxNames *names) {
+  size_t count = names->count, size = sizeof(FixedHeap) + count * sizeof(ZxValue);
+  FixedHeap *record = zx_heap_block(r, size, sizeof *record);
+  ZxHeap *h = &record->header;
+  r->heap_count++;
+  r->allocation_bytes += size;
+  h->type = ZX_OBJECT;
+  h->builtin = (int16_t)kind;
+  h->length = h->capacity = count;
+  h->items = record->items;
+  h->keys = names->keys;
+  return h;
+}
+
+/* Frees the lists of names that no live record shares. */
+static void sweep_names(ZxRuntime *r) {
+  for (size_t i = 0; i < sizeof r->name_slots / sizeof *r->name_slots; i++) {
+    ZxNames *names = r->name_slots[i].names;
+    if (names && names->round != r->names_round) {
+      r->name_slots[i].names = NULL;
+    }
+  }
+  for (ZxNames **link = &r->names, *names; (names = *link);) {
+    if (names->round == r->names_round) {
+      link = &names->next;
+    } else {
+      *link = names->next;
+      free(names);
+    }
+  }
+}
+
 /* Whether a value has memory outside its block that release_contents() frees. */
 static bool owns_memory(const ZxHeap *h) {
   return h->type == ZX_STRING     ? h->byte_view != NULL
@@ -551,6 +634,14 @@ ZxValue zx_array(ZxRuntime *r, const ZxValue *p, size_t n) {
 }
 
 ZxValue zx_object(ZxRuntime *r, const ZxValue *keys, const ZxValue *items, size_t n) {
+  if (n && n <= ZX_SHARED_FIELDS) {
+    ZxNames *names = share_names(r, keys, n, false);
+    if (names) {
+      ZxValue record = {ZX_OBJECT, .heap = shared_record(r, 0, names)};
+      memcpy(record.heap->items, items, n * sizeof *items);
+      return record;
+    }
+  }
   ZxValue v = heap(r, ZX_OBJECT, n);
   if (n) {
     memcpy(v.heap->keys, keys, n * sizeof *keys);
@@ -1106,16 +1197,21 @@ static inline size_t object_key(ZxRuntime *r, ZxHeap *object, ZxValue key,
   return object->length;
 }
 
+/* Room for NEEDED values, and for a record names of its own: call this before a change
+ * of its names. */
 void zx_reserve_values(ZxRuntime *r, ZxHeap *heap, size_t needed) {
   size_t old = heap->capacity;
-  if (needed <= old) {
+  bool shared = heap->type == ZX_OBJECT && shared_names(heap);
+  if (needed <= old && !shared) {
     return;
   }
   size_t width = item_width(heap->type), limit = SIZE_MAX / width;
   if (needed > limit) {
     zx_error("collection size overflow");
   }
-  size_t capacity = old ? old * 2 : (heap->type == ZX_OBJECT ? 1 : 4);
+  size_t capacity = needed <= old ? old
+                    : old         ? old * 2
+                                  : (heap->type == ZX_OBJECT ? 1 : 4);
   if (capacity < needed || capacity > limit) {
     capacity = needed;
   }
@@ -1409,41 +1505,48 @@ static int key_is_free(ZxRuntime *r, ZxValue record, ZxValue key) {
   return 1;
 }
 
-/* Whether the parents of KIND leave each of these names to a new record. Runs nothing,
- * so it says no before the first instance has made the parents. */
-static int free_layout(ZxRuntime *r, int kind, const uint32_t *names, size_t count) {
+/* The names of a new record of KIND, or NULL unless its parents leave each of them to
+ * the record. Runs nothing, so there are none before the first instance has made the
+ * parents. */
+static ZxNames *free_layout(ZxRuntime *r, int kind, const uint32_t *names,
+                            size_t count) {
   size_t slots = sizeof r->free_layouts / sizeof *r->free_layouts;
   struct ZxFreeLayout *known =
       &r->free_layouts[((size_t)kind ^ (uintptr_t)names >> 2) % slots];
   if (known->names == names && known->kind == kind &&
-      known->changes == r->parent_changes && known->parents == r->prototypes.heap) {
-    return 1;
+      (!kind ||
+       (known->changes == r->parent_changes && known->parents == r->prototypes.heap))) {
+    return known->shared;
   }
-  if (!image_parent(r, kind) || parent_slot(r, kind)->type != ZX_OBJECT) {
-    return 0;
+  if (kind && (!image_parent(r, kind) || parent_slot(r, kind)->type != ZX_OBJECT)) {
+    return NULL;
   }
   ZxHeap probe = {.type = ZX_OBJECT, .builtin = (int16_t)kind};
-  ZxValue record = {.type = ZX_OBJECT, .heap = &probe};
+  ZxValue record = {.type = ZX_OBJECT, .heap = &probe}, keys[ZX_SHARED_FIELDS];
   for (size_t i = 0; i < count; i++) {
-    ZxValue name = r->program.strings[names[i]];
-    if (!key_is_free(r, record, name)) {
-      return 0;
+    keys[i] = r->program.strings[names[i]];
+    if (kind && !key_is_free(r, record, keys[i])) {
+      return NULL;
     }
   }
-  *known = (struct ZxFreeLayout){r->prototypes.heap, names, r->parent_changes, kind};
-  return 1;
+  ZxNames *shared = share_names(r, keys, count, true);
+  *known =
+      (struct ZxFreeLayout){r->prototypes.heap, names, r->parent_changes, kind, shared};
+  return shared;
 }
 
-ZxHeap *zx_new_record(ZxRuntime *r, int kind, const uint32_t *names,
-                      const ZxValue *values, size_t count) {
-  if (kind && !free_layout(r, kind, names, count)) {
-    return NULL;
+ZxHeap *zx_new_record(ZxRuntime *r, int kind, const uint32_t *names, size_t count) {
+  bool few = count <= ZX_SHARED_FIELDS;
+  if (kind || (few && count)) {
+    ZxNames *shared = few ? free_layout(r, kind, names, count) : NULL;
+    if (!shared || count) {
+      return shared ? shared_record(r, kind, shared) : NULL;
+    }
   }
   ZxHeap *record = heap(r, ZX_OBJECT, count).heap;
   record->builtin = (int16_t)kind;
   for (size_t i = 0; i < count; i++) {
     record->keys[i] = r->program.strings[names[i]];
-    record->items[i] = values[i];
   }
   return record;
 }
@@ -1603,6 +1706,7 @@ void zx_object_delete(ZxRuntime *r, ZxValue v, ZxValue key) {
   if (index == object->length) {
     return;
   }
+  zx_reserve_values(r, object, object->length);
   size_t bytes = (--object->length - index) * sizeof(ZxValue);
   note_parent_change(r, object);
   memmove(object->keys + index, object->keys + index + 1, bytes);
@@ -3963,7 +4067,13 @@ static void trace_pending(ZxRuntime *r, ZxValue *cleanup) {
       }
       mark_values(heap->items, heap->length);
       if (heap->type == ZX_OBJECT) {
-        mark_values(heap->keys, heap->length);
+        ZxNames *names = shared_names(heap);
+        if (!names) {
+          mark_values(heap->keys, heap->length);
+        } else if (names->round != r->names_round) {
+          names->round = r->names_round;
+          mark_values(names->keys, names->count);
+        }
         ObjectIndex *info = heap->data;
         if (info) {
           mark(info->descriptors);
@@ -4010,7 +4120,7 @@ static size_t survive(ZxRuntime *r, ZxHeap *h, size_t allowance) {
       size_t units = !owner ? h->length : owner == h ? h->room->capacity : 0;
       extra = units * sizeof(uint16_t) / 4;
     } else if (h->type == ZX_OBJECT) {
-      extra = h->length * item_width(ZX_OBJECT) / 4;
+      extra = h->length * (shared_names(h) ? 1 : 2) * sizeof(ZxValue) / 4;
     } else if (h->type == ZX_USERDATA && h->userdata_class == &buffer_class) {
       NumericBuffer *buffer = h->data;
       if (!buffer->detached && !buffer->linear) {
@@ -4096,6 +4206,7 @@ void zx_collect(ZxRuntime *r) {
 #endif
   ZxHeap *outer = pending;
   pending = NULL;
+  r->names_round++;
   mark_values(r->program.strings, r->program.string_count);
   for (uint32_t i = 0; i < r->program.resource_count; i++) {
     mark(r->program.resources[i].value);
@@ -4157,6 +4268,7 @@ void zx_collect(ZxRuntime *r) {
   }
 #endif
   size_t allowance = sweep(r);
+  sweep_names(r);
   /* Widen the next interval to about four live-heap sizes (plus a fixed
      megabyte floor): pauses stay short because live data dominates the mark
      walk, while the fixed fraction of each interval that is garbage drops,
@@ -4287,6 +4399,10 @@ void zx_dispose(ZxRuntime *r) {
   for (ZxHeapPage *page = pool ? pool->spare : NULL, *next; page; page = next) {
     next = page->next_page;
     free(page);
+  }
+  for (ZxNames *names = r->names, *next; names; names = next) {
+    next = names->next;
+    free(names);
   }
   zx_memory_dispose(&r->memory);
   zx_heap_drop(r->spare_string);

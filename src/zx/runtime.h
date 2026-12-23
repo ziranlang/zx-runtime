@@ -146,6 +146,14 @@ struct ZxNativeContext;
 typedef int (*ZxLeaf)(struct ZxNativeContext *, const ZxHeap *closure,
                       const ZxValue *args, ZxValue *result);
 
+/* The field names that records of the same shape share. Nothing changes such a list,
+   and the collector frees it after the last of these records. */
+typedef struct ZxNames {
+  struct ZxNames *next;
+  uint32_t count, round;
+  ZxValue keys[];
+} ZxNames;
+
 typedef struct ZxNumberBatch ZxNumberBatch;
 typedef int (*ZxBatchMethod)(const ZxNumberBatch *);
 typedef struct ZxRows ZxRows;
@@ -579,7 +587,16 @@ struct ZxRuntime {
     const uint32_t *names;
     uint64_t changes;
     int kind;
-  } free_layouts[16];
+    ZxNames *shared;
+  } free_layouts[64];
+  /* The shared names of all records, and where to find them by their names. A list is
+     made when the same names come a second time. */
+  ZxNames *names;
+  uint32_t names_round;
+  struct ZxNameSlot {
+    uintptr_t hash;
+    ZxNames *names;
+  } name_slots[128];
 };
 
 /* Ends the process. A host with threads of its own sets zx_before_exit to stop
@@ -770,9 +787,9 @@ ZxValue zx_known_method(ZxRuntime *, ZxValue record, ZxValue name);
 ZxValue *zx_list_room(ZxRuntime *, ZxHeap *list, ZxHeap *name, uint32_t bit);
 /* A new record of a class, or a plain one for kind 0, with fields named by these text
    numbers. NULL when a field may not simply be added; an instance made the ordinary way
-   then tells. NAMES stay where they are for as long as the program runs. */
-ZxHeap *zx_new_record(ZxRuntime *, int kind, const uint32_t *names,
-                      const ZxValue *values, size_t count);
+   then tells. NAMES stay where they are for as long as the program runs. The caller
+   writes the values at once. */
+ZxHeap *zx_new_record(ZxRuntime *, int kind, const uint32_t *names, size_t count);
 void zx_stack_dispose(ZxStackChunk *);
 ZxValue *zx_stack_values(ZxRuntime *, size_t count);
 ZxFrame zx_frame(ZxRuntime *, ZxValue, const ZxValue *, size_t);
