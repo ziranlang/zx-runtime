@@ -32,19 +32,12 @@ static ZxValue symbol_text(ZxRuntime *r, ZxValue value) {
 
 static ZxValue symbol_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
   ZxValue key = n ? args[0] : zx_void();
-  if (id == ZX_BUILTIN_SYMBOL_KEY_FOR) {
-    SymbolData *data = symbol_data(key);
-    if (!data) {
-      zx_error("Symbol.keyFor requires a symbol");
-    }
-    return data->registered ? data->description : zx_void();
-  }
   int registered = id == ZX_BUILTIN_SYMBOL_FOR;
   ZxValue *registry = registered                           ? &r->symbol_registry
                       : id == ZX_BUILTIN_WELL_KNOWN_SYMBOL ? &r->well_known_symbols
                                                            : NULL;
-  if (key.type != ZX_VOID || registry) {
-    key = zx_text(r, key);
+  if (key.type != ZX_STRING && (key.type != ZX_VOID || registry)) {
+    property_error(r, "a symbol is described by a text");
   }
   if (registry) {
     if (registry->type == ZX_VOID) {

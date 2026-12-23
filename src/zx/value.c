@@ -3093,12 +3093,12 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     return big_convert(r, value);
   }
   if (id == ZX_BUILTIN_BIGINT_AS_INT_N || id == ZX_BUILTIN_BIGINT_AS_UINT_N) {
-    double width = n ? trunc(property_number(r, args[0])) : 0;
-    if (width < 0 || width > 9007199254740991.0) {
-      numeric_range_error(r, "invalid BigInt width");
+    if (n != 2 || args[0].type != ZX_NUMBER || args[0].number < 0 ||
+        args[0].number > 9007199254740991.0 || !big_data(args[1])) {
+      zx_error("an integer is cut to a number of bits");
     }
-    ZxValue value = property_bigint(r, n > 1 ? args[1] : zx_void());
-    return big_truncate(r, zx_number(width), value, id == ZX_BUILTIN_BIGINT_AS_INT_N);
+    return big_truncate(r, zx_number(trunc(args[0].number)), args[1],
+                        id == ZX_BUILTIN_BIGINT_AS_INT_N);
   }
   if (id == ZX_BUILTIN_NUMBER) {
     ZxValue value = n ? ordinary_primitive(r, args[0], 0) : zx_number(0);

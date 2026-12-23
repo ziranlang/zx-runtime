@@ -954,10 +954,6 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
   }
   case METHOD_CONSTRUCT: {
     ZxValue constructor = third;
-    if (target.heap->builtin == ZX_BUILTIN_BIGINT ||
-        target.heap->builtin == ZX_BUILTIN_SYMBOL) {
-      property_error(r, "cannot construct a BigInt or Symbol");
-    }
     /* These argument checks precede GetPrototypeFromConstructor. */
     collection_input(r, target.heap->builtin, arg.heap->items, arg.heap->length);
     /* BoundFunction.[[Construct]] prepends the captured arguments, ignores

@@ -167,8 +167,6 @@ static const struct {
                     {ZX_BUILTIN_NUMBER, PARENT_NUMBER},
                     {ZX_BUILTIN_STRING, PARENT_TEXT},
                     {ZX_BUILTIN_ARRAY, PARENT_LIST},
-                    {ZX_BUILTIN_BIGINT, PARENT_BIG},
-                    {ZX_BUILTIN_SYMBOL, PARENT_SYMBOL},
                     {ZX_BUILTIN_MAP, PARENT_TABLES},
                     {ZX_BUILTIN_SET, PARENT_TABLES + 1},
                     {ZX_BUILTIN_WEAK_MAP, PARENT_TABLES + 2},
@@ -531,12 +529,10 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
   if (named(key, "prototype") || named(key, "name") || named(key, "length")) {
     int id = fn.heap->builtin, kind = constructor_kind(id);
     if (kind && named(key, "length")) {
-      return zx_number((id == ZX_BUILTIN_SYMBOL ||
-                        (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_WEAK_SET))
-                           ? 0
-                       : id == ZX_BUILTIN_SUPPRESSED_ERROR ? 3
-                       : id == ZX_BUILTIN_AGGREGATE_ERROR  ? 2
-                                                           : 1);
+      return zx_number(id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_WEAK_SET ? 0
+                       : id == ZX_BUILTIN_SUPPRESSED_ERROR               ? 3
+                       : id == ZX_BUILTIN_AGGREGATE_ERROR                ? 2
+                                                                         : 1);
     }
     if (kind) {
       return named(key, "name") ? zx_utf8(r, parent_name(kind))

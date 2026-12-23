@@ -27,8 +27,12 @@ static ZxValue initialize_realm(ZxRuntime *r, ZxValue *snapshot) {
     builtin_field(r, fields, "prototype", proto, 0);
     builtin_field(r, global, label, ctor, method);
   }
-  for (int i = 0; i < ZX_TA_COUNT; i++) {
-    int kind = i ? PARENT_VIEWS + i : PARENT_FUNCTION;
+  /* The parents of these kinds make their constructors. */
+  for (int i = -2; i < ZX_TA_COUNT; i++) {
+    int kind = i > 0    ? PARENT_VIEWS + i
+               : !i     ? PARENT_FUNCTION
+               : i > -2 ? PARENT_BIG
+                        : PARENT_SYMBOL;
     const char *label = parent_name(kind);
     if (!image_parent(r, kind)) {
       continue;
