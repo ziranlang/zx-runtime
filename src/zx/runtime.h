@@ -217,7 +217,9 @@ typedef struct {
    belong to another text. */
 typedef struct {
   ZxHeap *owner;
-  size_t used, capacity;
+  uint16_t *units;
+  /* Texts use the units from START up to END. */
+  size_t start, end, capacity;
 } ZxTextRoom;
 
 struct ZxHeap {

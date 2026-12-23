@@ -1,4 +1,4 @@
-/* Texts that grow at their end share buffers. Every text that is still held must
+/* Texts that grow at either end share buffers. Every text that is still held must
    keep its contents, whichever of them grows next and whenever values are collected. */
 #include "zx/heap.h"
 #include <assert.h>
@@ -51,9 +51,13 @@ static void random_joins(ZxRuntime *r) {
       continue;
     }
     uint16_t *copy = malloc(length * 2 + 2);
-    memcpy(copy, copies[from], lengths[from] * 2);
-    memcpy(copy + lengths[from], units, size * 2);
-    keep(to, zx_join_strings(r, held[from], right), copy, length);
+    int front = draw(2);
+    memcpy(copy + (front ? size : 0), copies[from], lengths[from] * 2);
+    memcpy(copy + (front ? 0 : lengths[from]), units, size * 2);
+    keep(to,
+         front ? zx_join_strings(r, right, held[from])
+               : zx_join_strings(r, held[from], right),
+         copy, length);
     if (!draw(16)) {
       uint16_t *one = malloc(2);
       *one = 'x';
@@ -68,14 +72,15 @@ static void random_joins(ZxRuntime *r) {
 
 /* N joins of one unit write about 5 * N units, and a text that is no longer held
    gives its buffer back. */
-static void growth(ZxRuntime *r) {
+static void growth(ZxRuntime *r, int front) {
   ZxValue unit = zx_utf8(r, "a"), text = zx_utf8(r, "");
   held[0] = text;
   held[1] = unit;
   size_t written = 0;
   for (int i = 0; i < 100000; i++) {
-    const uint16_t *before = held[0].heap->text;
-    held[0] = zx_join_strings(r, held[0], unit);
+    const uint16_t *before = held[0].heap->text - front;
+    held[0] = front ? zx_join_strings(r, unit, held[0])
+                    : zx_join_strings(r, held[0], unit);
     written += held[0].heap->text == before ? 1 : held[0].heap->length;
   }
   assert(held[0].heap->length == 100000 && written < 900000);
@@ -93,7 +98,8 @@ int main(void) {
   }
   r.roots = &roots;
   random_joins(&r);
-  growth(&r);
+  growth(&r, 0);
+  growth(&r, 1);
   r.roots = roots.parent;
   zx_dispose(&r);
   for (int i = 0; i < HELD; i++) {

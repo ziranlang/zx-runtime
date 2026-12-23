@@ -798,33 +798,37 @@ int zx_string_order(ZxValue left, ZxValue right) {
 /* Texts below this length are copied by each join. */
 enum { TEXT_ROOM_MIN = 512 };
 
-/* A longer text in the buffer of ROOM. The caller writes the added units. */
-static ZxValue shared_text(ZxRuntime *r, ZxTextRoom *room, size_t length) {
+/* A text of LENGTH units at TEXT in the buffer of ROOM, ADDED of them new. The caller
+   writes those. */
+static ZxValue shared_text(ZxRuntime *r, ZxTextRoom *room, uint16_t *text,
+                           size_t length, size_t added) {
   ZxHeap *h = zx_heap_block(r, sizeof *h, sizeof *h);
   h->next = r->heap;
   r->heap = h;
   r->heap_count++;
   h->type = ZX_STRING;
   h->length = length;
-  h->text = room->owner->text;
+  h->text = text;
   h->room = room;
-  r->allocation_bytes += sizeof *h + (length - room->used) * sizeof *h->text;
-  room->used = length;
+  r->allocation_bytes += sizeof *h + added * sizeof *h->text;
   return (ZxValue){ZX_STRING, .heap = h};
 }
 
+/* Where a text gets spare room. */
+enum { ROOM_NONE, ROOM_AFTER, ROOM_BEFORE };
+
 /* The text of a join whose units the caller writes. A long one that is joined
-   again is GROWING and gets a quarter more room, so that adding N units one by one
-   copies about 5 * N units in total. */
-static ZxValue joined_text(ZxRuntime *r, size_t length, bool growing) {
+   again gets a quarter more room, so that adding N units one by one copies about
+   5 * N units in total. */
+static ZxValue joined_text(ZxRuntime *r, size_t length, int spare) {
   /* Marks a text that was joined once. It has no units in common with others. */
-  static ZxTextRoom once = {NULL, SIZE_MAX, 0};
+  static ZxTextRoom once;
   if (length < TEXT_ROOM_MIN) {
     return heap(r, ZX_STRING, length);
   }
   size_t capacity = length + length / 4;
   size_t header = sizeof(ZxHeap) + sizeof(ZxTextRoom);
-  if (!growing || capacity > (SIZE_MAX - header) / sizeof(uint16_t)) {
+  if (!spare || capacity > (SIZE_MAX - header) / sizeof(uint16_t)) {
     ZxValue joined = allocate_heap(r, ZX_STRING, length, true);
     joined.heap->room = &once;
     return joined;
@@ -837,8 +841,13 @@ static ZxValue joined_text(ZxRuntime *r, size_t length, bool growing) {
   h->type = ZX_STRING;
   h->length = length;
   h->room = (ZxTextRoom *)(h + 1);
-  *h->room = (ZxTextRoom){h, length, capacity};
-  h->text = (uint16_t *)(h->room + 1);
+  size_t start = spare == ROOM_BEFORE ? capacity - length : 0;
+  *h->room = (ZxTextRoom){.owner = h,
+                          .units = (uint16_t *)(h->room + 1),
+                          .start = start,
+                          .end = start + length,
+                          .capacity = capacity};
+  h->text = h->room->units + start;
   r->allocation_bytes += bytes;
   return (ZxValue){ZX_STRING, .heap = h};
 }
@@ -847,13 +856,30 @@ static ZxValue joined_text(ZxRuntime *r, size_t length, bool growing) {
    others at once, before any other text can grow. */
 static ZxValue extended_text(ZxRuntime *r, ZxValue left, size_t length) {
   ZxTextRoom *room = left.heap->room;
-  size_t first = left.heap->length;
-  if (room && first == room->used && length <= room->capacity) {
-    return shared_text(r, room, length);
+  uint16_t *text = left.heap->text;
+  size_t first = left.heap->length, added = length - first;
+  if (room && room->owner && text + first == room->units + room->end &&
+      added <= room->capacity - room->end) {
+    room->end += added;
+    return shared_text(r, room, text, length, added);
   }
-  ZxValue text = joined_text(r, length, room != NULL);
-  memcpy(text.heap->text, left.heap->text, first * sizeof *text.heap->text);
-  return text;
+  ZxValue joined = joined_text(r, length, room ? ROOM_AFTER : ROOM_NONE);
+  memcpy(joined.heap->text, text, first * sizeof *text);
+  return joined;
+}
+
+/* The same for a text of LENGTH units that ends with those of RIGHT. */
+static ZxValue preceded_text(ZxRuntime *r, ZxValue right, size_t length) {
+  ZxTextRoom *room = right.heap->room;
+  uint16_t *text = right.heap->text;
+  size_t second = right.heap->length, added = length - second;
+  if (room->owner && text == room->units + room->start && added <= room->start) {
+    room->start -= added;
+    return shared_text(r, room, text - added, length, added);
+  }
+  ZxValue joined = joined_text(r, length, ROOM_BEFORE);
+  memcpy(joined.heap->text + added, text, second * sizeof *text);
+  return joined;
 }
 
 ZxValue zx_join_strings(ZxRuntime *r, ZxValue left, ZxValue right) {
@@ -872,9 +898,15 @@ ZxValue zx_join_strings(ZxRuntime *r, ZxValue left, ZxValue right) {
   if (second > SIZE_MAX / sizeof(uint16_t) - first) {
     zx_error("string length overflow");
   }
-  ZxValue joined = extended_text(r, left, first + second);
-  memcpy(joined.heap->text + first, right.heap->text,
-         second * sizeof *joined.heap->text);
+  ZxValue joined;
+  if (!left.heap->room && right.heap->room) {
+    joined = preceded_text(r, right, first + second);
+    memcpy(joined.heap->text, left.heap->text, first * sizeof *joined.heap->text);
+  } else {
+    joined = extended_text(r, left, first + second);
+    memcpy(joined.heap->text + first, right.heap->text,
+           second * sizeof *joined.heap->text);
+  }
   if (bytes) {
     joined.heap->builtin = ZX_HEAP_BYTES;
   }
