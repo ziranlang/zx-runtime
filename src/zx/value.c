@@ -1286,6 +1286,38 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
   property_error(r, "property access requires an object");
 }
 
+/* Whether adding KEY to RECORD, which lacks it, meets no parent that has it. */
+static int key_is_free(ZxRuntime *r, ZxValue record, ZxValue key) {
+  const ObjectIndex *info = record.heap->data;
+  int kind = instance_kind(record);
+  if (record.heap->builtin != kind || (info && (info->prototype.type != ZX_VOID ||
+                                                info->fixed || info->iterator_kind))) {
+    return 0;
+  }
+  const ZxHeap *parents = r->prototypes.type == ZX_ARRAY ? r->prototypes.heap : NULL;
+  size_t slots = sizeof r->free_keys / sizeof *r->free_keys;
+  struct ZxFreeKey *known =
+      &r->free_keys[((size_t)kind ^ (uintptr_t)key.heap >> 5) % slots];
+  if (known->name == key.heap && known->kind == kind && known->parents == parents &&
+      known->changes == r->parent_changes) {
+    return 1;
+  }
+  ZxValue parent = record_parent(r, record, key);
+  while (parent.type == ZX_OBJECT) {
+    info = parent.heap->data;
+    if (!info || !info->shared || own_field(r, parent, key)) {
+      return 0;
+    }
+    parent = info->prototype;
+  }
+  if (parent.type != ZX_NULL && parent.type != ZX_VOID) {
+    return 0;
+  }
+  parents = r->prototypes.type == ZX_ARRAY ? r->prototypes.heap : NULL;
+  *known = (struct ZxFreeKey){parents, key.heap, r->parent_changes, kind};
+  return 1;
+}
+
 void zx_set(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
   if (v.type == ZX_OBJECT) {
     key = property_key(r, key);
@@ -1304,6 +1336,10 @@ void zx_set(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
         size_t index = object_key(r, v.heap, key, NULL);
         if (index < v.heap->length) {
           v.heap->items[index] = value;
+          return;
+        }
+        if (key.type == ZX_STRING && key_is_free(r, v, key)) {
+          put_field(r, v, key, value);
           return;
         }
       }
@@ -1604,6 +1640,10 @@ static ZxValue intrinsic_prototype(ZxRuntime *r, int kind) {
       }
     }
     r->prototypes.heap->items[kind] = prototype;
+    if (kind == PARENT_RECORD) {
+      object_info(r, prototype)->shared = 1;
+      r->parent_changes++;
+    }
     initialize_prototype(r, kind, prototype);
   }
   return prototype;
@@ -3834,6 +3874,7 @@ void zx_collect(ZxRuntime *r) {
   mark(r->styles);
   mark(r->prototypes);
   memset(r->kind_methods, 0, sizeof r->kind_methods);
+  memset(r->free_keys, 0, sizeof r->free_keys);
   methods_mark(r, mark);
   mark(r->active_realm);
   mark(r->symbol_registry);

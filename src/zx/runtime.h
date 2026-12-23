@@ -514,6 +514,13 @@ struct ZxRuntime {
     ZxValue method;
     int kind;
   } kind_methods[32];
+  /* Keys that no parent of plain records or of a class had, remembered the same way.
+     A new field of that name needs no search for a setter. */
+  struct ZxFreeKey {
+    const ZxHeap *parents, *name;
+    uint64_t changes;
+    int kind;
+  } free_keys[32];
 };
 
 /* Ends the process. A host with threads of its own sets zx_before_exit to stop
