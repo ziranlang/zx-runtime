@@ -137,6 +137,10 @@ typedef struct {
   uint32_t op_start, result_capacity;
   ZxSsaDominator *dom;
   Block01 *cfg;
+  /* For each shared register, the blocks in which it holds a value, then those that
+   * such a value enters. The last word is 0 without a value to free yet, 1 with one,
+   * else 2 and the block whose scope exit freed it. */
+  uint32_t **homes, home_count;
 } Decode01;
 
 static uint32_t vector01(Reader *in, uint32_t width) {
@@ -364,6 +368,10 @@ static void define01(Decode01 *d, Value01 v) {
     v.uses = d->values[d->count].uses;
     if (d->dom && v.saved) {
       move01(d, v.saved - 1, v.slot, v.type);
+      if (!zx01_scalar(v.type)) {
+        uint32_t home = v.saved - 1 - (d->fn->registers - d->home_count);
+        d->homes[home][2 * ((d->blocks + 31) / 32)] = 1;
+      }
     }
   }
   if (d->ends && v.type != ZX01_CELL && v.slot >= (d->block ? d->base : 0) &&
@@ -743,6 +751,26 @@ static void transfer01(Decode01 *d, uint32_t *edge) {
   }
   for (unsigned i = 0; i < n; i++) {
     move01(d, base + i, src[i], types[i]);
+  }
+}
+
+/* A scope exit also ends the shared values that do not enter TARGET. */
+static void clear_homes01(Decode01 *d, uint32_t target) {
+  uint32_t first = d->fn->registers - d->home_count;
+  uint32_t words = (d->blocks + 31) / 32, bit = 1u << (target % 32);
+  for (uint32_t i = 0, dead = 0; i <= d->home_count; i++) {
+    uint32_t *home = i < d->home_count ? d->homes[i] : NULL;
+    uint32_t *held = home ? home + 2 * words : NULL;
+    if (home && *held && !(home[words + target / 32] & bit) &&
+        (*held == 1 || !zx_ssa_dominates(d->dom, d->blocks, *held - 2, d->block))) {
+      *held = d->block + 2;
+      dead++;
+    } else if (dead) {
+      uint32_t *range = emit01(d, ZX_OP_CLEAR, 2);
+      range[0] = first + i - dead;
+      range[1] = dead;
+      dead = 0;
+    }
   }
 }
 
@@ -1208,8 +1236,11 @@ static void decode_op01(Decode01 *d, int last) {
     transfer01(d, a);
     if (op == ZX01_SCOPE_EXIT) {
       require01(in, d->block != 0, "scope exit from entry");
-      emit01(d, ZX_OP_CLEAR, 2)[0] = a[1];
+      uint32_t *range = emit01(d, ZX_OP_CLEAR, 2);
+      range[0] = a[1];
+      range[1] = 0;
       d->cfg[d->block].clear = d->fn->length;
+      clear_homes01(d, a[0]);
     }
     if (a[0] != d->block + 1) {
       emit01(d, ZX_OP_JUMP, 1)[0] = a[0];
@@ -1478,19 +1509,22 @@ static void homes01(Decode01 *d, uint32_t *work) {
       }
     }
     if (home == count) {
-      homes[count++] = alloc(words, sizeof **homes);
+      homes[count++] = alloc(2 * words + 1, sizeof **homes);
     }
     for (uint32_t k = 0; k < words; k++) {
       homes[home][k] |= live[k];
+    }
+    /* The second half has the blocks that the value enters. */
+    live[v->block / 32] &= ~(1u << (v->block % 32));
+    for (uint32_t k = 0; k < words; k++) {
+      homes[home][words + k] |= live[k];
     }
     require01(d->in, home < UINT32_MAX - d->fn->registers, "shared register limit");
     v->saved = d->fn->registers + home + 1;
   }
   d->fn->registers += count;
-  for (uint32_t i = 0; i < count; i++) {
-    free(homes[i]);
-  }
-  free(homes);
+  d->homes = homes;
+  d->home_count = count;
   free(live);
   free(heads);
   free(pred);
@@ -1543,6 +1577,9 @@ static void body01(Decode01 *d) {
       for (uint32_t i = 0; i < d->blocks; ++i) {
         d->cfg[i].count = 0;
       }
+      for (uint32_t i = 0; i < d->home_count; i++) {
+        d->homes[i][2 * ((d->blocks + 31) / 32)] = 0;
+      }
       fn->length = d->environment = 0;
       fn->locals = fn->arity;
       d->declared = d->count;
@@ -1574,6 +1611,12 @@ static void body01(Decode01 *d) {
     }
     free(d->dom);
     d->dom = NULL;
+    for (uint32_t i = 0; i < d->home_count; i++) {
+      free(d->homes[i]);
+    }
+    free(d->homes);
+    d->homes = NULL;
+    d->home_count = 0;
     free(d->ends);
     d->ends = NULL;
   }
@@ -1597,7 +1640,7 @@ static void body01(Decode01 *d) {
     /* Block temporaries share one range. A scope exit releases the entire
        range, including stale slots from a longer predecessor. Entry values
        and promoted cells are outside the range. */
-    if (op->op == ZX_OP_CLEAR) {
+    if (op->op == ZX_OP_CLEAR && !op->args[1]) {
       op->args[0] += d->base;
       op->args[1] = temporaries - op->args[0];
     }
