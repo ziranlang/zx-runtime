@@ -227,7 +227,12 @@ static ZxValue invoke_wrapped(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   ZxScratch scratch;
   ZxValue *frame = zx_scratch_begin(r, &scratch, arity);
   if (first) {
-    frame[0] = saved[1].number >= 2 ? new_target : receiver;
+    if (saved[1].type == ZX_NUMBER && saved[1].number == 4) {
+      ZxValue both[] = {receiver, new_target};
+      frame[0] = zx_array(r, both, 2);
+    } else {
+      frame[0] = saved[1].number >= 2 ? new_target : receiver;
+    }
   }
   size_t provided = fixed < n ? fixed : n;
   if (provided) {

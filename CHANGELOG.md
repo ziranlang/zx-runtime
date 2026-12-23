@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - `PROPERTY_DEFINE` on an object with its own rules asks that object, also in a program with an HTML page.
+- `FUNCTION_WRAP` can give a function its receiver and the function being constructed together.
 - `FUNCTION_WRAP` gives a function the plain list of its arguments; the arguments object is made by `ziran/javascript`.
 - Code that only some programs need is marked (`parts.h`), so a web build can leave out what its program never reaches. Everywhere else the marks are nothing.
 - Built with `ZX_RESUMABLE`, a call that waits keeps its frames beside the C stack and needs no stack of its own (`waiting.h`). Other builds are unchanged.
