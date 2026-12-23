@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Small values take their memory from a run of free places, so a new record takes about 6 ns instead of 10 and a short array 4 instead of 8 in native programs.
 - A program can describe an error that nothing catches (`ERROR_TEXT`), so a Python exception in a handler shows its type and message instead of "uncaught object value".
 - A host can add an image with several modules and classes to a program that runs.
 - Reading the `length` of a typed array takes about 11 ns instead of 104 in native programs, as long as the program changes nothing about it.

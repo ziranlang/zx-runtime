@@ -450,12 +450,41 @@ enum {
   ZX_TEXT_SPAN = 256
 };
 
+/* Free memory for values of one size: the next one starts at NEXT, unless that is END.
+   The values from NEXT to END count as made already. */
+typedef struct {
+  char *next, *end;
+  struct ZxHeapPage *page;
+  size_t stride;
+} ZxRun;
+
+/* What an operation in compiled code needs for a new record or array: its names and its
+   run. It holds for operand NAMES and for WHAT is made while ROUND is that of the
+   runner. */
+typedef struct {
+  const uint32_t *names;
+  const ZxValue *keys;
+  ZxRun *run;
+  uint32_t what, round;
+} ZxShape;
+
+enum { ZX_SIZE_CLASSES = 64, ZX_SHAPES = 64, ZX_LIST_KIND = -1 };
+
+/* What a shape makes: COUNT values, which is never 0, in a record of a class, or in an
+   array for kind -1. */
+#define ZX_SHAPE(kind, count) ((uint32_t)(count) << 16 | (uint16_t)(kind))
+
+/* What compiled code reads in place. */
 typedef struct {
   /* The operations above whose method is where the runner published it. A call sets
      its bit after it looked, and each change of a parent of the runner clears all. */
   uint32_t methods;
+  /* Counts the changes of parents and the collections. */
+  uint32_t round;
   /* The texts of one ASCII unit, made when they are first needed. */
   ZxHeap *letters[128];
+  ZxRun runs[ZX_SIZE_CLASSES];
+  ZxShape shapes[ZX_SHAPES];
 } ZxTexts;
 
 struct ZxRuntime {
@@ -789,8 +818,25 @@ ZxValue *zx_list_room(ZxRuntime *, ZxHeap *list, ZxHeap *name, uint32_t bit);
 /* A new record of a class, or a plain one for kind 0, with fields named by these text
    numbers. NULL when a field may not simply be added; an instance made the ordinary way
    then tells. NAMES stay where they are for as long as the program runs. The caller
-   writes the values at once. */
-ZxHeap *zx_new_record(ZxRuntime *, int kind, const uint32_t *names, size_t count);
+   writes the values at once. Shape SLOT then tells compiled code how to make more. */
+ZxHeap *zx_new_record(ZxRuntime *, int kind, const uint32_t *names, size_t count,
+                      uint32_t slot);
+/* The same for an array of COUNT values. */
+ZxHeap *zx_new_list(ZxRuntime *, size_t count, uint32_t slot);
+/* How many values count as made without being so. */
+static inline size_t zx_runs_unused(const ZxRuntime *r) {
+  size_t count = 0;
+  for (unsigned i = 0; i < ZX_SIZE_CLASSES; i++) {
+    const ZxRun *run = &r->texts.runs[i];
+    count += run->stride ? (size_t)(run->end - run->next) / run->stride : 0;
+  }
+  return count;
+}
+/* A parent has changed: what was found through it no longer holds. */
+static inline void zx_parents_changed(ZxRuntime *r) {
+  r->texts.methods = 0;
+  r->texts.round++;
+}
 void zx_stack_dispose(ZxStackChunk *);
 ZxValue *zx_stack_values(ZxRuntime *, size_t count);
 ZxFrame zx_frame(ZxRuntime *, ZxValue, const ZxValue *, size_t);

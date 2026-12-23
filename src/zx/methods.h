@@ -235,7 +235,7 @@ static const ZxMethodEntry *method_find(const ZxRuntime *r, int kind, ZxValue na
 }
 
 static ZxMethodEntry *method_add(ZxRuntime *r, int kind, ZxValue name) {
-  r->texts.methods = 0;
+  zx_parents_changed(r);
   if ((r->method_count + 1) * 2 > r->method_capacity) {
     ZxMethodEntry *old = r->methods;
     size_t count = r->method_capacity;

@@ -20,7 +20,7 @@ static void switch_realm(ZxRuntime *r, ZxValue next) {
   r->active_realm = next;
   memcpy(r->builtins, to, sizeof r->builtins);
   r->prototypes = to[REALM_PROTOTYPES];
-  r->texts.methods = 0;
+  zx_parents_changed(r);
   r->atomics = to[REALM_ATOMICS];
 }
 

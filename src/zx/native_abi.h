@@ -8,7 +8,7 @@
    Bump the first word for changes to calling conventions or semantics that
    do not change offsets. Never compare padded structs or process addresses. */
 static const uint32_t zx_native_layout[] = {
-    5,
+    6,
     sizeof(void *),
     sizeof(size_t),
     ZX_BUILTIN_COUNT,
@@ -125,6 +125,11 @@ static const uint32_t zx_native_layout[] = {
     FIELD(ZxRuntime, interned_bytes),
     FIELD(ZxRuntime, short_ascii),
     FIELD(ZxRuntime, texts),
+    FIELD(ZxTexts, letters),
+    FIELD(ZxTexts, runs),
+    FIELD(ZxTexts, shapes),
+    sizeof(ZxRun),
+    sizeof(ZxShape),
     FIELD(ZxRuntime, empty_pack),
     FIELD(ZxRuntime, direct_functions),
     FIELD(ZxRuntime, frame),

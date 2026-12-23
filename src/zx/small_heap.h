@@ -17,11 +17,12 @@ typedef struct {
    outside the page. Larger blocks are linked from the runtime. */
 enum {
   ZX_PAGE_BYTES = 32768,
-  ZX_SIZE_CLASSES = 64,
   ZX_SLOT_STEP = 16,
   /* Slots are at least this far apart. */
   ZX_SLOT_GRAIN = sizeof(void *) == 8 ? 64 : 32,
   ZX_PAGE_WORDS = ZX_PAGE_BYTES / ZX_SLOT_GRAIN / 32,
+  /* A run of free slots is about this long. */
+  ZX_RUN_BYTES = 4096,
   /* Empty pages that stay for the next values: as much as any program may
      allocate between two collections. */
   ZX_SPARE_PAGES = 1024 * 1024 / ZX_PAGE_BYTES
@@ -144,6 +145,50 @@ static inline ZxHeapPage *zx_page_new(ZxRuntime *r, unsigned bucket) {
   return page;
 }
 
+/* The next free slots in a row, which count as live values from now on. */
+static __attribute__((noinline, unused)) void zx_run_fill(ZxRuntime *r,
+                                                          unsigned bucket) {
+  ZxHeapPage *page = r->heap_pool ? r->heap_pool->available[bucket] : NULL;
+  if (!page) {
+    page = zx_page_new(r, bucket);
+  }
+  unsigned first = page->free, end = first + 1,
+           limit = first + 1 + ZX_RUN_BYTES / page->stride;
+  if (limit > page->count) {
+    limit = page->count;
+  }
+  while (end < limit &&
+         !zx_page_has(page->kept, zx_page_bit(page, zx_page_slot(page, end)))) {
+    end++;
+  }
+  if (page->used < end) {
+    page->used = end;
+  }
+  page->live += end - first;
+  page->free = zx_page_free(page, end);
+  if (page->free == page->count) {
+    zx_page_remove(page);
+  }
+  size_t bytes = (size_t)(end - first) * page->stride;
+  r->heap_count += end - first;
+  r->allocation_bytes += bytes;
+  char *start = (char *)zx_page_slot(page, first) - sizeof(ZxSlotHeader);
+  r->texts.runs[bucket] = (ZxRun){start, start + bytes, page, page->stride};
+}
+
+/* Gives the unused slots back, before something looks at the pages. */
+static inline void zx_runs_end(ZxRuntime *r) {
+  r->heap_count -= zx_runs_unused(r);
+  for (unsigned i = 0; i < ZX_SIZE_CLASSES; i++) {
+    ZxRun *run = &r->texts.runs[i];
+    for (; run->next != run->end; run->next += run->stride) {
+      ((ZxHeap *)((ZxSlotHeader *)run->next + 1))->type = 0;
+      run->page->live--;
+    }
+    *run = (ZxRun){0};
+  }
+}
+
 /* A block that starts with a ZxHeap. The next collection frees it if it is not
    marked. The caller sets its type before that. */
 static inline void *zx_heap_block(ZxRuntime *r, size_t bytes, size_t clear) {
@@ -160,28 +205,19 @@ static inline void *zx_heap_block(ZxRuntime *r, size_t bytes, size_t clear) {
     ZxHeap *block = memset(slot + 1, 0, clear);
     block->next = r->heap;
     r->heap = block;
+    r->heap_count++;
+    r->allocation_bytes += bytes;
     return block;
   }
   unsigned bucket = (bytes - 1) / ZX_SLOT_STEP;
-  ZxHeapPage *page = r->heap_pool ? r->heap_pool->available[bucket] : NULL;
-  if (!page) {
-    page = zx_page_new(r, bucket);
+  ZxRun *run = &r->texts.runs[bucket];
+  if (run->next == run->end) {
+    zx_run_fill(r, bucket);
   }
-  ZxHeap *block = zx_page_slot(page, page->free);
-  ((ZxSlotHeader *)block - 1)->page = page;
-  page->live++;
-  unsigned next = page->free + 1;
-  if (next > page->used) {
-    /* No slot from here on was ever used. */
-    page->used = next;
-  } else {
-    next = zx_page_free(page, next);
-  }
-  page->free = next;
-  if (next == page->count) {
-    zx_page_remove(page);
-  }
-  return memset(block, 0, clear);
+  slot = (ZxSlotHeader *)run->next;
+  run->next += run->stride;
+  slot->page = run->page;
+  return memset(slot + 1, 0, clear);
 }
 
 /* Frees a block that is not in a page. */

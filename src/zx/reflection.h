@@ -1136,7 +1136,7 @@ static void method_place(ZxRuntime *r, ZxValue parent, ZxMethodEntry *entry) {
   entry->slot = object_key(r, parent.heap, entry->name, NULL);
   /* Every change of the parent counts from now on. */
   object_info(r, parent)->shared = 1;
-  r->texts.methods = 0;
+  zx_parents_changed(r);
 }
 
 /* The parent that an image made for KIND can hold the methods of the runner. */

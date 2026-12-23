@@ -86,6 +86,8 @@ static ZxValue allocate_heap(ZxRuntime *r, int type, size_t n, bool fill_string)
       memset(h, 0, header);
       h->next = r->heap;
       r->heap = h;
+      r->heap_count++;
+      r->allocation_bytes += header + bytes;
     } else {
       h = zx_heap_block(r, header + bytes, header);
     }
@@ -94,10 +96,8 @@ static ZxValue allocate_heap(ZxRuntime *r, int type, size_t n, bool fill_string)
     size_t size = header + (string || fixed ? bytes : 0);
     h = zx_heap_block(r, size, size);
   }
-  r->heap_count++;
   h->type = type;
   h->length = h->capacity = n;
-  r->allocation_bytes += header + bytes;
   if (string) {
     h->text = (uint16_t *)(h + 1);
   } else if (fixed) {
@@ -106,6 +106,7 @@ static ZxValue allocate_heap(ZxRuntime *r, int type, size_t n, bool fill_string)
   } else if (bytes) {
     zx_heap_owns(h);
     h->items = allocate(bytes);
+    r->allocation_bytes += bytes;
   }
   if (type == ZX_OBJECT && n) {
     h->keys = h->items + n;
@@ -256,8 +257,6 @@ static ZxHeap *shared_record(ZxRuntime *r, int kind, ZxNames *names) {
   size_t count = names->count, size = sizeof(FixedHeap) + count * sizeof(ZxValue);
   FixedHeap *record = zx_heap_block(r, size, sizeof *record);
   ZxHeap *h = &record->header;
-  r->heap_count++;
-  r->allocation_bytes += size;
   h->type = ZX_OBJECT;
   h->builtin = (int16_t)kind;
   h->length = h->capacity = count;
@@ -941,12 +940,11 @@ enum { TEXT_ROOM_MIN = 512 };
 static ZxValue shared_text(ZxRuntime *r, ZxTextRoom *room, uint16_t *text,
                            size_t length, size_t added) {
   ZxHeap *h = zx_heap_block(r, sizeof *h, sizeof *h);
-  r->heap_count++;
   h->type = ZX_STRING;
   h->length = length;
   h->text = text;
   h->room = room;
-  r->allocation_bytes += sizeof *h + added * sizeof *h->text;
+  r->allocation_bytes += added * sizeof *h->text;
   return (ZxValue){ZX_STRING, .heap = h};
 }
 
@@ -971,7 +969,6 @@ static ZxValue joined_text(ZxRuntime *r, size_t length, int spare) {
   }
   size_t bytes = header + capacity * sizeof(uint16_t);
   ZxHeap *h = zx_heap_block(r, bytes, header);
-  r->heap_count++;
   h->type = ZX_STRING;
   h->length = length;
   h->room = (ZxTextRoom *)(h + 1);
@@ -982,7 +979,6 @@ static ZxValue joined_text(ZxRuntime *r, size_t length, int spare) {
                           .end = start + length,
                           .capacity = capacity};
   h->text = h->room->units + start;
-  r->allocation_bytes += bytes;
   return (ZxValue){ZX_STRING, .heap = h};
 }
 
@@ -1540,12 +1536,37 @@ static ZxNames *free_layout(ZxRuntime *r, int kind, const uint32_t *names,
   return shared;
 }
 
-ZxHeap *zx_new_record(ZxRuntime *r, int kind, const uint32_t *names, size_t count) {
+/* Tells compiled code how to make more values like the new one. */
+static void keep_shape(ZxRuntime *r, uint32_t slot, const ZxHeap *made,
+                       const uint32_t *names, int kind) {
+  const ZxHeapPage *page = ((const ZxSlotHeader *)made - 1)->page;
+  if (page && made->length && made->length <= UINT16_MAX) {
+    r->texts.shapes[slot % ZX_SHAPES] =
+        (ZxShape){names, made->keys, &r->texts.runs[page->bucket],
+                  ZX_SHAPE(kind, made->length), r->texts.round};
+  }
+}
+
+ZxHeap *zx_new_list(ZxRuntime *r, size_t count, uint32_t slot) {
+  ZxHeap *list = heap(r, ZX_ARRAY, count).heap;
+  if (inline_values(list)) {
+    keep_shape(r, slot, list, NULL, ZX_LIST_KIND);
+  }
+  return list;
+}
+
+ZxHeap *zx_new_record(ZxRuntime *r, int kind, const uint32_t *names, size_t count,
+                      uint32_t slot) {
   bool few = count <= ZX_SHARED_FIELDS;
   if (kind || (few && count)) {
     ZxNames *shared = few ? free_layout(r, kind, names, count) : NULL;
-    if (!shared || count) {
-      return shared ? shared_record(r, kind, shared) : NULL;
+    if (!shared) {
+      return NULL;
+    }
+    if (count) {
+      ZxHeap *record = shared_record(r, kind, shared);
+      keep_shape(r, slot, record, names, kind);
+      return record;
     }
   }
   ZxHeap *record = heap(r, ZX_OBJECT, count).heap;
@@ -4218,6 +4239,7 @@ void zx_collect(ZxRuntime *r) {
   ZxHeap *outer = pending;
   pending = NULL;
   r->names_round++;
+  r->texts.round++;
   mark_values(r->program.strings, r->program.string_count);
   for (uint32_t i = 0; i < r->program.resource_count; i++) {
     mark(r->program.resources[i].value);
@@ -4271,6 +4293,8 @@ void zx_collect(ZxRuntime *r) {
   pending = outer;
   memset(r->interned_bytes, 0, sizeof r->interned_bytes);
   memset(r->short_ascii, 0, sizeof r->short_ascii);
+  /* Following weak references may have made values, so not earlier. */
+  zx_runs_end(r);
   /* Keep the allocation budget proportional to live storage. Count each
    * backing buffer once, independently of how many views share its bytes.
    * A fixed ceiling bounds the extra space between collections. */
@@ -4397,6 +4421,7 @@ void zx_dispose(ZxRuntime *r) {
     next = h->next;
     release(NULL, h);
   }
+  zx_runs_end(r);
   ZxHeapPool *pool = r->heap_pool;
   for (ZxHeapPage *page = pool ? pool->pages : NULL, *next; page; page = next) {
     next = page->next_page;
