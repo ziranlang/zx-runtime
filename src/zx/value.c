@@ -847,14 +847,24 @@ static ZxValue zx_math(unsigned operation, const ZxValue *args, size_t n) {
       ziran_scalar(operation, args[0].number, n == 2 ? args[1].number : 0));
 }
 
+#if defined(__ANDROID__) && !defined(__LP64__)
+/* time_t ends in 2038 on these phones. */
+#include <time64.h>
+typedef time64_t LocalTime;
+#define LOCAL_TIME_OF localtime64_r
+#else
+typedef time_t LocalTime;
+#define LOCAL_TIME_OF localtime_r
+#endif
+
 void zx_local_time(double seconds, struct tm *local) {
   if (!isfinite(seconds) || fabs(seconds) > 8640000000000.0) {
     zx_error("localTime requires a valid epoch timestamp in seconds");
   }
-  if (sizeof(time_t) < 8 && (seconds < -2147483648.0 || seconds >= 2147483648.0)) {
+  if (sizeof(LocalTime) < 8 && (seconds < -2147483648.0 || seconds >= 2147483648.0)) {
     zx_error("timestamp is outside the platform local-time range");
   }
-  time_t whole = (time_t)floor(seconds);
+  LocalTime whole = (LocalTime)floor(seconds);
 #ifdef ZX_PORTABLE
   struct tm *converted = localtime(&whole);
   if (!converted) {
@@ -866,7 +876,7 @@ void zx_local_time(double seconds, struct tm *local) {
     zx_error("cannot convert local time");
   }
 #else
-  if (!localtime_r(&whole, local)) {
+  if (!LOCAL_TIME_OF(&whole, local)) {
     zx_error("cannot convert local time");
   }
 #endif
