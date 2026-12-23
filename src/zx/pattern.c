@@ -1,6 +1,12 @@
 /* PCRE2 patterns over UTF-16 code units, for every language. A language's own
- * pattern syntax, flags, group names and match objects belong to its module. */
+ * pattern syntax, flags, group names and match objects belong to its module.
+ * A program that uses no patterns links pattern_missing.c in place of this file
+ * and src/pcre2.c. */
+#include "heap.h"
+#include "../../modules/text/case.h"
 #include "../pcre2.h"
+
+#include <math.h>
 
 /* Bit 4 says the caller ignores groups of an earlier repetition. PCRE2 reports
  * them; a runner over another matcher may not. */
@@ -48,7 +54,7 @@ static int pattern_integer(ZxValue value, double limit) {
          value.number == trunc(value.number);
 }
 
-static ZxValue pattern_compile(ZxRuntime *r, const ZxValue *args, size_t n) {
+ZxValue zx_pattern_compile(ZxRuntime *r, const ZxValue *args, size_t n) {
   if (n != 2 || args[0].type != ZX_STRING || !pattern_integer(args[1], 8)) {
     zx_error("PATTERN_COMPILE takes a text and option bits");
   }
@@ -79,7 +85,11 @@ static ZxValue pattern_compile(ZxRuntime *r, const ZxValue *args, size_t n) {
     int size = pcre2_get_error_message(error, reason, 256);
     return size < 0 ? zx_utf8(r, "invalid pattern") : zx_string(r, reason, size);
   }
-  Pattern *pattern = allocate(sizeof *pattern);
+  Pattern *pattern = malloc(sizeof *pattern);
+  if (!pattern) {
+    pcre2_code_free(code);
+    zx_error("cannot allocate a pattern");
+  }
   *pattern =
       (Pattern){code, pcre2_match_data_create_from_pattern(code, NULL), NULL, given, 0};
   int callouts = pattern_has_callouts(args[0].heap);
@@ -179,7 +189,7 @@ static ZxValue pattern_offset(PCRE2_SIZE offset) {
  * and then where the match starts. */
 static void pattern_texts(ZxRuntime *r, ZxValue *place, const ZxValue *held,
                           const PCRE2_SIZE *pairs, size_t count) {
-  *place = heap(r, ZX_ARRAY, count + 1);
+  *place = zx_array(r, NULL, count + 1);
   for (size_t i = 0; i < count; i++) {
     place->heap->items[i] = zx_void();
   }
@@ -230,7 +240,7 @@ static ZxValue pattern_all(ZxRuntime *r, Pattern *pattern, ZxValue text,
   }
   int single = mode & PATTERN_WHOLE, texts = mode & PATTERN_TEXTS;
   size_t length = single || texts ? used / count : used;
-  held[1] = heap(r, ZX_ARRAY, length);
+  held[1] = zx_array(r, NULL, length);
   for (size_t i = 0; i < length; i++) {
     held[1].heap->items[i] = single || texts ? zx_void() : pattern_offset(offsets[i]);
   }
@@ -247,7 +257,7 @@ static ZxValue pattern_all(ZxRuntime *r, Pattern *pattern, ZxValue text,
   return held[1];
 }
 
-static ZxValue pattern_match(ZxRuntime *r, const ZxValue *args, size_t n) {
+ZxValue zx_pattern_match(ZxRuntime *r, const ZxValue *args, size_t n) {
   Pattern *pattern = n == 4 ? zx_userdata_data(args[0], &pattern_class) : NULL;
   if (!pattern || args[1].type != ZX_STRING ||
       !pattern_integer(args[2], 9007199254740992.) || !pattern_integer(args[3], 64)) {
@@ -269,7 +279,7 @@ static ZxValue pattern_match(ZxRuntime *r, const ZxValue *args, size_t n) {
         zx_text_pair_at(held[0].heap->text, held[0].heap->length, subject.start - 1)) {
       zx_error("PATTERN_MATCH starts inside a surrogate pair");
     }
-    held[3] = well_formed(r, held[0], 1);
+    held[3] = zx_well_formed(r, held[0], 1);
   }
   ZxRoots roots = {r->roots, held, 4};
   r->roots = &roots;
@@ -291,7 +301,7 @@ static ZxValue pattern_match(ZxRuntime *r, const ZxValue *args, size_t n) {
   } else if (mode & PATTERN_TEXTS) {
     pattern_texts(r, &held[1], held, pairs, groups);
   } else {
-    held[1] = heap(r, ZX_ARRAY, 2 * groups);
+    held[1] = zx_array(r, NULL, 2 * groups);
     for (size_t i = 0; i < 2 * groups; i++) {
       held[1].heap->items[i] = pattern_offset(pairs[i]);
     }

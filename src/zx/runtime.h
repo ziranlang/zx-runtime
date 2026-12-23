@@ -528,8 +528,14 @@ const char *zx_byte_view(ZxRuntime *, ZxValue);
 ZxValue zx_text(ZxRuntime *, ZxValue);
 /* A text in upper or lower case, without the rules of one human language. */
 ZxValue zx_text_case(ZxRuntime *, ZxValue text, int upper);
+/* Whether a text has no lone surrogates, or with REPAIR a text without them. */
+ZxValue zx_well_formed(ZxRuntime *, ZxValue text, int repair);
+/* The builtins of pattern.c, for the texts of every language. */
+ZxValue zx_pattern_compile(ZxRuntime *, const ZxValue *, size_t);
+ZxValue zx_pattern_match(ZxRuntime *, const ZxValue *, size_t);
 ZxValue zx_import_request(ZxRuntime *, ZxValue, ZxValue, int *);
 int zx_is_symbol(ZxValue);
+/* Without items, the caller fills the array before it does anything else. */
 ZxValue zx_array(ZxRuntime *, const ZxValue *, size_t);
 /* A plain value as tree bytes, and back (value_tree.h). */
 int32_t zx_tree_write(ZxRuntime *, ZxValue, unsigned char *, size_t);

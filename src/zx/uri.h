@@ -15,7 +15,7 @@ static int uri_safe(unsigned c, int component) {
 }
 
 static ZxValue uri_encode(ZxRuntime *r, ZxValue text, int component) {
-  if (!zx_truth(well_formed(r, text, 0))) {
+  if (!zx_truth(zx_well_formed(r, text, 0))) {
     malformed_uri(r);
   }
   size_t size = 0, length = 0;

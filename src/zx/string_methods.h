@@ -128,7 +128,7 @@ static ZxValue string_concat(ZxRuntime *r, ZxValue value, const ZxValue *args,
   return result;
 }
 
-static ZxValue well_formed(ZxRuntime *r, ZxValue value, int repair) {
+ZxValue zx_well_formed(ZxRuntime *r, ZxValue value, int repair) {
   ZxValue result = value;
   const uint16_t *text = value.heap->text;
   size_t length = value.heap->length;
@@ -409,7 +409,7 @@ static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
     return 1;
   case CORE_TEXT_IS_WELL_FORMED:
   case CORE_TEXT_WELL_FORMED:
-    *out = well_formed(r, value, core == CORE_TEXT_WELL_FORMED);
+    *out = zx_well_formed(r, value, core == CORE_TEXT_WELL_FORMED);
     return 1;
   default:
     return 0;
@@ -419,4 +419,3 @@ static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
 ZxValue zx_text_case(ZxRuntime *r, ZxValue text, int upper) {
   return string_case(r, text, upper, CASE_DEFAULT);
 }
-

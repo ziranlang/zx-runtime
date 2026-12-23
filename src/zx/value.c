@@ -497,7 +497,7 @@ char *zx_to_utf8(ZxRuntime *r, ZxValue v) {
 
 ZxValue zx_array(ZxRuntime *r, const ZxValue *p, size_t n) {
   ZxValue v = heap(r, ZX_ARRAY, n);
-  if (n) {
+  if (n && p) {
     memcpy(v.heap->items, p, n * sizeof *p);
   }
   return v;
@@ -1043,8 +1043,6 @@ static ZxValue state_get(ZxValue, ZxValue);
 static ZxValue state_name(ZxValue);
 static ZxValue exotic_state(ZxValue);
 static void exotic_revoke(ZxValue);
-static ZxValue pattern_compile(ZxRuntime *, const ZxValue *, size_t);
-static ZxValue pattern_match(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue locale_call(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue uri_builtin(ZxRuntime *, int, ZxValue);
 static ZxValue exotic_own_keys(ZxRuntime *, ZxValue, int, int);
@@ -2359,9 +2357,9 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return zx_native_closure(r, call_bound_function, captures, 3);
     }
     case ZX_BUILTIN_PATTERN_COMPILE:
-      return pattern_compile(r, args, n);
+      return zx_pattern_compile(r, args, n);
     case ZX_BUILTIN_PATTERN_MATCH:
-      return pattern_match(r, args, n);
+      return zx_pattern_match(r, args, n);
     case ZX_BUILTIN_METHOD_DEFINE:
       return method_define(r, args, n);
     default:
@@ -3467,7 +3465,6 @@ ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
 #include "module_import.h"
 
 #include "locale_data.h"
-#include "pattern.h"
 
 ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
                   size_t n) {
