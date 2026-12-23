@@ -196,11 +196,12 @@ enum {
   ZX_IMAGE_PROVIDERS = INT32_MAX / ZX_IMAGE_SPAN
 };
 
-/* Embedded first in a numeric view. Fixed non-shared words never move,
+/* Embedded first in a numeric view. Fixed non-shared elements never move,
  * but their owning buffer can still detach between two operations. */
 typedef struct {
   unsigned char *data;
   const int *detached;
+  int kind;
 } ZxViewSpan;
 
 /* The buffer of a text that grows at its end. The text that owns it and every
@@ -221,7 +222,8 @@ struct ZxHeap {
     uint32_t function;
     /* Immutable strings reuse the function slot for indexed property lookup. */
     uint32_t property_hash;
-    /* For userdata, nonzero only for fixed, non-shared Uint32Array views. */
+    /* For userdata, nonzero only for typed arrays of numbers whose bytes stay
+       where they are: how many elements they have. */
     uint32_t fixed_words;
   };
 

@@ -29,7 +29,7 @@ typedef struct {
 } NumericView;
 
 _Static_assert(offsetof(NumericView, span) == 0,
-               "compiled fixed word accesses use the numeric view prefix");
+               "compiled element accesses use the numeric view prefix");
 
 static void trace_view(void *p, void (*mark)(ZxValue)) {
   mark(((NumericView *)p)->buffer);
@@ -421,20 +421,20 @@ static ZxValue new_view(ZxRuntime *r, int kind, ZxValue buffer, size_t offset,
   if (!view) {
     zx_error("out of memory");
   }
-  *view = (NumericView){
-      .span = {storage->shared ? NULL : storage->bytes + offset, &storage->detached},
-      .buffer = buffer,
-      .offset = offset,
-      .length = length,
-      .kind = kind,
-      .width = width,
-      .runtime = r,
-      .initial_offset = offset,
-      .initial_length = length};
+  *view = (NumericView){.span = {storage->shared ? NULL : storage->bytes + offset,
+                                 &storage->detached, kind},
+                        .buffer = buffer,
+                        .offset = offset,
+                        .length = length,
+                        .kind = kind,
+                        .width = width,
+                        .runtime = r,
+                        .initial_offset = offset,
+                        .initial_length = length};
   ZxValue result =
       zx_userdata(r, &view_class, view, zx_native_closure(r, view_access, NULL, 0));
-  if (kind == ZX_TA_U32 && !storage->shared && !storage->resizable &&
-      !storage->shareable && length <= UINT32_MAX / sizeof(uint32_t)) {
+  if (kind >= ZX_TA_I8 && kind <= ZX_TA_F64 && !storage->shared &&
+      !storage->resizable && !storage->shareable) {
     result.heap->fixed_words = (uint32_t)length;
   }
   return result;
