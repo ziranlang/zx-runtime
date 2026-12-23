@@ -1211,6 +1211,20 @@ static int method_in_place(ZxRuntime *r, const ZxMethodEntry *entry) {
   return known_prototype(r, method_owners[entry->core / CORE_KIND]).type == ZX_VOID;
 }
 
+/* The method of a table that nothing has replaced, or nothing. */
+static ZxValue table_method(ZxRuntime *r, ZxValue table, ZxValue name) {
+  if (name.type != ZX_STRING || !zx_collection_kind(table) ||
+      table.heap->items[1].type != ZX_VOID || table.heap->items[2].type != ZX_VOID) {
+    return zx_void();
+  }
+  const ZxMethodEntry *entry = method_find(r, value_kind(table), name);
+  return entry && entry->core % CORE_KIND + CORE_TABLE != CORE_TABLE_SIZE &&
+                 r->prototypes.type == ZX_ARRAY &&
+                 entry->prototypes == r->prototypes.heap && method_in_place(r, entry)
+             ? entry->fields->items[entry->slot]
+             : zx_void();
+}
+
 /* Keep the receiver through the entire static inheritance chain. The holder
  * supplies the descriptor, while a getter observes the original receiver. */
 static ZxValue function_get_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue receiver) {
@@ -1336,7 +1350,10 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
         return method;
       }
     }
-    ZxValue element;
+    ZxValue element = table_method(r, v, key);
+    if (element.type != ZX_VOID) {
+      return element;
+    }
     if (key.type == ZX_NUMBER && typed_number_element(v, key, &element, false)) {
       return element;
     }

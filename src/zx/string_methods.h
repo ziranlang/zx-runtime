@@ -337,6 +337,8 @@ static uint32_t text_direct(unsigned core) {
          : core == CORE_TEXT_CHAR  ? ZX_TEXT_LETTER
          : core == CORE_TEXT_AT    ? ZX_TEXT_AT
          : core == CORE_TEXT_POINT ? ZX_TEXT_POINT
+         : core == CORE_TEXT_SLICE ? ZX_TEXT_SLICE
+         : core == CORE_TEXT_SPAN  ? ZX_TEXT_SPAN
                                    : 0;
 }
 
