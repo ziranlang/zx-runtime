@@ -884,6 +884,9 @@ static inline ZxValue zx_value_at(const ZxValue *from) {
    say where in REGISTERS they are. */
 int zx_text_concat(ZxRuntime *, ZxValue *out, ZxValue value, const ZxValue *registers,
                    const uint32_t *words, size_t count);
+/* The part that slice or substring takes, by its bit, under the same condition. */
+int zx_text_cut(ZxRuntime *, ZxValue *out, const ZxValue *text, const ZxValue *from,
+                const ZxValue *to, uint32_t bit);
 /* SEARCH in TEXT for PART, from the place AT unless that is NULL. It returns 0 where the
    method can be another one or an operand has another type. */
 int zx_text_search(ZxRuntime *, unsigned search, ZxValue *out, const ZxValue *text,

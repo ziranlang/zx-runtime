@@ -2532,6 +2532,42 @@ ZxValue zx_text_part(ZxRuntime *r, ZxValue text, size_t start, size_t length) {
   return part;
 }
 
+/* The place in a text of LENGTH units that an argument of slice or substring means. */
+static size_t text_place(double at, size_t length, int from_end) {
+  /* Compares before the conversion, which NaN and large numbers do not have. */
+  if (at >= 0) {
+    return at < (double)length ? (size_t)at : length;
+  }
+  return from_end && at <= -1 && at + (double)length > 0 ? length - (size_t)-at : 0;
+}
+
+int zx_text_cut(ZxRuntime *r, ZxValue *out, const ZxValue *text, const ZxValue *from,
+                const ZxValue *to, uint32_t bit) {
+  if (!(r->texts.methods & bit) || text->type != ZX_STRING || text->heap->builtin ||
+      from->type != ZX_NUMBER || (to && to->type != ZX_NUMBER)) {
+    return 0;
+  }
+  const ZxHeap *whole = text->heap;
+  size_t length = whole->length;
+  size_t start = text_place(from->number, length, bit == ZX_TEXT_SLICE);
+  size_t end = to ? text_place(to->number, length, bit == ZX_TEXT_SLICE) : length;
+  if (end < start && bit == ZX_TEXT_SPAN) {
+    size_t first = end;
+    end = start;
+    start = first;
+  }
+  size_t taken = end > start ? end - start : 0;
+  if (taken > 1 && taken < TEXT_PART_MIN && taken < length) {
+    ZxValue few = small_text(r, taken);
+    copy_units(few.heap->text, whole->text + start, taken);
+    *out = few;
+  } else {
+    *out = taken == length ? zx_value_at(text)
+                           : zx_text_part(r, zx_value_at(text), start, taken);
+  }
+  return 1;
+}
+
 /* Up to LIMIT code units of TEXT from FIRST, both clamped to the string. */
 ZxValue zx_string_units(ZxRuntime *r, ZxValue text, double first, double limit) {
   size_t length = text.heap->length;

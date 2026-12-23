@@ -185,17 +185,18 @@ int zx_text_concat(ZxRuntime *r, ZxValue *out, ZxValue value, const ZxValue *reg
     return 0;
   }
   /* A short text is measured, then written in place. A longer one may share units. */
-  uint16_t other[ZX_NUMBER_UNITS]; /* The one number that is not a whole one. */
-  size_t others = 0, units[FEW], used = value.heap->length, i = 0;
+  uint16_t other[ZX_NUMBER_UNITS]; /* The number at OTHERS, not a whole one. */
+  size_t others = FEW, units[FEW], used = value.heap->length, i = 0;
   for (; i < count && used <= SHORT; i++) {
     const ZxValue *part = registers + words[i];
     if (part->type == ZX_NUMBER) {
       units[i] = whole_digits(part->number);
       if (!units[i]) {
-        if (others) {
+        if (others != FEW) {
           break;
         }
-        units[i] = others = number_units(part->number, other);
+        others = i;
+        units[i] = number_units(part->number, other);
       }
     } else if (part->type == ZX_STRING && !part->heap->builtin) {
       units[i] = part->heap->length;
@@ -213,7 +214,7 @@ int zx_text_concat(ZxRuntime *r, ZxValue *out, ZxValue value, const ZxValue *reg
       const ZxValue *part = registers + words[i];
       if (part->type == ZX_STRING) {
         copy_units(to, part->heap->text, units[i]);
-      } else if (whole_digits(part->number)) {
+      } else if (i != others) {
         write_digits((uint32_t)part->number, units[i], to);
       } else {
         copy_units(to, other, units[i]);
