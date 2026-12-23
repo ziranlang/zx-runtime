@@ -244,8 +244,17 @@ static void trace_error(ZxRuntime *r, ZxValue error) {
   if (!trace_of(async, error)) {
     unsigned at = async->traced_next++ % TRACED_ERRORS;
     async->traced[at] = error;
-    zx_trace_take(r, async->traces + at);
+    const ZxTrace *first = zx_trace_of(r, error);
+    if (first) {
+      async->traces[at] = *first;
+    } else {
+      zx_trace_take(r, async->traces + at);
+    }
   }
+}
+
+const ZxTrace *zx_async_trace(const ZxRuntime *r, ZxValue error) {
+  return r->async ? trace_of(r->async, error) : NULL;
 }
 
 /* The jobs have run: an error that nobody asked for by now is lost. */

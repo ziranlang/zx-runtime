@@ -92,6 +92,9 @@ void zx_raise_message(const char *message) {
   if (!protection) {
     return;
   }
+  if (current) {
+    zx_trace_note(current, zx_void());
+  }
   char located[2048];
   locate(located, sizeof located, message);
   if (protection->handler.type == ZX_FUNCTION && current) {
@@ -136,7 +139,7 @@ void zx_log_bytes(int stream, const char *bytes, size_t length) {
 }
 #endif
 
-static void report(const char *message, int with_location) {
+static void report(const char *message, int with_location, const ZxTrace *trace) {
   char located[2048];
   if (with_location) {
     locate(located, sizeof located, message);
@@ -147,11 +150,15 @@ static void report(const char *message, int with_location) {
   __android_log_write(ANDROID_LOG_ERROR, "Ziran", located);
 #endif
   fprintf(stderr, "ziran: %s\n", located);
-  zx_report_traceback(current);
+  if (trace) {
+    zx_report_trace(current, trace);
+  } else {
+    zx_report_traceback(current);
+  }
 }
 
 void zx_report_error(const char *message) {
-  report(message, 1);
+  report(message, 1, NULL);
 }
 
 /* A declared read met a value that violates its declaration. Name the read
@@ -195,10 +202,8 @@ void zx_report_unbox(ZxRuntime *r, ZxFrame *frame, const ZxInstruction *code,
     char *module =
         zx_to_utf8(r, r->program.strings[r->program.modules[f->module].source]);
     char *name = zx_to_utf8(r, r->program.strings[f->name]);
-    /* Images do not carry per-function source lines yet; omit the line
-       rather than print a meaningless zero. */
-    if (f->source_line) {
-      snprintf(head, sizeof head, "%s:%u: in %s: ", module, f->source_line, name);
+    if (frame->line) {
+      snprintf(head, sizeof head, "%s:%u: in %s: ", module, frame->line, name);
     } else {
       snprintf(head, sizeof head, "%s: in %s: ", module, name);
     }
@@ -279,7 +284,7 @@ ZxValue zx_error_words(ZxRuntime *r, ZxValue error) {
   return words.type == ZX_STRING ? words : error;
 }
 
-static void report_uncaught(ZxRuntime *r, ZxValue error) {
+static void report_uncaught(ZxRuntime *r, ZxValue error, const ZxTrace *trace) {
   error = zx_error_words(r, error);
   if (error.type == ZX_NUMBER ||
       (error.type == ZX_OBJECT && ZX_ERROR_CONSTRUCTOR(error.heap->builtin))) {
@@ -287,13 +292,13 @@ static void report_uncaught(ZxRuntime *r, ZxValue error) {
   }
   if (error.type == ZX_STRING) {
     char *text = zx_to_utf8(r, error);
-    report(text, 0);
+    report(text, 0, trace);
     free(text);
     return;
   }
   char text[64];
   snprintf(text, sizeof text, "uncaught %s value", value_kind(error));
-  report(text, 0);
+  report(text, 0, trace);
 }
 
 void zx_report_lost(ZxRuntime *r, ZxValue error, const ZxTrace *trace, int ends) {
@@ -304,8 +309,7 @@ void zx_report_lost(ZxRuntime *r, ZxValue error, const ZxTrace *trace, int ends)
   current = r;
   /* Describing the error can run code that notes other traces. */
   ZxTrace kept = trace ? *trace : (ZxTrace){0};
-  report_uncaught(r, error);
-  zx_report_trace(r, &kept);
+  report_uncaught(r, error, kept.count ? &kept : NULL);
   if (ends) {
     zx_exit(1);
   }
@@ -315,9 +319,12 @@ void zx_report_lost(ZxRuntime *r, ZxValue error, const ZxTrace *trace, int ends)
 _Noreturn void zx_throw(ZxRuntime *r, ZxValue error) {
   if (!protection) {
     current = r;
-    report_uncaught(r, error);
+    const ZxTrace *first = zx_trace_of(r, error);
+    ZxTrace kept = first ? *first : (ZxTrace){0};
+    report_uncaught(r, error, first ? &kept : NULL);
     zx_exit(1);
   }
+  zx_trace_note(r, error);
   if (protection->failed) {
     protection->failed(r, error);
   }
@@ -363,7 +370,7 @@ _Noreturn void zx_trap_continue(ZxRuntime *r) {
     keep_message("the program has trapped");
   }
   if (!protection) {
-    report(pending.message, 0);
+    report(pending.message, 0, NULL);
     zx_exit(1);
   }
   longjmp(protection->jump, 1);
@@ -523,6 +530,7 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
     }
     free(pending.message);
     pending.message = NULL;
+    r->thrown = *result; /* The text has the place that the message was given. */
   }
   return 0;
 }

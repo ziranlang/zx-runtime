@@ -23,6 +23,13 @@ size_t zx_location(ZxRuntime *, unsigned level, char *out, size_t size);
 void zx_report_traceback(ZxRuntime *);
 void zx_report_trace(ZxRuntime *, const ZxTrace *);
 void zx_trace_take(const ZxRuntime *, ZxTrace *);
+/* Notes the frames of an error that something is about to take. */
+void zx_trace_note(ZxRuntime *, ZxValue error);
+/* Where ERROR was thrown first, if it is the last one noted, or NULL. */
+const ZxTrace *zx_trace_of(const ZxRuntime *, ZxValue error);
+/* TRACE as a text for the stack of a JavaScript error, in the form that browsers
+   and their tools read. */
+ZxValue zx_trace_text(ZxRuntime *, const ZxTrace *);
 ZxValue zx_bridge_call(ZxRuntime *, ZxValue fn, const ZxValue *, size_t);
 ZxValue zx_bridge_string(ZxRuntime *, const char *, size_t);
 /* The THROW instruction crosses the protected boundary through here. */

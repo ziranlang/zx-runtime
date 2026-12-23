@@ -2,6 +2,7 @@
 #include "image.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #ifdef __ANDROID__
 #include <android/log.h>
 #endif
@@ -29,7 +30,8 @@ static size_t neutral_locate(ZxRuntime *r, unsigned level, char *out, size_t siz
     return 0;
   }
   ZxFunction *f = closure_function(r, frame);
-  char *module = zx_to_utf8(r, r->program.strings[r->program.modules[f->module].source]);
+  char *module =
+      zx_to_utf8(r, r->program.strings[r->program.modules[f->module].source]);
   int written = snprintf(out, size, "%s:%u:", module, frame->line);
   free(module);
   return written > 0 ? (size_t)written : 0;
@@ -42,20 +44,29 @@ static void report_line(const char *line) {
   fprintf(stderr, "\t%s\n", line);
 }
 
-static void report_frame(ZxRuntime *r, uint32_t function, uint32_t line) {
+static void frame_text(ZxRuntime *r, uint32_t function, uint32_t line, char *located,
+                       size_t size, int page) {
   const ZxFunction *f = r->program.functions + function;
-  char located[2048];
-  char *module = zx_to_utf8(r, r->program.strings[r->program.modules[f->module].source]);
+  char *module =
+      zx_to_utf8(r, r->program.strings[r->program.modules[f->module].source]);
   char *name = zx_to_utf8(r, r->program.strings[f->name]);
-  if (line) {
-    snprintf(located, sizeof located, "%s:%u: in %s", module, line, name);
+  if (line && page) {
+    snprintf(located, size, "%s (%s:%u)", name, module, line);
+  } else if (line) {
+    snprintf(located, size, "%s:%u: in %s", module, line, name);
+  } else if (page) {
+    snprintf(located, size, "%s (%s, ZX function %u)", name, module, function);
   } else {
-    snprintf(located, sizeof located, "%s: in %s (ZX function %u)", module, name,
-             function);
+    snprintf(located, size, "%s: in %s (ZX function %u)", module, name, function);
   }
-  report_line(located);
   free(module);
   free(name);
+}
+
+static void report_frame(ZxRuntime *r, uint32_t function, uint32_t line) {
+  char located[2048];
+  frame_text(r, function, line, located, sizeof located, 0);
+  report_line(located);
 }
 
 void zx_trace_take(const ZxRuntime *r, ZxTrace *trace) {
@@ -72,6 +83,56 @@ void zx_trace_take(const ZxRuntime *r, ZxTrace *trace) {
     trace->frames[trace->count].function = frame->closure.heap->function;
     trace->frames[trace->count++].line = frame->line;
   }
+}
+
+/* An object that is thrown again, as after a finally block, keeps its first place.
+   Texts and numbers are not one error only because they are equal. */
+void zx_trace_note(ZxRuntime *r, ZxValue error) {
+  int again = r->thrown.type == error.type && r->thrown.heap == error.heap;
+  switch (error.type) {
+  case ZX_VOID:
+  case ZX_NULL:
+  case ZX_NUMBER:
+  case ZX_BOOLEAN:
+  case ZX_STRING:
+    again = 0;
+    break;
+  default:
+    break;
+  }
+  if (!again) {
+    r->thrown = error;
+    zx_trace_take(r, &r->thrown_at);
+  }
+}
+
+const ZxTrace *zx_trace_of(const ZxRuntime *r, ZxValue error) {
+  int scalar = error.type == ZX_NUMBER || error.type == ZX_BOOLEAN;
+  return r->thrown_at.count && error.type == r->thrown.type &&
+                 (scalar ? error.number == r->thrown.number
+                         : error.heap == r->thrown.heap)
+             ? &r->thrown_at
+             : NULL;
+}
+
+ZxValue zx_trace_text(ZxRuntime *r, const ZxTrace *trace) {
+  char text[8192];
+  size_t used = (size_t)snprintf(text, sizeof text, "stack traceback:");
+  for (uint32_t i = 0; i < trace->count; i++) {
+    char located[2048];
+    frame_text(r, trace->frames[i].function, trace->frames[i].line, located,
+               sizeof located, 1);
+    size_t length = strlen(located);
+    if (length + 32 > sizeof text - used) {
+      break;
+    }
+    used += (size_t)snprintf(text + used, sizeof text - used, "\n    at %s", located);
+  }
+  if (trace->dropped) {
+    used += (size_t)snprintf(text + used, sizeof text - used, "\n    ... %u more",
+                             trace->dropped);
+  }
+  return zx_utf8_bytes(r, text, used);
 }
 
 void zx_report_trace(ZxRuntime *r, const ZxTrace *trace) {

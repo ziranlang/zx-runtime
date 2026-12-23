@@ -4454,6 +4454,7 @@ void zx_collect(ZxRuntime *r) {
   mark(r->active_realm);
   mark(r->symbol_registry);
   mark(r->describers);
+  mark(r->thrown);
   mark(r->well_known_symbols);
 #ifndef ZX_NO_ASYNC
   zx_fiber_values_mark(mark);

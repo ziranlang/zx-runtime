@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- An error that is caught and thrown again is reported with the place where it was thrown first. Hosts can take the trace of an error as a text (`zx_trace_of`, `zx_trace_text`).
 - `Object.groupBy`, `defineProperties`, `seal`, `isSealed`, `isFrozen`, `getOwnPropertyDescriptors`, `getOwnPropertyNames` and `getOwnPropertySymbols` are functions of `ziran/javascript`, no longer of the runner.
 - Templates are written once, straight into the new text, and short parts of a text are copied without a loop.
 - A short template or joined text comes together without copying its parts twice.

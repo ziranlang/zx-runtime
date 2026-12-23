@@ -617,6 +617,9 @@ struct ZxRuntime {
   ZxRuntime *guest_parent;
   /* The functions that describe an error nothing catches: an array, or void. */
   ZxValue describers;
+  /* The last error that something took, and the frames where it was thrown first. */
+  ZxValue thrown;
+  ZxTrace thrown_at;
   void *async;
   /* Bounded per-runtime plans. Entries contain no heap references. */
   struct ZxTraceSite *trace_sites[8];
@@ -1120,6 +1123,8 @@ double zx_async_delay_ms(ZxRuntime *, double host_delay);
 unsigned zx_async_wait_us(ZxRuntime *);
 int zx_async_pending(ZxRuntime *);
 int zx_async_stuck(ZxRuntime *);
+/* The frames of an error that left an async body, or NULL. */
+const ZxTrace *zx_async_trace(const ZxRuntime *, ZxValue error);
 /* Ends the program with an error when its main body still waits. */
 void zx_async_check_root(ZxRuntime *);
 /* Runs runnable async tasks and registered advance hooks; returns whether
