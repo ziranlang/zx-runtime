@@ -1352,36 +1352,15 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
 #undef NUMBER
 }
 
-ZxValue zx_interpret(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t argc) {
+/* Runs the call from instruction PC to its end. */
+static ZxValue interpret_from(ZxRuntime *r, ZxFrame frame, uint32_t pc, int repeats,
+                              const ZxValue *args, size_t argc) {
+  const ZxValue closure = frame.closure;
   const uint32_t index = closure.heap->function;
 #ifdef ZIRAN_GUEST_PROFILE
   ZxGuest *guest = r->guest_parent ? zx_guest_state(r) : NULL;
-  if (guest) {
-    zx_guest_hit(guest, index, 0);
-  }
 #endif
-  /* Profiles count every entry and loop edge in the ordinary loop. */
-  int repeats = 1;
-#ifdef ZIRAN_GUEST_PROFILE
-  repeats = !guest;
-#endif
-#ifdef ZIRAN_POSIX_RUNNER
-  repeats = repeats && !zx_execution_profile;
-#endif
-  ZxSteps *plan = repeats ? zx_steps_earned(r, index, 1) : NULL;
-  const ZxFunction *function = &r->program.functions[index];
-  ZxFrame frame;
-  if (zx_untyped_signature(function)) {
-    zx_enter_untyped(r, &frame, closure, args, argc, function->registers,
-                     function->locals, function->arity);
-  } else {
-    frame = zx_native_frame(r, closure, args, argc, function->registers);
-  }
   r->frame = &frame;
-  if (plan) {
-    zx_steps_turn(r, plan);
-    return zx_run_steps(r, &frame, plan, plan->steps, args, argc);
-  }
   uint64_t declined_loops = 0;
   uint8_t declined_edges = 0;
   uint64_t final_iterations = 0;
@@ -1390,7 +1369,7 @@ ZxValue zx_interpret(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t 
      call, independently of its function table entry. */
   const ZxInstruction *code = r->program.functions[index].code;
   uint32_t length = r->program.functions[index].length;
-  for (uint32_t pc = 0; pc < length; pc++) {
+  for (; pc < length; pc++) {
     zx_heap_safepoint(r);
     const ZxInstruction *instruction = &code[pc];
     const uint32_t *a = instruction->args;
@@ -1407,7 +1386,7 @@ ZxValue zx_interpret(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t 
       }
 #endif
       if (repeats) {
-        plan = zx_steps_earned(r, index, ZX_STEP_ENTRIES);
+        ZxSteps *plan = zx_steps_earned(r, index, ZX_STEP_ENTRIES);
         /* The loop entry is the only step that keeps an instruction index. */
         for (uint32_t i = 0; plan && i < plan->count; i++) {
           if (plan->steps[i].op == STEP_LOOP && plan->steps[i].b == a[0]) {
@@ -1451,9 +1430,55 @@ ZxValue zx_interpret(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t 
     }
   }
   zx_error("function has no return");
+}
+
+ZxValue zx_interpret(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t argc) {
+  const uint32_t index = closure.heap->function;
+#ifdef ZIRAN_GUEST_PROFILE
+  ZxGuest *guest = r->guest_parent ? zx_guest_state(r) : NULL;
+  if (guest) {
+    zx_guest_hit(guest, index, 0);
+  }
+#endif
+  /* Profiles count every entry and loop edge in the ordinary loop. */
+  int repeats = 1;
+#ifdef ZIRAN_GUEST_PROFILE
+  repeats = !guest;
+#endif
+#ifdef ZIRAN_POSIX_RUNNER
+  repeats = repeats && !zx_execution_profile;
+#endif
+  ZxSteps *plan = repeats ? zx_steps_earned(r, index, 1) : NULL;
+  const ZxFunction *function = &r->program.functions[index];
+  ZxFrame frame;
+  if (zx_untyped_signature(function)) {
+    zx_enter_untyped(r, &frame, closure, args, argc, function->registers,
+                     function->locals, function->arity);
+  } else {
+    frame = zx_native_frame(r, closure, args, argc, function->registers);
+  }
+  if (plan) {
+    r->frame = &frame;
+    zx_steps_turn(r, plan);
+    return zx_run_steps(r, &frame, plan, plan->steps, args, argc);
+  }
+  return interpret_from(r, frame, 0, repeats, args, argc);
+}
+
+#ifdef ZX_LIVE_CODE
+ZxValue zx_interpret_rest(ZxRuntime *r, ZxFrame *frame, uint32_t pc,
+                          const ZxValue *args, size_t argc) {
+  /* Both the interpreter and the owner of the frame leave it. */
+  size_t used = frame->stack->used;
+  r->depth++;
+  ZxValue result = interpret_from(r, *frame, pc, 1, args, argc);
+  r->frame = frame;
+  frame->stack->used = used;
+  return result;
+}
+#endif
 #undef R
 #undef S
 #undef ZX_VALUES
 #undef ZX_COUNT
 #undef ZX_VALUE_COUNT
-}

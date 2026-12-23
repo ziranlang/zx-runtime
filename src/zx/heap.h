@@ -313,6 +313,10 @@ void zx_live_busy(ZxRuntime *, uint32_t function);
  * finishes the call returns the register of its result, any other -1. */
 int zx_live_loop(ZxRuntime *, ZxFrame *, uint32_t function, uint32_t entry,
                  const ZxValue *args, size_t argc);
+/* Runs a call the host has begun from instruction PC to its end. The frame stays the
+ * host's, who leaves it. */
+ZxValue zx_interpret_rest(ZxRuntime *, ZxFrame *, uint32_t pc, const ZxValue *args,
+                          size_t argc);
 #endif
 
 typedef struct {
