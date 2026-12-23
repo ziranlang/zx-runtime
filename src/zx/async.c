@@ -53,9 +53,8 @@ struct Promise {
 struct Task {
   struct Task *next, *previous, *ready_next;
   ZxRuntime *runtime;
-  ZxValue promise, function, awaiting, context;
-  ZxValue
-      finish; /* Settles the result of a body that ended without an error. */
+  ZxValue promise, function, awaiting, context, realm;
+  ZxValue finish; /* Settles the result of a body that ended without an error. */
   int state, async_body;
   int reaction; /* The arguments are an awaitable, two functions and their
                    state. */
@@ -80,8 +79,7 @@ typedef struct Delay {
 struct Async {
   Delay *delays, *last_delay;
   ZxValue context;
-  ZxValue
-      parents; /* By module: where its code looks up members of awaitables. */
+  ZxValue parents; /* By module: where its code looks up members of awaitables. */
   Task *tasks, *ready, *tail;
   ZxFiber idle[IDLE_FIBERS];
   unsigned idle_count;
@@ -133,6 +131,7 @@ void zx_async_mark(ZxRuntime *r, void (*mark)(ZxValue)) {
   }
   for (Task *task = async->tasks; task; task = task->next) {
     mark(task->context);
+    mark(task->realm);
     mark(task->promise);
     mark(task->function);
     mark(task->finish);
@@ -186,7 +185,9 @@ static ZxValue new_promise(ZxRuntime *r, ZxValue function) {
   return zx_userdata(r, &zx_promise_class, promise, zx_void());
 }
 
-ZxValue zx_promise_new(ZxRuntime *r) { return new_promise(r, zx_void()); }
+ZxValue zx_promise_new(ZxRuntime *r) {
+  return new_promise(r, zx_void());
+}
 
 static Promise *promise_record(ZxValue value) {
   return zx_userdata_data(value, &zx_promise_class);
@@ -298,10 +299,8 @@ static void retain(ZxRuntime *r, ZxValue value, Promise *record) {
   }
   Async *async = state(r);
   if (async->retained_count == async->retained_capacity) {
-    size_t capacity =
-        async->retained_capacity ? async->retained_capacity * 2 : 8;
-    if (capacity > UINT32_MAX ||
-        capacity > SIZE_MAX / sizeof *async->retained) {
+    size_t capacity = async->retained_capacity ? async->retained_capacity * 2 : 8;
+    if (capacity > UINT32_MAX || capacity > SIZE_MAX / sizeof *async->retained) {
       zx_error("too many pending promises");
     }
     ZxHeap **kept = realloc(async->retained, capacity * sizeof *kept);
@@ -399,7 +398,9 @@ int zx_promise_rejected(ZxValue promise) {
   return record && record->state == PROMISE_REJECTED;
 }
 
-ZxValue zx_promise_value(ZxValue promise) { return promise_value(promise); }
+ZxValue zx_promise_value(ZxValue promise) {
+  return promise_value(promise);
+}
 
 void zx_promise_then(ZxRuntime *r, ZxValue promise,
                      void (*callback)(void *, ZxValue, int ok), void *host) {
@@ -426,6 +427,15 @@ void zx_promise_then(ZxRuntime *r, ZxValue promise,
 ZxValue zx_async_context(ZxRuntime *r) {
   Async *async = r->async;
   return async ? async->context : zx_void();
+}
+
+void zx_async_parents_exchange(ZxRuntime *r, ZxValue *kept) {
+  if (r->async || kept->type != ZX_VOID) {
+    Async *async = state(r);
+    ZxValue parents = async->parents;
+    async->parents = *kept;
+    *kept = parents;
+  }
 }
 
 int zx_context_call(ZxRuntime *r, ZxValue context, ZxValue callback,
@@ -467,8 +477,8 @@ static ZxValue context_binding(ZxRuntime *r, int id, const ZxValue *args,
   zx_set(r, next, zx_number(index), args[0]);
   zx_set(r, next, zx_number(index + 1), args[1]);
   ZxValue result;
-  if (!zx_context_call(r, next, args[2], args[3].heap->items,
-                       args[3].heap->length, &result)) {
+  if (!zx_context_call(r, next, args[2], args[3].heap->items, args[3].heap->length,
+                       &result)) {
     zx_throw(r, result);
   }
   return result;
@@ -529,8 +539,7 @@ static Delay *first_delay(Async *async) {
   return async->delays;
 }
 
-ZxValue zx_promise_builtin(ZxRuntime *r, int id, const ZxValue *args,
-                           size_t count) {
+ZxValue zx_promise_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t count) {
   if (id == ZX_BUILTIN_DELAY) {
     if (count != 1 || args[0].type != ZX_NUMBER ||
         !(args[0].number >= 0 && args[0].number <= 2147483647)) {
@@ -569,6 +578,7 @@ static Task *add_task(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
   }
   task->runtime = r;
   task->context = async->context;
+  task->realm = r->active_realm;
   task->function = fn;
   task->count = n;
   if (n) {
@@ -582,8 +592,8 @@ static Task *add_task(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
   return task;
 }
 
-static ZxValue create_task(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                           size_t n, int async_body) {
+static ZxValue create_task(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n,
+                           int async_body) {
   if (async_body) {
     zx_fiber_check_nesting(r);
   }
@@ -602,8 +612,7 @@ ZxValue zx_async_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
   return create_task(r, fn, args, n, 0);
 }
 
-ZxValue zx_async_start(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                       size_t n) {
+ZxValue zx_async_start(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
   return create_task(r, fn, args, n, 1);
 }
 
@@ -624,9 +633,8 @@ static void task_entry(void) {
         task->function.heap->builtin == ZX_HEAP_NATIVE
             ? zx_protected_call(task->runtime, task->function, task->arguments,
                                 task->count, &result)
-            : zx_protected_body_call(task->runtime, task->function,
-                                     task->arguments, task->count, trace_error,
-                                     &result);
+            : zx_protected_body_call(task->runtime, task->function, task->arguments,
+                                     task->count, trace_error, &result);
     if (task->runtime->trapped) {
       zx_fiber_yield(&task->fiber); /* The resumer continues the trap. */
     }
@@ -659,13 +667,16 @@ static void resume_task(ZxRuntime *r, Task *task) {
   Task *previous = task_current;
   task->state = TASK_RUNNING;
   task_current = task;
-  ZxValue caller = async->context;
-  ZxRoots roots = {r->roots, &caller, 1};
+  ZxValue live[] = {async->context, r->active_realm};
+  ZxRoots roots = {r->roots, live, 2};
   r->roots = &roots;
+  zx_realm_enter(r, task->realm);
   async->context = task->context;
   zx_fiber_resume(r, &task->fiber, task_entry);
   task->context = async->context;
-  async->context = caller;
+  async->context = live[0];
+  task->realm = r->active_realm;
+  zx_realm_enter(r, live[1]);
   r->roots = roots.parent;
   task_current = previous;
   if (r->trapped) {
@@ -771,8 +782,8 @@ static void run_reaction(Task *task) {
   }
 }
 
-void zx_awaitable_react(ZxRuntime *r, ZxValue awaitable, ZxValue done,
-                        ZxValue failed, ZxValue context) {
+void zx_awaitable_react(ZxRuntime *r, ZxValue awaitable, ZxValue done, ZxValue failed,
+                        ZxValue context) {
   observe_promise(r, awaitable, promise_record(awaitable));
   ZxValue reaction[] = {awaitable, done, failed, context};
   Task *task = add_task(r, zx_void(), reaction, 4);
@@ -785,8 +796,7 @@ void zx_awaitable_react(ZxRuntime *r, ZxValue awaitable, ZxValue done,
 }
 
 void zx_task_finish(ZxRuntime *r, ZxValue function) {
-  if (!task_current || task_current->runtime != r ||
-      !task_current->async_body) {
+  if (!task_current || task_current->runtime != r || !task_current->async_body) {
     zx_error("a finish function requires a running body");
   }
   task_current->finish = function;
@@ -928,7 +938,9 @@ int zx_async_ready(ZxRuntime *r) {
           (first_delay(async) && async->delays->deadline <= zx_async_time()));
 }
 
-int zx_async_pump(ZxRuntime *r) { return zx_async_step(r, SIZE_MAX); }
+int zx_async_pump(ZxRuntime *r) {
+  return zx_async_step(r, SIZE_MAX);
+}
 
 int zx_async_step(ZxRuntime *r, size_t limit) {
   Async *async = r->async;

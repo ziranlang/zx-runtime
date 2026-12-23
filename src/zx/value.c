@@ -1853,7 +1853,7 @@ static ZxValue shadow_construct(ZxRuntime *, ZxValue);
 static ZxValue shadow_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *, size_t);
 static ZxValue shadow_invoke(ZxRuntime *, ZxValue, ZxValue, const ZxValue *, size_t);
 static ZxValue shadow_intrinsic(ZxRuntime *);
-static ZxValue shadow_link(ZxRuntime *, ZxValue, ZxValue);
+static ZxValue shadow_link(ZxRuntime *, ZxValue, ZxValue, ZxValue);
 #include "function_members.h"
 ZxValue zx_parse_number(ZxValue, int, uint32_t);
 
@@ -2866,8 +2866,9 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     }
     return object_prototype(r, target);
   }
-  if (id == ZX_BUILTIN_PROTOTYPE && n == 3 && named(args[0], "ShadowRealm")) {
-    return shadow_link(r, args[1], args[2]);
+  if (id == ZX_BUILTIN_PROTOTYPE && (n == 3 || n == 4) &&
+      named(args[0], "ShadowRealm")) {
+    return shadow_link(r, args[1], args[2], n == 4 ? args[3] : zx_void());
   }
   if (id == ZX_BUILTIN_PROTOTYPE && (n == 2 || n == 3) &&
       named(args[0], "PropertyKey")) {

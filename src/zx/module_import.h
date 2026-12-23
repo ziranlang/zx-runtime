@@ -92,10 +92,7 @@ static ZxValue module_binding(ZxRuntime *r, ZxValue fn, const ZxValue *args, siz
 }
 
 static ZxValue module_namespace(ZxRuntime *r, uint32_t index) {
-  if (r->active_realm.type == ZX_VOID) {
-    r->active_realm = heap(r, ZX_ARRAY, REALM_SIZE);
-  }
-  ZxValue *cache = &r->active_realm.heap->items[REALM_MODULES];
+  ZxValue *cache = &realm_active(r).heap->items[REALM_MODULES];
   if (cache->type == ZX_VOID) {
     *cache = heap(r, ZX_ARRAY, r->program.module_count);
   }

@@ -990,6 +990,10 @@ ZxValue zx_promise_new(ZxRuntime *);
 /* Hosts capture this opaque snapshot at registration, then invoke the callback
    with the same bindings even if another task dispatches it. */
 ZxValue zx_async_context(ZxRuntime *);
+/* Exchanges KEPT with the objects in which modules look up members of awaitables. */
+void zx_async_parents_exchange(ZxRuntime *, ZxValue *kept);
+/* Makes REALM, a value of active_realm, the active realm again. */
+void zx_realm_enter(ZxRuntime *, ZxValue realm);
 int zx_context_call(ZxRuntime *, ZxValue context, ZxValue callback,
                     const ZxValue *args, size_t count, ZxValue *result);
 #ifndef ZX_NO_ASYNC
