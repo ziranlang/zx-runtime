@@ -21,6 +21,10 @@ void zx_context_dispose_caller(void *context);
    host that cannot tell. Fibers made by zx_context_create are known already. */
 void zx_context_stack(uintptr_t *low, uintptr_t *high);
 
+/* Lets the calls of a program use the C stack from LOW to HIGH, or any if both are 0,
+   but for a reserve. Whether the current call fits. */
+int zx_stack_between(ZxRuntime *, uintptr_t low, uintptr_t high);
+
 typedef struct ZxThreadCall ZxThreadCall;
 
 #ifdef ZX_RESUMABLE

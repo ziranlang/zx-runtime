@@ -403,6 +403,39 @@ _Noreturn void zx_memory_stack_error(ZxMemory *memory) {
                  "stack overflow (C frames exceed the shadow stack)");
 }
 
+/* What calls leave free, for the C code that the last one can reach. */
+enum { STACK_RESERVE = 256 * 1024 };
+
+int zx_stack_between(ZxRuntime *r, uintptr_t low, uintptr_t high) {
+  if (high <= low) {
+    high = UINTPTR_MAX;
+  } else {
+    size_t reserve = (high - low) / 4;
+    reserve = reserve < STACK_RESERVE ? reserve : STACK_RESERVE;
+    low += reserve - (r->stack_extra < reserve / 2 ? r->stack_extra : reserve / 2);
+  }
+  r->stack_floor = low;
+  r->stack_room = high - low;
+  return zx_stack_end() > low;
+}
+
+#ifdef __wasm__
+/* The linker gives the bounds of the only stack that no fiber brings. */
+void zx_context_stack(uintptr_t *low, uintptr_t *high) {
+  extern char __stack_low[], __stack_high[];
+  *low = (uintptr_t)__stack_low;
+  *high = (uintptr_t)__stack_high;
+}
+
+#ifdef ZX_NO_ASYNC
+int zx_stack_measure(ZxRuntime *r) {
+  uintptr_t low, high;
+  zx_context_stack(&low, &high);
+  return zx_stack_between(r, low, high);
+}
+#endif
+#endif
+
 _Noreturn void zx_depth_error(ZxRuntime *r) {
   if (r->trapped) {
     zx_trap_continue(r);

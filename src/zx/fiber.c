@@ -14,8 +14,7 @@ enum { ZX_FIBER_NESTING = 10000 };
 enum { ZX_FIBER_NESTING = 512 };
 #endif
 
-/* What calls leave free, for the C code that the last one can reach. */
-enum { STACK_RESERVE = 256 * 1024, STACK_GUARD = 1 << 14 };
+enum { STACK_GUARD = 1 << 14 };
 
 /* Only the pages that calls touch take memory. A 64-bit address space has room to
    give every fiber as much as a main program usually has. */
@@ -88,7 +87,6 @@ static _Thread_local ZxFiber *running;
 
 void zx_call_on_thread_stack(void (*function)(void *), void *argument);
 
-#ifndef __wasm__
 int zx_stack_measure(ZxRuntime *r) {
   uintptr_t low = 0, high = 0;
 #ifndef ZX_RESUMABLE
@@ -100,18 +98,8 @@ int zx_stack_measure(ZxRuntime *r) {
   if (!high) {
     zx_context_stack(&low, &high);
   }
-  if (high <= low) {
-    high = UINTPTR_MAX;
-  } else {
-    size_t reserve = (high - low) / 4;
-    reserve = reserve < STACK_RESERVE ? reserve : STACK_RESERVE;
-    low += reserve - (r->stack_extra < reserve / 2 ? r->stack_extra : reserve / 2);
-  }
-  r->stack_floor = low;
-  r->stack_room = high - low;
-  return (uintptr_t)__builtin_frame_address(0) > low;
+  return zx_stack_between(r, low, high);
 }
-#endif
 
 /* A fiber that shares the C stack of its caller takes as much of it as so many calls,
    and does not begin without room for some more. */

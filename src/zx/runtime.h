@@ -4,6 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten/stack.h>
+#endif
 
 typedef struct ZxHeap ZxHeap;
 typedef struct ZxRuntime ZxRuntime;
@@ -937,39 +940,34 @@ static inline void zx_debug_enter(ZxRuntime *r, ZxFrame *frame, ZxFunction *f) {
   frame->debug_count = f->debug_scope_len;
 }
 
+/* The current end of the C stack. In a Wasm engine that is the stack in its memory; the
+   one of the browser cannot be read, and ZX_CALL_DEPTH fits it. */
+static inline uintptr_t zx_stack_end(void) {
+#ifdef __EMSCRIPTEN__
+  return emscripten_stack_get_current();
+#else
+  return (uintptr_t)__builtin_frame_address(0);
+#endif
+}
+
 /* Whether a call may take more of the C stack below HERE, an address in it. It fails
    on a stack that was not measured yet, such as another thread's. */
 static inline int zx_stack_fits(const ZxRuntime *r, const void *here) {
 #ifdef __wasm__
-  /* The stack of a Wasm engine cannot be read. ZX_CALL_DEPTH fits it. */
-  (void)r;
-  (void)here;
-  return 1;
-#else
-  return (uintptr_t)here - r->stack_floor < r->stack_room;
+  /* The records of calls that can wait are not on the stack. */
+  here = (const void *)zx_stack_end();
 #endif
+  return (uintptr_t)here - r->stack_floor < r->stack_room;
 }
 
 /* Whether BYTES of the C stack are left above the floor. */
 static inline int zx_stack_spare(const ZxRuntime *r, size_t bytes) {
-#ifdef __wasm__
-  (void)r;
-  (void)bytes;
-  return 1;
-#else
-  uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+  uintptr_t here = zx_stack_end();
   return here >= r->stack_floor && here - r->stack_floor >= bytes;
-#endif
 }
 
 /* Measures the current stack, then answers the same question. */
-#ifdef __wasm__
-static inline int zx_stack_measure(ZxRuntime *r) {
-  return zx_stack_fits(r, NULL);
-}
-#else
 int zx_stack_measure(ZxRuntime *);
-#endif
 
 static inline void zx_leave_frame(ZxRuntime *r, ZxFrame *frame) {
   r->frame = frame->parent;

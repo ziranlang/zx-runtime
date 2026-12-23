@@ -345,6 +345,7 @@ void zx_context_dispose(ZxContext *context, size_t size) {
 }
 #endif
 
+#ifndef __wasm__
 void zx_context_stack(uintptr_t *low, uintptr_t *high) {
   *low = *high = 0;
 #if defined(_WIN32)
@@ -381,6 +382,7 @@ void zx_context_stack(uintptr_t *low, uintptr_t *high) {
   }
 #endif
 }
+#endif
 
 #ifdef ZX_MEMORY_GUARDED
 /*
