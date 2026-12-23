@@ -967,7 +967,8 @@ static ObjectIndex *rebuild_object_index(ZxRuntime *r, ZxHeap *object, size_t ne
   size_t bytes = sizeof(ObjectIndex) + capacity * sizeof(size_t);
   ObjectIndex *index = allocate(bytes);
   if (object->data) {
-    *index = *(ObjectIndex *)object->data;
+    /* Not the whole struct: where size_t has 32 bits, its padding holds a slot. */
+    memcpy(index, object->data, offsetof(ObjectIndex, slots));
   }
   index->capacity = capacity;
   for (size_t i = 0; i < object->length; i++) {
