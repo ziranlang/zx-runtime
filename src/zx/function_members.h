@@ -534,7 +534,7 @@ static size_t lambda_marker(ZxValue name) {
 
 static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
   if (named(key, "constructor")) {
-    return zx_get(r, object_prototype(r, fn), key);
+    return image_parents(r) ? zx_void() : zx_get(r, object_prototype(r, fn), key);
   }
   if (named(key, "name") || named(key, "length")) {
     if (fn.heap->data) {

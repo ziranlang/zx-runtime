@@ -105,7 +105,7 @@ static int set_parent(ZxRuntime *r, ZxValue obj, ZxValue parent) {
     return 1;
   }
   if (!proxy_object(obj) || !extensible(r, obj) ||
-      equal(obj, known_prototype(r, PARENT_RECORD))) {
+      parent_is_root(r, obj)) {
     return 0;
   }
   for (ZxValue v = parent; proxy_object(v) && !is_exotic(v);
@@ -141,7 +141,8 @@ static ZxValue property_storage(ZxRuntime *r, ZxValue target, int create) {
     ZxValue *fields = target.heap->items;
     if (fields->type == ZX_VOID && create) {
       *fields = zx_object(r, NULL, NULL, 0);
-      object_info(r, *fields)->prototype = object_prototype(r, target);
+      object_info(r, *fields)->prototype =
+          image_parents(r) ? zx_void() : object_prototype(r, target);
     }
     return *fields;
   }
@@ -1246,6 +1247,9 @@ static void methods_publish(ZxRuntime *r, int owner, ZxValue proto) {
 
 static void method_publish(ZxRuntime *r, ZxMethodEntry *entry) {
   ZxValue proto = known_prototype(r, method_owner(entry->core));
+  if (image_parents(r)) {
+    return;
+  }
   if (proto.type == ZX_ARRAY) {
     proto = array_fields(r, proto, 1);
   }

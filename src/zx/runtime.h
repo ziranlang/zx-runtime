@@ -352,6 +352,8 @@ struct ZxProgram {
   /* The kinds below PARENT_LIMIT have their record's number plus one in PARENT_INDEX.
    */
   uint32_t parent_count, parent_limit;
+  /* The first kind is not a class: then all parents come from the image. */
+  int value_parents;
   ZxImageParent *parents;
   uint16_t *parent_index;
 };

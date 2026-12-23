@@ -1819,6 +1819,7 @@ static void parents01(Reader *in, ZxProgram *p, const Signature01 *sig, uint32_t
       parent->filter |= (uint64_t)1 << (zx_string_hash(p->strings[name].heap) & 63);
     }
   }
+  p->value_parents = p->parents[0].kind < 128;
   p->parent_limit = p->parents[count - 1].kind + 1;
   p->parent_index = alloc(p->parent_limit, sizeof *p->parent_index);
   for (uint32_t i = 0; i < count; i++) {

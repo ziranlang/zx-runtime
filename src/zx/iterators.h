@@ -27,8 +27,31 @@ static ZxValue iterator_direct(ZxRuntime *r, ZxValue source) {
   ZxRoots roots = {r->roots, &source, 1};
   r->roots = &roots;
   ZxValue record[] = {source, read_field(r, source, "next")};
+  const ObjectIndex *info = source.type == ZX_OBJECT ? source.heap->data : NULL;
+  if (record[1].type == ZX_VOID && info && info->iterator_state && image_parents(r) &&
+      !image_parent(r, PARENT_ITERATORS + info->iterator_kind)) {
+    ZxValue kind = zx_number(info->iterator_kind);
+    record[1] = zx_native_closure(r, iterator_call, &kind, 1);
+  }
   r->roots = roots.parent;
   return zx_array(r, record, 2);
+}
+
+/* Replaces a list, text or table by an iterator over what it holds. */
+static int own_items(ZxRuntime *r, ZxValue *value) {
+  int table = zx_collection_kind(*value);
+  if (value->type == ZX_ARRAY) {
+    *value = array_iterator(r, CORE_ARRAY_VALUES, *value);
+  } else if (value->type == ZX_STRING) {
+    *value = iterator_dispatch(r, *value, zx_utf8(r, "String"));
+  } else if (table == ZX_BUILTIN_MAP || table == ZX_BUILTIN_SET) {
+    *value = collection_iterator(r, *value,
+                                 table == ZX_BUILTIN_MAP ? CORE_TABLE_ENTRIES
+                                                         : CORE_TABLE_VALUES);
+  } else {
+    return 0;
+  }
+  return 1;
 }
 
 static ZxValue iterator_open(ZxRuntime *r, ZxValue value, int require_iterable) {
@@ -38,7 +61,10 @@ static ZxValue iterator_open(ZxRuntime *r, ZxValue value, int require_iterable) 
   ZxRoots roots = {r->roots, &value, 1};
   r->roots = &roots;
   ZxValue open = zx_get(r, value, well_known_key(r, "iterator"));
-  if (require_iterable || (open.type != ZX_VOID && open.type != ZX_NULL)) {
+  if (open.type == ZX_VOID && image_parents(r) && !image_parent(r, kind_of(r, value)) &&
+      own_items(r, &value)) {
+    /* Without a parent no name says how to walk the value, so it gives its items. */
+  } else if (require_iterable || (open.type != ZX_VOID && open.type != ZX_NULL)) {
     value = iterator_invoke(r, value, open);
   }
   ZxValue result = iterator_direct(r, value);
@@ -104,7 +130,7 @@ static const char *const iterator_tags[] = {[ITER_ARRAY] = "Array Iterator",
 static ZxValue iterator_object(ZxRuntime *r, enum IteratorKind kind, ZxValue state) {
   ZxValue object = zx_object(r, NULL, NULL, 0);
   ObjectIndex *info = object_info(r, object);
-  info->prototype = intrinsic_prototype(r, PARENT_ITERATORS + kind);
+  info->prototype = stored_parent(r, PARENT_ITERATORS + kind);
   info->iterator_kind = kind;
   info->iterator_state = state.heap;
   return object;

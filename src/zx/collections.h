@@ -74,7 +74,7 @@ ZxValue zx_collection_new(ZxRuntime *r, int kind) {
   c->kind = kind;
   const ZxClass *cls = &collection_classes[kind - ZX_BUILTIN_MAP];
   ZxValue result = zx_userdata(r, cls, c, zx_void());
-  result.heap->items[1] = intrinsic_prototype(r, PARENT_TABLES + kind - ZX_BUILTIN_MAP);
+  result.heap->items[1] = stored_parent(r, PARENT_TABLES + kind - ZX_BUILTIN_MAP);
   return result;
 }
 
@@ -362,7 +362,10 @@ static int iterator_read(ZxRuntime *, ZxValue, ZxValue *);
 static void methods_publish(ZxRuntime *, int, ZxValue);
 
 /* Whether something can have replaced the method ENTRY of this table. */
-static int table_overrides(ZxValue table, const ZxMethodEntry *entry) {
+static int table_overrides(ZxRuntime *r, ZxValue table, const ZxMethodEntry *entry) {
+  if (image_parents(r)) {
+    return table.heap->items[2].type != ZX_VOID || table.heap->items[1].type != ZX_VOID;
+  }
   return table.heap->items[2].type != ZX_VOID ||
          table.heap->items[1].type != ZX_OBJECT ||
          table.heap->items[1].heap != entry->fields;
@@ -375,7 +378,7 @@ int zx_trace_map_method(ZxRuntime *r, ZxValue receiver, ZxValue key, int write) 
   }
   const ZxMethodEntry *entry = method_find(r, CORE_TABLE / CORE_KIND, key);
   return entry && entry->core == (write ? CORE_TABLE_SET : CORE_TABLE_GET) &&
-         !table_overrides(receiver, entry) && method_in_place(r, entry);
+         !table_overrides(r, receiver, entry) && method_in_place(r, entry);
 }
 
 static ZxValue table_put(ZxRuntime *r, ZxValue table, ZxValue key, ZxValue value) {
@@ -506,6 +509,14 @@ static void table_methods(ZxRuntime *r, ZxValue proto, int kind) {
 static int table_plain(ZxRuntime *r, ZxValue out, int kind, const ZxHeap *intrinsic) {
   int set = kind == ZX_BUILTIN_SET || kind == ZX_BUILTIN_WEAK_SET;
   ZxValue name = r->table_adders[set], proto = out.heap->items[1];
+  if (image_parents(r)) {
+    ZxValue known = known_prototype(r, PARENT_TABLES + kind - ZX_BUILTIN_MAP);
+    intrinsic = known.heap;
+    proto = proto.type == ZX_VOID ? known : proto;
+    if (proto.type == ZX_VOID) {
+      return 1; /* Nobody can have changed a parent that was never made. */
+    }
+  }
   if (proto.type != ZX_OBJECT || proto.heap != intrinsic) {
     return 0;
   }
@@ -575,7 +586,9 @@ static ZxValue collection_create(ZxRuntime *r, int id, ZxValue prototype,
   ZxValue input = n ? args[0] : zx_void();
   ZxValue out = zx_collection_new(r, id);
   const ZxHeap *intrinsic = out.heap->items[1].heap;
-  if (proxy_object(prototype)) {
+  if (proxy_object(prototype) &&
+      !(image_parents(r) &&
+        equal(prototype, known_prototype(r, PARENT_TABLES + id - ZX_BUILTIN_MAP)))) {
     out.heap->items[1] = prototype;
   }
   if (id == ZX_BUILTIN_FINALIZATION_REGISTRY) {

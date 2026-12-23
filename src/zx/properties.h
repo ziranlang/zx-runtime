@@ -55,7 +55,9 @@ enum {
 static ZxValue exotic_operation(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue object_operation(ZxRuntime *, int, const ZxValue *, size_t);
 static ZxValue construct_value(ZxRuntime *, ZxValue, ZxValue, ZxValue);
-static ZxValue array_parent(ZxRuntime *, ZxValue);
+static ZxValue array_parent(ZxRuntime *, ZxValue, ZxValue);
+static ZxValue value_parent(ZxRuntime *, ZxValue, ZxValue);
+static int async_function(ZxRuntime *, ZxValue);
 static ZxValue array_get_as(ZxRuntime *, ZxValue, ZxValue, ZxValue);
 static int write_exotic_receiver(ZxRuntime *, ZxValue, ZxValue, ZxValue);
 static ZxValue object_member(ZxRuntime *, ZxValue, ZxValue);
@@ -193,6 +195,9 @@ static ZxValue record_parent(ZxRuntime *r, ZxValue obj, ZxValue key) {
   if (instance_kind(obj)) {
     return parent_search(r, instance_kind(obj), key);
   }
+  if (image_parents(r)) {
+    return parent_search(r, kind_of(r, obj), key);
+  }
   if (error_kind(obj)) {
     return object_prototype(r, obj);
   }
@@ -217,7 +222,7 @@ static void put_field(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
 
 static int record_write(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue value,
                         ZxValue receiver) {
-  if (named(key, "__proto__")) {
+  if (named(key, "__proto__") && !image_parents(r)) {
     intrinsic_prototype(r, PARENT_RECORD);
   }
   for (ZxValue v = target; proxy_object(v);) {
@@ -243,8 +248,8 @@ static int record_write(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue value
         v.type == ZX_ARRAY && array_key(key, &index) && array_own_index(r, v, index);
     if (!indexed && !own_field(r, fields, key)) {
       v = v.type == ZX_OBJECT  ? record_parent(r, v, key)
-          : v.type == ZX_ARRAY ? array_parent(r, v)
-                               : object_prototype(r, v);
+          : v.type == ZX_ARRAY ? array_parent(r, v, key)
+                               : value_parent(r, v, key);
       continue;
     }
     PropertyState state = property_state(r, indexed ? v : fields, key);
@@ -315,7 +320,7 @@ static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rece
       }
       return v.heap->items[index];
     }
-    if (named(key, "__proto__")) {
+    if (named(key, "__proto__") && !image_parents(r)) {
       intrinsic_prototype(r, PARENT_RECORD);
     }
     ZxValue parent = record_parent(r, v, key);
@@ -484,10 +489,13 @@ static ZxValue explicit_parent(ZxRuntime *r, ZxValue value) {
   return zx_void();
 }
 
-static ZxValue array_parent(ZxRuntime *r, ZxValue array) {
+static ZxValue array_parent(ZxRuntime *r, ZxValue array, ZxValue key) {
   ZxValue custom = explicit_parent(r, array);
   if (custom.type != ZX_VOID) {
     return custom;
+  }
+  if (image_parents(r)) {
+    return parent_search(r, PARENT_LIST, key);
   }
   ZxValue parent = known_prototype(r, PARENT_LIST);
   return parent.type == ZX_ARRAY && !equal(parent, array)
@@ -512,7 +520,7 @@ static ZxValue array_read_index(ZxRuntime *r, ZxValue array, size_t index,
     }
     return array.heap->items[index];
   }
-  ZxValue parent = array_parent(r, array);
+  ZxValue parent = array_parent(r, array, zx_number(index));
   if (parent.type == ZX_ARRAY) {
     return array_read_index(r, parent, index, receiver);
   }
@@ -644,7 +652,7 @@ static int array_write(ZxRuntime *r, ZxValue array, ZxValue key, ZxValue value) 
     return record_write(r, array, key, value, array);
   }
   if (!array_own_index(r, array, index)) {
-    ZxValue parent = array_parent(r, array);
+    ZxValue parent = array_parent(r, array, key);
     if (proxy_object(parent)) {
       return record_write(r, parent, zx_text(r, zx_number(index)), value, array);
     }

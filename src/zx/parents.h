@@ -3,6 +3,15 @@
  * the parent itself is asked for. */
 enum { PARENT_CLASSES = 128 };
 
+/* Kept out of its callers, which programs without named parents run often. */
+#define ZX_RARE __attribute__((noinline))
+
+/* Whether the image names the parents of values that are not instances of its classes.
+ * Then every parent comes from the image, and a kind that it does not name has none. */
+static inline int image_parents(const ZxRuntime *r) {
+  return __builtin_expect(r->program.value_parents, 0);
+}
+
 static ZxImageParent *image_parent(ZxRuntime *r, int kind) {
   const ZxProgram *p = &r->program;
   return kind > 0 && (uint32_t)kind < p->parent_limit && p->parent_index[kind]
@@ -59,7 +68,7 @@ static void parent_link(ZxRuntime *r, ZxValue object, ZxValue parent) {
 }
 
 /* The parent of a kind that the image names, made when this is the first need. */
-static ZxValue parent_make(ZxRuntime *r, int kind) {
+static ZX_RARE ZxValue parent_make(ZxRuntime *r, int kind) {
   ZxImageParent *parent = image_parent(r, kind);
   ZxValue known = *parent_slot(r, kind);
   if (known.type != ZX_VOID) {
@@ -71,11 +80,10 @@ static ZxValue parent_make(ZxRuntime *r, int kind) {
   ZxValue live[] = {zx_void(), zx_void(), zx_void()};
   ZxRoots roots = {r->roots, live, 3};
   r->roots = &roots;
-  /* Until images name the parents of records too, a class without a base extends
-     the runner's own. */
-  live[0] = parent->base                     ? parent_make(r, (int)parent->base)
-            : image_parent(r, PARENT_RECORD) ? zx_null()
-                                             : intrinsic_prototype(r, PARENT_RECORD);
+  /* An image that names only its classes extends the runner's own parent of records. */
+  live[0] = parent->base       ? parent_make(r, (int)parent->base)
+            : image_parents(r) ? zx_null()
+                               : intrinsic_prototype(r, PARENT_RECORD);
   live[1] = zx_closure(r, parent->initializer, NULL, 0);
   ZxValue argument = zx_number(kind);
   parent->making = 1;
@@ -95,8 +103,11 @@ static ZxValue parent_make(ZxRuntime *r, int kind) {
 }
 
 /* Where a search for KEY goes on after a value of KIND: a parent that already exists or
- * that names the key, passing over any other. Nothing when none is left. */
-static ZxValue parent_search(ZxRuntime *r, int kind, ZxValue key) {
+ * that names the key, passing over any other. Null when none is left. */
+static ZX_RARE ZxValue parent_search(ZxRuntime *r, int kind, ZxValue key) {
+  if (key.type == ZX_NUMBER) {
+    key = zx_text(r, key);
+  }
   for (const ZxImageParent *parent; (parent = image_parent(r, kind));) {
     ZxValue known = *parent_slot(r, kind);
     if (known.type != ZX_VOID) {
@@ -107,13 +118,34 @@ static ZxValue parent_search(ZxRuntime *r, int kind, ZxValue key) {
     }
     kind = (int)parent->base;
   }
-  return image_parent(r, PARENT_RECORD) ? zx_void() : known_prototype(r, PARENT_RECORD);
+  return image_parents(r) ? zx_null() : known_prototype(r, PARENT_RECORD);
+}
+
+/* The parent that a new value of KIND stores, or nothing when it is found by kind. */
+static ZxValue stored_parent(ZxRuntime *r, int kind) {
+  return image_parents(r) ? zx_void() : intrinsic_prototype(r, kind);
+}
+
+/* Whether OBJECT is a parent of the image without a base, which never gets one. */
+static int parent_is_root(ZxRuntime *r, ZxValue object) {
+  if (!image_parents(r)) {
+    return equal(object, known_prototype(r, PARENT_RECORD));
+  }
+  for (uint32_t i = 0; i < r->program.parent_count; i++) {
+    const ZxImageParent *parent = &r->program.parents[i];
+    if (!parent->base && equal(object, *parent_slot(r, (int)parent->kind))) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 /* The class of an instance is in the record's head. */
 static int instance_kind(ZxValue record) {
   return record.heap->builtin >= PARENT_CLASSES ? record.heap->builtin : 0;
 }
+
+static int kind_of(ZxRuntime *, ZxValue);
 
 static ZxValue instance_new(ZxRuntime *r, const ZxValue *args, size_t n) {
   int kind = n >= 2 && n <= 3 && args[0].type == ZX_NUMBER &&
