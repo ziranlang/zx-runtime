@@ -506,6 +506,14 @@ struct ZxRuntime {
      call for a record of that kind, without an own field of its name, while this
      keeps its value. */
   uint64_t parent_changes;
+  /* The methods that calls found this way, for each kind and name; emptied by the
+     collector. */
+  struct ZxKindMethod {
+    const ZxHeap *parents, *name;
+    uint64_t changes;
+    ZxValue method;
+    int kind;
+  } kind_methods[32];
 };
 
 /* Ends the process. A host with threads of its own sets zx_before_exit to stop
@@ -682,6 +690,11 @@ ZxValue zx_direct_closure(ZxRuntime *, uint32_t);
 ZxValue zx_call_values(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 ZxValue zx_call_sync_closure(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 ZxValue zx_method(ZxRuntime *, ZxValue, ZxValue, const ZxValue *, size_t);
+/* The value of NAME in RECORD, an instance of a class that the image names. */
+ZxValue zx_kind_method(ZxRuntime *, ZxValue record, ZxValue name);
+/* The closure that takes the receiver as its first argument when FUNCTION is only a
+ * wrapper that puts it there, or else undefined. */
+ZxValue zx_receiver_body(ZxRuntime *, ZxValue function);
 void zx_stack_dispose(ZxStackChunk *);
 ZxValue *zx_stack_values(ZxRuntime *, size_t count);
 ZxFrame zx_frame(ZxRuntime *, ZxValue, const ZxValue *, size_t);

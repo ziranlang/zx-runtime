@@ -3610,11 +3610,78 @@ ZxValue zx_call_receiver(ZxRuntime *r, ZxValue fn, ZxValue receiver,
 
 #include "locale_data.h"
 
+/* Whether PARENT, or one after it that the image names too, holds NAME as a value. Then
+ * parent_changes tells when the search can end elsewhere. */
+static int shared_method(ZxRuntime *r, ZxValue parent, ZxValue name) {
+  while (parent.type == ZX_OBJECT && parent.heap->data) {
+    const ObjectIndex *info = parent.heap->data;
+    if (!info->shared) {
+      return 0;
+    }
+    if (object_key(r, parent.heap, name, NULL) < parent.heap->length) {
+      return !(property_state(r, parent, name).flags & PROP_ACCESSOR);
+    }
+    parent = info->prototype;
+  }
+  return 0;
+}
+
+ZxValue zx_kind_method(ZxRuntime *r, ZxValue record, ZxValue name) {
+  int kind = instance_kind(record);
+  /* A record with data can have a parent of its own. */
+  if (!kind || record.heap->data || name.type != ZX_STRING ||
+      object_key(r, record.heap, name, NULL) < record.heap->length) {
+    return zx_get(r, record, name);
+  }
+  size_t slots = sizeof r->kind_methods / sizeof *r->kind_methods;
+  size_t at = ((size_t)kind ^ (uintptr_t)name.heap >> 5) % slots;
+  struct ZxKindMethod *known = &r->kind_methods[at];
+  if (known->kind == kind && known->name == name.heap &&
+      known->changes == r->parent_changes && known->parents == r->prototypes.heap) {
+    return known->method;
+  }
+  ZxValue method = zx_get(r, record, name);
+  if (r->prototypes.type == ZX_ARRAY && shared_method(r, *parent_slot(r, kind), name)) {
+    *known = (struct ZxKindMethod){r->prototypes.heap, name.heap, r->parent_changes,
+                                   method, kind};
+  }
+  return method;
+}
+
+ZxValue zx_receiver_body(ZxRuntime *r, ZxValue fn) {
+  if (!native_function_is(r, fn, call_wrapped_function)) {
+    return zx_void();
+  }
+  const ZxValue *saved = fn.heap->items;
+  return saved[1].type == ZX_NUMBER && saved[1].number == 1 && !zx_truth(saved[2])
+             ? saved[0]
+             : zx_void();
+}
+
+/* Calls BODY, whose first parameter is the receiver. It can change what ARGS views. */
+static ZxValue call_receiver_body(ZxRuntime *r, ZxValue body, ZxValue receiver,
+                                  const ZxValue *args, size_t n) {
+  ZxValue values[4] = {receiver};
+  for (size_t i = 0; i < n; i++) {
+    values[i + 1] = args[i];
+  }
+  ZxRoots roots = {r->roots, values, n + 1};
+  r->roots = &roots;
+  ZxValue result = zx_call(r, body, values, n + 1);
+  r->roots = roots.parent;
+  return result;
+}
+
 ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
                   size_t n) {
   if (v.type == ZX_OBJECT) {
-    ZxValue method = zx_get(r, v, name);
+    ZxValue method = zx_kind_method(r, v, name);
     if (method.type == ZX_FUNCTION) {
+      ZxValue body = zx_receiver_body(r, method);
+      if (body.type == ZX_FUNCTION && n < 4 &&
+          r->program.functions[body.heap->function].arity == n + 1) {
+        return call_receiver_body(r, body, v, args, n);
+      }
       /* Only a wrapped function uses its receiver. */
       return method.heap->builtin == ZX_HEAP_CLOSURE
                  ? zx_call(r, method, args, n)
@@ -3766,6 +3833,7 @@ void zx_collect(ZxRuntime *r) {
   mark(r->retained);
   mark(r->styles);
   mark(r->prototypes);
+  memset(r->kind_methods, 0, sizeof r->kind_methods);
   methods_mark(r, mark);
   mark(r->active_realm);
   mark(r->symbol_registry);

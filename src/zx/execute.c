@@ -1082,10 +1082,20 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
       zx_heap_safepoint(r);
       const uint32_t *from = s->code->args + 2;
       ZxValue fn = zx_read_value(regs + s->b);
+      /* One when the receiver is the callee's first argument. */
+      uint32_t self = 0;
       if (s->op == STEP_METHOD) {
         from++;
         if (fn.type == ZX_OBJECT) {
-          fn = zx_get(r, fn, r->program.strings[s->code->args[2]]);
+          fn = zx_kind_method(r, fn, r->program.strings[s->code->args[2]]);
+          if (fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_HEAP_NATIVE) {
+            ZxValue body = zx_receiver_body(r, fn);
+            if (body.type == ZX_FUNCTION) {
+              fn = body;
+              self = 1;
+              from--;
+            }
+          }
         }
         /* Only an ordinary function has no use for its receiver. */
         if (fn.type != ZX_FUNCTION || fn.heap->builtin != ZX_HEAP_CLOSURE ||
@@ -1094,25 +1104,35 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
           NEXT()
         }
       }
-      uint32_t count = s->c;
+      uint32_t count = s->c + self;
       ZxSteps *callee = NULL;
       if (fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_HEAP_CLOSURE &&
           fn.heap->function < r->steps->count) {
         callee = r->steps->sites[fn.heap->function].steps;
       }
-      if (callee && !callee->async && count >= callee->arity) {
+      if (callee && !callee->async && count >= callee->arity &&
+          !(self && callee->own_arguments)) {
         /* A wrong argument type takes the ordinary entry, which reports it. */
         const unsigned char *types = r->program.functions[callee->function].parameters;
         uint32_t matched = callee->untyped ? callee->arity : 0;
-        while (matched < callee->arity &&
+        if (self && !matched && (types[0] == 255 || types[0] == ZX_OBJECT)) {
+          matched = 1;
+        }
+        while (matched >= self && matched < callee->arity &&
                (types[matched] == 255 || regs[from[matched]].type == types[matched])) {
           matched++;
+        }
+        if (self) {
+          count = callee->arity;
         }
         uint32_t extra = callee->own_arguments || count != callee->arity ? count : 0;
         ZxStepFrame *next;
         if (matched == callee->arity && (next = zx_step_enter(r, callee, fn, extra))) {
           ZxValue *locals = next->frame.locals, *own = locals + callee->locals;
-          for (uint32_t i = 0; i < callee->arity; i++) {
+          if (self) {
+            zx_step_copy(locals, regs + s->b);
+          }
+          for (uint32_t i = self; i < callee->arity; i++) {
             zx_step_copy(locals + i, regs + from[i]);
           }
           for (uint32_t i = 0; i < extra; i++) {
@@ -1120,7 +1140,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
           }
           for (uint32_t i = 0; i < callee->plain; i++) {
             zx_step_copy(next->frame.registers + callee->steps[i].code->args[0],
-                         regs + from[i]);
+                         self && !i ? regs + s->b : regs + from[i]);
           }
           next->plan = plan;
           next->resume = s + 1;
@@ -1138,7 +1158,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
         }
       }
       ZxValue values[8];
-      if (count <= 8) {
+      if (count <= 8 && !self) {
         for (uint32_t i = 0; i < count; i++) {
           zx_step_copy(values + i, regs + from[i]);
         }
