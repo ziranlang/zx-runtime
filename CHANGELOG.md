@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- On 32-bit targets, as in a browser, deleting a field of a record with 16 or more no longer finds removed fields or stops with a memory error.
 - `INSTANCE` can reserve room for the fields of a record, and `parent_changes` counts changes of the parents that an image names.
 - Building a long text piece by piece takes time in proportion to its length: 100,000 joins take 6 ms instead of 181 ms. `text[length]` of a text may belong to a longer one that shares its buffer.
 - An image can name the function that makes the parent of a kind of value; the runner calls it when a key it names is first searched. `INSTANCE` gives a record its class.
