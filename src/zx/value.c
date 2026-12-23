@@ -1999,7 +1999,12 @@ static ZxValue object_prototype(ZxRuntime *r, ZxValue value) {
   if (value.type == ZX_VOID || value.type == ZX_NULL) {
     property_error(r, "cannot convert null or undefined to object");
   }
-  ZxValue own = own_parent(r, value);
+  ZxValue own;
+  if (value.type == ZX_USERDATA && r->host_method &&
+      r->host_method(r, ZX_OPERATION_PARENT, &value, 1, &own)) {
+    return own;
+  }
+  own = own_parent(r, value);
   if (own.type != ZX_VOID) {
     return own;
   }
