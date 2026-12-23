@@ -3209,11 +3209,15 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
         !(args[0].number >= INT_MIN && args[0].number <= INT_MAX)) {
       zx_error("C termination requires an exit status and mode");
     }
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || defined(ZX_PORTABLE)
+#if defined(__ANDROID__) || defined(ZX_PORTABLE)
     zx_error("C process termination requires a command-line host");
 #else
     if (args[1].number == 2) {
+#ifdef __EMSCRIPTEN__
+      _Exit(134); /* The status that a shell reports after abort(). */
+#else
       abort();
+#endif
     }
     if (args[1].number == 1) {
       _Exit((int)args[0].number);
