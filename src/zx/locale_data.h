@@ -100,7 +100,8 @@ static double locale_number(const LocaleCall *call, size_t i) {
   if (value.type != ZX_NUMBER) {
     zx_error("LOCALE needs a number");
   }
-  return value.number;
+  /* ICU writes the sign of a NaN, which no program can see otherwise. */
+  return isnan(value.number) ? NAN : value.number;
 }
 
 /* A selector with a small range; anything outside is an error of the caller. */
