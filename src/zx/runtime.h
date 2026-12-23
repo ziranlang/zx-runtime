@@ -462,6 +462,15 @@ enum {
    delete, in this order. */
 enum { ZX_TABLE_OPERATIONS = 5 };
 
+/* The searches in a text, in the order of the core operations. */
+enum {
+  ZX_SEARCH_INDEX,
+  ZX_SEARCH_LAST_INDEX,
+  ZX_SEARCH_INCLUDES,
+  ZX_SEARCH_STARTS,
+  ZX_SEARCH_ENDS
+};
+
 /* Free memory for values of one size: the next one starts at NEXT, unless that is END.
    The values from NEXT to END count as made already. */
 typedef struct {
@@ -504,6 +513,8 @@ typedef struct {
      bit from ZX_TABLE_DIRECT up is set. */
   const ZxHeap *table_names[2][ZX_TABLE_OPERATIONS];
   ZxHeap *table_methods[2][ZX_TABLE_OPERATIONS];
+  /* A bit for each search whose method is where the runner published it. */
+  uint32_t searches;
 } ZxTexts;
 
 struct ZxRuntime {
@@ -873,11 +884,15 @@ static inline ZxValue zx_value_at(const ZxValue *from) {
    say where in REGISTERS they are. */
 int zx_text_concat(ZxRuntime *, ZxValue *out, ZxValue value, const ZxValue *registers,
                    const uint32_t *words, size_t count);
+/* SEARCH in TEXT for PART, from the place AT unless that is NULL. It returns 0 where the
+   method can be another one or an operand has another type. */
+int zx_text_search(ZxRuntime *, unsigned search, ZxValue *out, const ZxValue *text,
+                   const ZxValue *part, const ZxValue *at);
 /* The function of that operation under the same condition, or NULL. */
 ZxHeap *zx_table_method(const ZxRuntime *, unsigned operation, const ZxValue *table);
 /* A parent has changed: what was found through it no longer holds. */
 static inline void zx_parents_changed(ZxRuntime *r) {
-  r->texts.methods = 0;
+  r->texts.methods = r->texts.searches = 0;
   r->texts.round++;
 }
 void zx_stack_dispose(ZxStackChunk *);

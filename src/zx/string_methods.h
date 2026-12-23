@@ -181,32 +181,44 @@ int zx_text_concat(ZxRuntime *r, ZxValue *out, ZxValue value, const ZxValue *reg
                    const uint32_t *words, size_t count) {
   enum { SHORT = 128, FEW = 8 };
 
-  uint16_t units[SHORT + ZX_NUMBER_UNITS];
   if (count > FEW || value.type != ZX_STRING || !(r->texts.methods & ZX_TEXT_CONCAT)) {
     return 0;
   }
-  /* A short text comes together on the stack. A longer one may share units. */
-  size_t used = value.heap->length, i = 0;
-  int whole = used <= SHORT && !value.heap->builtin;
-  if (whole) {
-    copy_units(units, value.heap->text, used);
-  }
-  for (; whole && i < count; i++) {
+  /* A short text is measured, then written in place. A longer one may share units. */
+  uint16_t other[ZX_NUMBER_UNITS]; /* The one number that is not a whole one. */
+  size_t others = 0, units[FEW], used = value.heap->length, i = 0;
+  for (; i < count && used <= SHORT; i++) {
     const ZxValue *part = registers + words[i];
     if (part->type == ZX_NUMBER) {
-      used += number_units(part->number, units + used);
-    } else if (part->type == ZX_STRING && !part->heap->builtin &&
-               part->heap->length <= SHORT - used) {
-      copy_units(units + used, part->heap->text, part->heap->length);
-      used += part->heap->length;
+      units[i] = whole_digits(part->number);
+      if (!units[i]) {
+        if (others) {
+          break;
+        }
+        units[i] = others = number_units(part->number, other);
+      }
+    } else if (part->type == ZX_STRING && !part->heap->builtin) {
+      units[i] = part->heap->length;
     } else {
       break;
     }
-    whole = used <= SHORT;
+    used += units[i];
   }
-  if (whole && i == count) {
+  if (i == count && used <= SHORT && !value.heap->builtin) {
     ZxValue text = small_text(r, used);
-    copy_units(text.heap->text, units, used);
+    uint16_t *to = text.heap->text;
+    copy_units(to, value.heap->text, value.heap->length);
+    to += value.heap->length;
+    for (i = 0; i < count; to += units[i++]) {
+      const ZxValue *part = registers + words[i];
+      if (part->type == ZX_STRING) {
+        copy_units(to, part->heap->text, units[i]);
+      } else if (whole_digits(part->number)) {
+        write_digits((uint32_t)part->number, units[i], to);
+      } else {
+        copy_units(to, other, units[i]);
+      }
+    }
     *out = text;
     return 1;
   }
@@ -519,6 +531,27 @@ static int text_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
   default:
     return 0;
   }
+}
+
+int zx_text_search(ZxRuntime *r, unsigned search, ZxValue *out, const ZxValue *text,
+                   const ZxValue *part, const ZxValue *at) {
+  _Static_assert(CORE_TEXT_ENDS - CORE_TEXT_INDEX == ZX_SEARCH_ENDS &&
+                     CORE_TEXT_LAST_INDEX - CORE_TEXT_INDEX == ZX_SEARCH_LAST_INDEX &&
+                     CORE_TEXT_INCLUDES - CORE_TEXT_INDEX == ZX_SEARCH_INCLUDES &&
+                     CORE_TEXT_STARTS - CORE_TEXT_INDEX == ZX_SEARCH_STARTS,
+                 "the searches follow the core operations");
+  if (!(r->texts.searches >> search & 1) || text->type != ZX_STRING ||
+      text->heap->builtin || part->type != ZX_STRING || (at && at->type != ZX_NUMBER)) {
+    return 0;
+  }
+  if (!at && search == ZX_SEARCH_INDEX) {
+    size_t found = string_find_units(text->heap, part->heap, 0);
+    *out = zx_number(found == SIZE_MAX ? -1 : (double)found);
+    return 1;
+  }
+  ZxValue args[2] = {zx_value_at(part), at ? zx_value_at(at) : zx_void()};
+  return text_core(r, CORE_TEXT_INDEX + search, zx_value_at(text), args, at ? 2 : 1,
+                   out);
 }
 
 ZxValue zx_text_case(ZxRuntime *r, ZxValue text, int upper) {

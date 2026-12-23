@@ -359,19 +359,21 @@ static inline ZxValue small_text(ZxRuntime *r, size_t length) {
   return (ZxValue){ZX_STRING, .heap = h};
 }
 
-/* Copies LENGTH units, mostly few, without a call for up to 16. */
+/* Copies LENGTH units, mostly few, without a call for up to 16. Two pieces that may
+   overlap spare a loop, whose end the processor would have to guess. */
 static inline void copy_units(uint16_t *to, const uint16_t *from, size_t length) {
   if (length > 16) {
     memcpy(to, from, length * sizeof *to);
+  } else if (length >= 8) {
+    memcpy(to, from, 16);
+    memcpy(to + length - 8, from + length - 8, 16);
   } else if (length >= 4) {
-    for (size_t i = 0; i + 4 < length; i += 4) {
-      memcpy(to + i, from + i, 8);
-    }
+    memcpy(to, from, 8);
     memcpy(to + length - 4, from + length - 4, 8);
-  } else {
-    for (size_t i = 0; i < length; i++) {
-      to[i] = from[i];
-    }
+  } else if (length) {
+    to[0] = from[0];
+    to[length / 2] = from[length / 2];
+    to[length - 1] = from[length - 1];
   }
 }
 
@@ -528,25 +530,38 @@ _Noreturn void zx_throw_error(ZxRuntime *r, int constructor, const char *message
 /* The most units that a number has as a text. */
 enum { ZX_NUMBER_UNITS = 40 };
 
+/* How many digits the whole number has that NUMBER is, or 0 for any other number. */
+static inline size_t whole_digits(double number) {
+  if (!(number >= 0 && number <= UINT32_MAX) || (double)(uint32_t)number != number) {
+    return 0;
+  }
+  uint32_t whole = (uint32_t)number;
+  return whole < 100000
+             ? 1u + (whole >= 10) + (whole >= 100) + (whole >= 1000) + (whole >= 10000)
+             : 6u + (whole >= 1000000) + (whole >= 10000000) + (whole >= 100000000) +
+                   (whole >= 1000000000);
+}
+
+/* Writes the COUNT digits of REST. */
+static inline void write_digits(uint32_t rest, size_t count, uint16_t *out) {
+  size_t i = count;
+  for (; rest >= 100; rest /= 100) {
+    uint32_t two = rest % 100;
+    out[--i] = (uint16_t)('0' + two % 10);
+    out[--i] = (uint16_t)('0' + two / 10);
+  }
+  if (rest >= 10) {
+    out[1] = (uint16_t)('0' + rest % 10);
+    rest /= 10;
+  }
+  out[0] = (uint16_t)('0' + rest);
+}
+
 static size_t number_units(double number, uint16_t *out) {
-  if (number >= 0 && number <= UINT32_MAX && (double)(uint32_t)number == number) {
-    uint32_t rest = (uint32_t)number;
-    size_t count = 1;
-    for (uint64_t limit = 10; rest >= limit; limit *= 10) {
-      count++;
-    }
-    size_t i = count;
-    for (; rest >= 100; rest /= 100) {
-      uint32_t two = rest % 100;
-      out[--i] = (uint16_t)('0' + two % 10);
-      out[--i] = (uint16_t)('0' + two / 10);
-    }
-    if (rest >= 10) {
-      out[1] = (uint16_t)('0' + rest % 10);
-      rest /= 10;
-    }
-    out[0] = (uint16_t)('0' + rest);
-    return count;
+  size_t digits = whole_digits(number);
+  if (digits) {
+    write_digits((uint32_t)number, digits, out);
+    return digits;
   }
   char text[ZX_NUMBER_UNITS];
   zx_format_number(number, text, sizeof text);
@@ -2478,7 +2493,6 @@ static ZxValue awaitable_builtin(ZxRuntime *r, int id, const ZxValue *args, size
 #endif
 }
 
-/* Up to LIMIT code units of TEXT from FIRST, both clamped to the string. */
 /* Parts below this length are copied. */
 enum { TEXT_PART_MIN = 128 };
 
@@ -2489,6 +2503,11 @@ ZxValue zx_text_part(ZxRuntime *r, ZxValue text, size_t start, size_t length) {
   const uint16_t *units = text.heap->text + start;
   if (length == 1 && *units < 128 && !text.heap->builtin) {
     return string_span(r, units, 1);
+  }
+  if (length < TEXT_PART_MIN && !text.heap->builtin) {
+    ZxValue few = small_text(r, length);
+    copy_units(few.heap->text, units, length);
+    return few;
   }
   ZxValue part;
   ZxTextRoom *room = text.heap->room;
@@ -2513,6 +2532,7 @@ ZxValue zx_text_part(ZxRuntime *r, ZxValue text, size_t start, size_t length) {
   return part;
 }
 
+/* Up to LIMIT code units of TEXT from FIRST, both clamped to the string. */
 ZxValue zx_string_units(ZxRuntime *r, ZxValue text, double first, double limit) {
   size_t length = text.heap->length;
   double from = trunc(first), count = trunc(limit);
@@ -4127,6 +4147,9 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
       }
     } else if (v.type == ZX_STRING) {
       r->texts.methods |= text_direct(entry->core);
+      if (entry->core >= CORE_TEXT_INDEX && entry->core <= CORE_TEXT_ENDS) {
+        r->texts.searches |= 1u << (entry->core - CORE_TEXT_INDEX);
+      }
     } else if (v.type == ZX_USERDATA) {
       table_keep(r, v, entry, name.heap);
     }
