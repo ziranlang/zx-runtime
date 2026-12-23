@@ -1571,7 +1571,7 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
     ZxValue name = property_key(r, key);
     /* What the host itself knows about its object comes first. */
     ZxValue parent;
-    if (v.heap->builtin == ZX_USERDATA_ACCESSOR && r->host_method &&
+    if (host_object(v) && r->host_method &&
         r->host_method(r, ZX_OPERATION_PARENT, &v, 1, &parent)) {
       ZxValue known = zx_is_symbol(key) ? zx_void() : zx_userdata_get(r, v, key);
       if (known.type != ZX_VOID) {
@@ -1775,8 +1775,17 @@ void zx_set(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
     }
     return;
   }
-  if (v.type == ZX_USERDATA && v.heap->builtin == ZX_USERDATA_ACCESSOR) {
-    ZxValue args[] = {v, key, value};
+  if (host_object(v)) {
+    ZxValue args[] = {v, key, value}, fields = property_storage(r, v, 0);
+    if (fields.type == ZX_OBJECT) {
+      ZxValue name = property_key(r, key);
+      if (own_field(r, fields, name)) {
+        if (!record_write(r, fields, name, value, v)) {
+          property_error(r, "cannot assign property");
+        }
+        return;
+      }
+    }
     zx_call(r, v.heap->items[0], args, 3);
     return;
   }

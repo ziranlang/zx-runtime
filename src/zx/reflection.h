@@ -141,7 +141,7 @@ static ZxValue property_storage(ZxRuntime *r, ZxValue target, int create) {
     }
     return *fields;
   }
-  if (zx_collection_kind(target) || as_view(target)) {
+  if (zx_collection_kind(target) || as_view(target) || host_object(target)) {
     ZxValue *fields = &target.heap->items[2];
     if (fields->type == ZX_VOID && create) {
       *fields = zx_object(r, NULL, NULL, 0);
@@ -752,10 +752,15 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
   }
   /* Host objects with their own property behavior, such as a WindowProxy. */
   ZxValue hosted;
-  if (target.type == ZX_USERDATA && !is_exotic(target) && r->host_method &&
-      (reflect || id == ZX_BUILTIN_OBJECT_DESCRIPTOR) &&
-      r->host_method(r, (reflect ? id : METHOD_DESCRIPTOR) - METHOD_GET, args, n,
-                     &hosted)) {
+  int method = reflect                              ? id
+               : id == ZX_BUILTIN_OBJECT_DESCRIPTOR ? METHOD_DESCRIPTOR
+               : id == ZX_BUILTIN_DELETE            ? METHOD_DELETE
+                                                    : 0;
+  if (target.type == ZX_USERDATA && !is_exotic(target) && r->host_method && method &&
+      r->host_method(r, method - METHOD_GET, args, n, &hosted)) {
+    if (id == ZX_BUILTIN_DELETE && !zx_truth(hosted)) {
+      property_error(r, "cannot delete non-configurable property");
+    }
     return hosted;
   }
   switch (id) {

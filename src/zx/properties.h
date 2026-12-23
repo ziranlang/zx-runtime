@@ -22,6 +22,12 @@ static ZxValue invoke_with_receiver(ZxRuntime *, ZxValue, ZxValue, const ZxValue
 static const char *parent_name(int);
 static int native_function_is(ZxRuntime *, ZxValue, ZxNative);
 static ZxValue property_storage(ZxRuntime *, ZxValue, int);
+
+/* Whether the host itself answers what a program reads from V. */
+static int host_object(ZxValue v) {
+  return v.type == ZX_USERDATA && v.heap->builtin == ZX_USERDATA_ACCESSOR;
+}
+
 static int buffer_or_data_view(ZxValue);
 static int numeric_record_property(ZxValue, ZxValue);
 static int typed_array_object(ZxValue);
