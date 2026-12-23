@@ -111,6 +111,9 @@ enum {
   STEP_LOOP,
   STEP_REPEAT,
   STEP_JUMP,
+#ifdef ZX_LIVE_CODE
+  STEP_TURN,
+#endif
   STEP_BRANCH,
   STEP_RETURN,
   STEP_DIRECT,
@@ -160,8 +163,14 @@ typedef struct {
   };
 } ZxStep;
 
-/* Calls and loop turns between two looks at a busy function. */
-enum { ZX_STEP_LOOK = 1 << 16 };
+/* Calls and loop turns between two looks at a busy function. ZX_LIVE_CODE gives
+   their number for a host that translates while the program runs. Such a host
+   expects the registers of the original instructions. */
+#ifdef ZX_LIVE_CODE
+enum { ZX_STEP_LOOK = ZX_LIVE_CODE, ZX_STEP_TIDY = 0 };
+#else
+enum { ZX_STEP_LOOK = 1 << 16, ZX_STEP_TIDY = 1 };
+#endif
 
 struct ZxSteps {
   uint64_t turns;
@@ -586,7 +595,7 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
 
   enum { TARGET = 1, REPEATED = 2 };
 
-  *tidied = zx_steps_tidy(f);
+  *tidied = ZX_STEP_TIDY ? zx_steps_tidy(f) : NULL;
   *plan = (ZxSteps){.code = *tidied ? *tidied : f->code,
                     .function = index,
                     .arity = f->arity,
@@ -652,7 +661,11 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
       j++;
     }
     if (s->op == STEP_REPEAT && j == i && words) {
+#ifdef ZX_LIVE_CODE
+      s->op = STEP_TURN;
+#else
       s->op = STEP_JUMP;
+#endif
       s->a++;
     }
   }
@@ -678,11 +691,34 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
 
 void (*zx_steps_busy)(ZxRuntime *);
 
+static inline int zx_steps_ripe(ZxSteps *plan) {
+  return __builtin_expect(!(++plan->turns % ZX_STEP_LOOK), 0);
+}
+
 static inline void zx_steps_turn(ZxRuntime *r, ZxSteps *plan) {
-  if (__builtin_expect(!(++plan->turns % ZX_STEP_LOOK), 0) && zx_steps_busy) {
-    zx_steps_busy(r);
+  if (zx_steps_ripe(plan)) {
+#ifdef ZX_LIVE_CODE
+    zx_live_busy(r, plan->function);
+#else
+    if (zx_steps_busy) {
+      zx_steps_busy(r);
+    }
+#endif
   }
 }
+
+#ifdef ZX_LIVE_CODE
+int zx_steps_batched(const ZxRuntime *r, uint32_t function) {
+  const ZxSteps *plan =
+      r->steps && function < r->steps->count ? r->steps->sites[function].steps : NULL;
+  for (uint32_t i = 0; plan && i < plan->count; i++) {
+    if (plan->steps[i].op == STEP_LOOP && plan->steps[i].d != ZX_STEP_COLD) {
+      return 1;
+    }
+  }
+  return 0;
+}
+#endif
 
 double zx_steps_work(const ZxRuntime *r, uint32_t function) {
   const ZxSteps *plan =
@@ -850,6 +886,21 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
   if (s->line) {                                                                       \
     frame->line = s->line;                                                             \
   }
+#ifdef ZX_LIVE_CODE
+  ZxStep finished = {.op = STEP_RETURN};
+/* The host may finish the call from the start of the loop on. */
+#define TURN()                                                                         \
+  if (zx_steps_ripe(plan)) {                                                           \
+    int result = zx_live_loop(r, frame, plan->function, s->b, args, argc);             \
+    if (result >= 0) {                                                                 \
+      finished.a = (uint32_t)result;                                                   \
+      s = &finished;                                                                   \
+      continue;                                                                        \
+    }                                                                                  \
+  }
+#else
+#define TURN() zx_steps_turn(r, plan);
+#endif
 #define NEXT()                                                                         \
   {                                                                                    \
     s++;                                                                               \
@@ -925,8 +976,8 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
       NEXT()
     case STEP_REPEAT: {
       SEEN()
+      TURN()
       ZxStep *top = plan->steps + s->a;
-      zx_steps_turn(r, plan);
       if (top->d == s->c) {
         s = top;
         continue;
@@ -950,6 +1001,13 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
       s = top + 1;
       continue;
     }
+#ifdef ZX_LIVE_CODE
+    case STEP_TURN:
+      SEEN()
+      TURN()
+      s = plan->steps + s->a;
+      continue;
+#endif
     case STEP_JUMP:
       SEEN()
       s = plan->steps + s->a;
@@ -1282,6 +1340,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
 #undef CONSTANT
 #undef OPERANDS
 #undef NEXT
+#undef TURN
 #undef SEEN
 #undef NUMBER
 }

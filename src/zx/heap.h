@@ -303,6 +303,18 @@ void zx_steps_replace(ZxRuntime *, uint32_t function,
                       ZxValue (*compiled)(ZxRuntime *, ZxValue, const ZxValue *,
                                           size_t));
 
+#ifdef ZX_LIVE_CODE
+/* A host that translates functions while they run, as in a browser, provides these
+ * two. A busy function is being called. */
+void zx_live_busy(ZxRuntime *, uint32_t function);
+/* A busy function is in the loop that begins at instruction ENTRY. A host that
+ * finishes the call returns the register of its result, any other -1. */
+int zx_live_loop(ZxRuntime *, ZxFrame *, uint32_t function, uint32_t entry,
+                 const ZxValue *args, size_t argc);
+/* Whether a loop of the function already runs in batches. */
+int zx_steps_batched(const ZxRuntime *, uint32_t function);
+#endif
+
 typedef struct {
   ZxSteps *steps;
   ZxInstruction *tidied; /* Instructions the steps point at, unless the original. */
