@@ -1272,10 +1272,6 @@ static void methods_publish(ZxRuntime *r, int owner, ZxValue proto) {
 static void method_publish(ZxRuntime *r, ZxMethodEntry *entry) {
   int kind = method_owner(entry->core);
   ZxValue proto = known_prototype(r, kind);
-  if (image_parents(r) &&
-      (proto.type == ZX_VOID || !parent_names(r, image_parent(r, kind), entry->name))) {
-    return;
-  }
   if (proto.type == ZX_ARRAY) {
     proto = array_fields(r, proto, 1);
   }

@@ -45,6 +45,20 @@ static int parent_names(ZxRuntime *r, const ZxImageParent *parent, ZxValue key) 
   return 0;
 }
 
+/* A method that the image registered for a kind needs no place among the names. */
+static int parent_expects(ZxRuntime *r, const ZxImageParent *parent, ZxValue key) {
+  if (parent_names(r, parent, key)) {
+    return 1;
+  }
+  for (int i = 0; i < CORE_KINDS; i++) {
+    const ZxMethodEntry *entry = method_find(r, i, key);
+    if (entry && method_owner(entry->core) == (int)parent->kind) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static ZxValue parent_fields(ZxRuntime *r, ZxValue parent, int create) {
   return parent.type == ZX_ARRAY      ? array_fields(r, parent, create)
          : parent.type == ZX_FUNCTION ? function_fields(r, parent, create)
@@ -55,7 +69,7 @@ static void parent_check(ZxRuntime *r, const ZxImageParent *parent, ZxValue made
   ZxValue fields = parent_fields(r, made, 0);
   for (size_t i = 0; fields.type == ZX_OBJECT && i < fields.heap->length; i++) {
     ZxValue key = fields.heap->keys[i];
-    if (key.type == ZX_STRING && !parent_names(r, parent, key)) {
+    if (key.type == ZX_STRING && !parent_expects(r, parent, key)) {
       zx_error("a parent has a key that its image does not name");
     }
   }
@@ -130,7 +144,7 @@ static ZX_RARE ZxValue parent_search(ZxRuntime *r, int kind, ZxValue key) {
     if (known.type != ZX_VOID) {
       return known;
     }
-    if (zx_is_symbol(key) || parent_names(r, parent, key)) {
+    if (zx_is_symbol(key) || parent_expects(r, parent, key)) {
       return parent_make(r, kind);
     }
     kind = (int)parent->base;

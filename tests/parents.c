@@ -66,6 +66,12 @@ int main(void) {
   kind = zx_number(PARENT_TABLES + 2);
   methods = methods_of(&r, &kind, 1);
   assert(methods.heap->length == 3 && methods.heap->items[1].number == CORE_TABLE_GET);
+  /* A registered method needs no place among the names of its kind. */
+  ZxImageParent texts = {.kind = PARENT_TEXT}, tables = {.kind = PARENT_TABLES + 2};
+  assert(parent_expects(&r, &texts, text("slice")));
+  assert(!parent_expects(&r, &texts, text("self")));
+  assert(!parent_expects(&r, &texts, text("get")));
+  assert(parent_expects(&r, &tables, text("get")));
   kind = zx_number(PARENT_BOOLEAN);
   assert(!methods_of(&r, &kind, 1).heap->length);
 
