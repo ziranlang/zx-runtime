@@ -3082,7 +3082,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
                                  : zx_text(r, ordinary_primitive(r, args[0], 1));
   }
   if (id == ZX_BUILTIN_BIGINT) {
-    ZxValue value = n ? ordinary_primitive(r, args[0], 0) : zx_void();
+    ZxValue value = n ? args[0] : zx_void();
     if (value.type == ZX_NUMBER &&
         (!isfinite(value.number) || trunc(value.number) != value.number)) {
       numeric_range_error(r, "BigInt requires an integer");
