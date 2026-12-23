@@ -5,29 +5,6 @@ static void create_array_element(ZxRuntime *, ZxValue, size_t, ZxValue);
 
 /* A compiled body with an explicit receiver or an arguments binding has
  * private parameters. Keep those out of the callable's public signature. */
-static ZxValue restricted_function_property(ZxRuntime *r, ZxValue fn,
-                                            const ZxValue *args, size_t n) {
-  (void)fn;
-  (void)args;
-  (void)n;
-  property_error(r, "restricted strict mode function property");
-  return zx_void();
-}
-
-static ZxValue strict_arguments(ZxRuntime *r, const ZxValue *args, size_t n) {
-  ZxValue object = zx_object(r, NULL, NULL, 0);
-  for (size_t i = 0; i < n; i++) {
-    put_field(r, object, zx_text(r, zx_number(i)), args[i]);
-  }
-  ZxValue length = zx_utf8(r, "length"), callee = zx_utf8(r, "callee");
-  put_field(r, object, length, zx_number(n));
-  save_state(r, object, length, (PropertyState){.flags = PROP_WRITE | PROP_CONFIG});
-  ZxValue deny = zx_native_closure(r, restricted_function_property, NULL, 0);
-  put_field(r, object, callee, zx_void());
-  save_state(r, object, callee, (PropertyState){PROP_ACCESSOR, deny, deny});
-  return object;
-}
-
 static int native_function_is(ZxRuntime *r, ZxValue fn, ZxNative entry) {
   return fn.type == ZX_FUNCTION && fn.heap->builtin == ZX_HEAP_NATIVE &&
          fn.heap->function < r->native_count &&
@@ -257,11 +234,10 @@ static ZxValue invoke_wrapped(ZxRuntime *r, ZxValue fn, ZxValue receiver,
     memcpy(frame + first, args, provided * sizeof *args);
   }
   if (last < arity) {
-    if (saved[2].type == ZX_NUMBER && saved[2].number == ZX_WRAP_REST) {
-      frame[last] = zx_array(r, n > fixed ? args + fixed : NULL, n - provided);
-    } else {
-      frame[last] = strict_arguments(r, args, n);
-    }
+    /* All arguments, or only those after the named ones. */
+    size_t skip =
+        saved[2].type == ZX_NUMBER && saved[2].number == ZX_WRAP_REST ? provided : 0;
+    frame[last] = zx_array(r, n > skip ? args + skip : NULL, n - skip);
   }
   ZxValue result = zx_call(zx_pass_last(r, ends), saved[0], frame, arity);
   zx_scratch_end(r, &scratch);

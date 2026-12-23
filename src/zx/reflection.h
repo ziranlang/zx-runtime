@@ -752,7 +752,7 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
   }
   /* Host objects with their own property behavior, such as a WindowProxy. */
   ZxValue hosted;
-  if (target.type == ZX_USERDATA && r->host_method &&
+  if (target.type == ZX_USERDATA && !is_exotic(target) && r->host_method &&
       (reflect || id == ZX_BUILTIN_OBJECT_DESCRIPTOR) &&
       r->host_method(r, (reflect ? id : METHOD_DESCRIPTOR) - METHOD_GET, args, n,
                      &hosted)) {
