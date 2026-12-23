@@ -1465,11 +1465,12 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
     if (own_field(r, fields, key)) {
       return read_record_as(r, fields, key, v);
     }
-    key = property_key(r, key);
-    ZxValue parent = value_parent(r, v, key);
-    if (proxy_object(parent) && zx_has(r, parent, key)) {
-      return parent_get(r, v, key);
+    ZxValue name = property_key(r, key);
+    ZxValue parent = value_parent(r, v, name);
+    if (proxy_object(parent) && zx_has(r, parent, name)) {
+      return parent_get(r, v, name);
     }
+    /* A host's object gets the key as it is: its lists count by numbers. */
     return zx_is_symbol(v) || big_data(v) || zx_is_promise(v)
                ? zx_void()
                : zx_userdata_get(r, v, key);
