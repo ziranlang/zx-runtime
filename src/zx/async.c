@@ -789,8 +789,11 @@ static ZxValue *parent_slot(ZxRuntime *r, ZxValue fn) {
   if (fn.type != ZX_FUNCTION || fn.heap->builtin != ZX_HEAP_CLOSURE) {
     return NULL;
   }
-  return &async->parents.heap
-              ->items[r->program.functions[fn.heap->function].module];
+  uint32_t module = r->program.functions[fn.heap->function].module;
+  while (module >= async->parents.heap->length) { /* A host added modules. */
+    zx_array_push(r, async->parents, zx_void());
+  }
+  return &async->parents.heap->items[module];
 }
 
 /* One-based index of the module that decides where FUNCTION looks up members of

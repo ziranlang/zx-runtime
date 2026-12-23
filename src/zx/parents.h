@@ -21,9 +21,19 @@ static ZxValue *parent_slot(ZxRuntime *r, int kind) {
   if (r->prototypes.type == ZX_VOID) {
     r->prototypes = heap(r, ZX_ARRAY, PARENT_COUNT + r->program.parent_count);
   }
-  ZxValue *slots = r->prototypes.heap->items;
-  return kind < PARENT_COUNT ? slots + kind
-                             : slots + PARENT_COUNT + r->program.parent_index[kind] - 1;
+  if (kind < PARENT_COUNT) {
+    return r->prototypes.heap->items + kind;
+  }
+  /* A host can add an image with classes of its own to a program that runs. */
+  ZxHeap *slots = r->prototypes.heap;
+  size_t place = PARENT_COUNT + (size_t)r->program.parent_index[kind] - 1;
+  if (place >= slots->length) {
+    zx_reserve_values(r, slots, place + 1);
+    memset(slots->items + slots->length, 0,
+           (place + 1 - slots->length) * sizeof *slots->items);
+    slots->length = place + 1;
+  }
+  return slots->items + place;
 }
 
 static int parent_names(ZxRuntime *r, const ZxImageParent *parent, ZxValue key) {

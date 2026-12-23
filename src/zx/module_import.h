@@ -99,6 +99,9 @@ static ZxValue module_namespace(ZxRuntime *r, uint32_t index) {
   if (cache->type == ZX_VOID) {
     *cache = heap(r, ZX_ARRAY, r->program.module_count);
   }
+  while (index >= cache->heap->length) { /* A host added modules. */
+    zx_array_push(r, *cache, zx_void());
+  }
   ZxValue *slot = &cache->heap->items[index];
   if (slot->type != ZX_VOID) {
     return *slot;
