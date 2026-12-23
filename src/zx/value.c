@@ -3087,9 +3087,6 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
         (!isfinite(value.number) || trunc(value.number) != value.number)) {
       numeric_range_error(r, "BigInt requires an integer");
     }
-    if (value.type == ZX_NULL || value.type == ZX_VOID || zx_is_symbol(value)) {
-      property_error(r, "cannot convert value to BigInt");
-    }
     return big_convert(r, value);
   }
   if (id == ZX_BUILTIN_BIGINT_AS_INT_N || id == ZX_BUILTIN_BIGINT_AS_UINT_N) {
