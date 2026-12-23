@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Appending to an array and reading past its end make no text of the index any more. A proxy that is the parent of an array answers reads of missing indexes.
 - A host that translates functions while they run, as in a browser, can build the runner with `ZX_LIVE_CODE`: it hears of busy functions and can finish a call from a running loop on.
 - `METHODS` gives the methods that an image registered for a kind of value.
 - Native code can read and write the elements of every typed array of numbers directly; the native layout version is 3.

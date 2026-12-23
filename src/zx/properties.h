@@ -503,6 +503,39 @@ static ZxValue array_parent(ZxRuntime *r, ZxValue array, ZxValue key) {
              : known_prototype(r, PARENT_RECORD);
 }
 
+/* The name of an index, in the caller's frame. Only for searches: they keep no key. */
+typedef struct {
+  ZxHeap text;
+  uint16_t digits[10];
+} IndexName;
+
+static ZxValue index_name(IndexName *name, size_t index) {
+  size_t at = sizeof name->digits / sizeof *name->digits, end = at;
+  do {
+    name->digits[--at] = (uint16_t)('0' + index % 10);
+    index /= 10;
+  } while (index);
+  name->text =
+      (ZxHeap){.type = ZX_STRING, .length = end - at, .text = name->digits + at};
+  return (ZxValue){ZX_STRING, .heap = &name->text};
+}
+
+/* Whether no parent of ARRAY has INDEX. Each append and each read past the end asks. */
+static int parents_lack_index(ZxRuntime *r, ZxValue array, size_t index) {
+  IndexName name;
+  ZxValue key = index_name(&name, index);
+  ZxValue v = array_parent(r, array, key);
+  while (proxy_object(v)) {
+    if ((v.type != ZX_OBJECT && v.type != ZX_ARRAY) || is_exotic(v) ||
+        (v.type == ZX_ARRAY && index < v.heap->length) ||
+        own_field(r, v.type == ZX_ARRAY ? array_fields(r, v, 0) : v, key)) {
+      return 0;
+    }
+    v = v.type == ZX_ARRAY ? array_parent(r, v, key) : record_parent(r, v, key);
+  }
+  return 1;
+}
+
 static ZxValue array_read_index(ZxRuntime *r, ZxValue array, size_t index,
                                 ZxValue receiver) {
   if (array_own_index(r, array, index)) {
@@ -520,9 +553,16 @@ static ZxValue array_read_index(ZxRuntime *r, ZxValue array, size_t index,
     }
     return array.heap->items[index];
   }
+  if (parents_lack_index(r, array, index)) {
+    return zx_void();
+  }
   ZxValue parent = array_parent(r, array, zx_number(index));
   if (parent.type == ZX_ARRAY) {
     return array_read_index(r, parent, index, receiver);
+  }
+  if (is_exotic(parent)) {
+    ZxValue params[] = {parent, zx_text(r, zx_number(index)), receiver};
+    return exotic_operation(r, ZX_OPERATION_GET, params, 3);
   }
   return parent.type == ZX_OBJECT
              ? read_record_as(r, parent, zx_text(r, zx_number(index)), receiver)
@@ -651,7 +691,7 @@ static int array_write(ZxRuntime *r, ZxValue array, ZxValue key, ZxValue value) 
     }
     return record_write(r, array, key, value, array);
   }
-  if (!array_own_index(r, array, index)) {
+  if (!array_own_index(r, array, index) && !parents_lack_index(r, array, index)) {
     ZxValue parent = array_parent(r, array, key);
     if (proxy_object(parent)) {
       return record_write(r, parent, zx_text(r, zx_number(index)), value, array);
