@@ -755,7 +755,13 @@ static inline int zx_stack_spare(const ZxRuntime *r, size_t bytes) {
 }
 
 /* Measures the current stack, then answers the same question. */
+#ifdef __wasm__
+static inline int zx_stack_measure(ZxRuntime *r) {
+  return zx_stack_fits(r, NULL);
+}
+#else
 int zx_stack_measure(ZxRuntime *);
+#endif
 
 static inline void zx_leave_frame(ZxRuntime *r, ZxFrame *frame) {
   r->frame = frame->parent;

@@ -82,10 +82,8 @@ static _Thread_local ZxFiber *running;
 
 void zx_call_on_thread_stack(void (*function)(void *), void *argument);
 
+#ifndef __wasm__
 int zx_stack_measure(ZxRuntime *r) {
-#ifdef __wasm__
-  return zx_stack_fits(r, NULL);
-#else
   uintptr_t low = 0, high = 0;
   if (running && running->context.stack) {
     low = (uintptr_t)running->context.stack + STACK_GUARD;
@@ -103,8 +101,8 @@ int zx_stack_measure(ZxRuntime *r) {
   r->stack_floor = low;
   r->stack_room = high - low;
   return (uintptr_t)__builtin_frame_address(0) > low;
-#endif
 }
+#endif
 
 /* Call before starting or resuming a fiber, while nothing has changed yet. */
 void zx_fiber_check_nesting(ZxRuntime *r) {
