@@ -147,8 +147,10 @@ void zx_lazy_function(ZxRuntime *r, uint32_t index) {
         /* The last checks run on the decoded code. Forget it, so that the next
            call decodes from the start. */
         free(f->code);
+        free(f->code_lines);
         free(f->types);
         f->code = NULL;
+        f->code_lines = NULL;
         f->types = NULL;
         f->length = before.length;
         f->registers = before.registers;

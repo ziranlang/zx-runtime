@@ -253,6 +253,9 @@ typedef struct {
   /* First step of the current straight run. Nothing merges across it. */
   uint32_t barrier;
   uint32_t line;
+  /* The line in the table of the instruction being written, and the last one that
+     this straight run recorded. */
+  uint32_t listed, known;
 } ZxStepWriter;
 
 static ZxStep *zx_step_add(ZxStepWriter *w, uint32_t op, uint32_t a, uint32_t b,
@@ -266,7 +269,9 @@ static ZxStep *zx_step_add(ZxStepWriter *w, uint32_t op, uint32_t a, uint32_t b,
 static ZxStep *zx_step_seen(ZxStepWriter *w, ZxStep *s) {
   if (w->line) {
     s->line = w->line;
-    w->line = 0;
+    w->line = w->known = 0;
+  } else if (w->listed && w->listed != w->known) {
+    s->line = w->known = w->listed;
   }
   return s;
 }
@@ -328,6 +333,7 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
   const uint32_t *a = code->args;
   uint32_t n = code->count;
   int op;
+  w->listed = f->code_lines ? f->code_lines[pc] : 0;
 #define REGISTERS(first, end)                                                          \
   if (n < (end) || !zx_step_registers(f, a, first, end)) {                             \
     return 0;                                                                          \
@@ -626,6 +632,7 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
       if (w.line) {
         zx_step_seen(&w, zx_step_add(&w, STEP_LINE, 0, 0, 0, 0));
       }
+      w.known = 0;
       at[pc] = w.barrier = plan->count;
       if (mark & REPEATED) {
         zx_step_add(&w, STEP_LOOP, 0, pc, 0, ZX_STEP_COLD);
@@ -1368,8 +1375,12 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame frame, uint32_t pc, int repe
   /* Keep the active closure's instruction buffer for the duration of the
      call, independently of its function table entry. */
   const ZxInstruction *code = r->program.functions[index].code;
+  const uint32_t *lines = r->program.functions[index].code_lines;
   uint32_t length = r->program.functions[index].length;
   for (; pc < length; pc++) {
+    if (lines && lines[pc]) {
+      frame.line = lines[pc];
+    }
     zx_heap_safepoint(r);
     const ZxInstruction *instruction = &code[pc];
     const uint32_t *a = instruction->args;

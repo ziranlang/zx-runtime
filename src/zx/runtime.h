@@ -310,6 +310,9 @@ struct ZxFunction {
   uint32_t *debug_scope;
   uint32_t debug_scope_len;
   ZxInstruction *code;
+  /* The line of the source for each instruction, 0 where it is not known, or NULL
+     when no line of the function is. */
+  uint32_t *code_lines;
   ZxNative native;
   /* The same without a frame, for callers that can go on without it, or NULL. */
   ZxLeaf leaf;
@@ -319,6 +322,9 @@ struct ZxFunction {
      signature table the decode needs. `decode_gate` arbitrates a concurrent
      first call: 0 pending, 1 decoding, 2 decoded. */
   size_t body;
+  /* Where the image has the lines of the undecoded body, or 0. SOURCE_LINE is the
+     first of them. */
+  size_t lines;
   uint32_t wire_signature;
   uint32_t decode_gate;
 };

@@ -127,6 +127,8 @@ typedef struct {
   uint32_t use_count, use_capacity;
   size_t body_start;
   int initializer, environment, shared;
+  /* The image has lines, perhaps also of this function. */
+  int lines;
   /* Set once a value or effect falls outside bool, integer and float. */
   int nonscalar;
   /* Result type of each emitted instruction, and the first instruction
@@ -212,6 +214,57 @@ static Reader resident_body01(const unsigned char *data, size_t size, size_t bod
   return in;
 }
 
+/* While a function is decoded, CODE_LINES has the number of the wire instruction that
+ * each step came from. Turns it into the line, with the list at AT in the image. */
+static void lines01(Reader *in, ZxFunction *f, size_t at) {
+  if (!at) {
+    free(f->code_lines);
+    f->code_lines = NULL;
+    return;
+  }
+  /* Loading checked the size and turned the first line into SOURCE_LINE. */
+  uint32_t size = 0, line = 0;
+  at += zx01_read_u32(in->data + at, in->length - at, &size);
+  Zx01Lines list = {.end = in->data + at + size, .line = f->source_line};
+  list.at = in->data + at + zx01_read_u32(in->data + at, size, &size);
+  int more = zx01_next_line(&list);
+  require01(in, more <= 0 || list.instruction || !f->debug_info, "misplaced line");
+  for (uint32_t i = 0; i < f->length; i++) {
+    while (more > 0 && list.instruction < f->code_lines[i]) {
+      line = list.line;
+      more = zx01_next_line(&list);
+    }
+    f->code_lines[i] = line;
+  }
+  require01(in, !more, "invalid lines");
+}
+
+/* The table of lines, which is the last one. Undecoded bodies read theirs later. */
+static void line_table01(Reader *in, ZxProgram *p) {
+  uint32_t size = word(in), first = 0;
+  require01(in, size > p->function_count && size <= in->length - in->at,
+            "invalid table of lines");
+  Reader table = {in->data, in->at + size, in->at};
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    ZxFunction *f = &p->functions[i];
+    Zx01Lines list;
+    size_t span =
+        zx01_open_lines(table.data + table.at, table.length - table.at, &first, &list);
+    require01(in, span != 0, "invalid list of lines");
+    size_t at = span > 1 ? table.at : 0;
+    f->source_line = at ? first : 0;
+    if (f->body) {
+      f->lines = at;
+    } else {
+      lines01(&table, f, at);
+    }
+    table.at += span;
+  }
+  require01(in, table.at == table.length, "trailing lines");
+  in->at = table.at;
+  pad01(in);
+}
+
 static void function_end01(Reader *in) {
   if (in->at != in->length) {
     refuse_image(IMAGE_UNCLEAR, "ZX01 function length mismatch at byte %zu", in->at);
@@ -240,6 +293,14 @@ static uint32_t *emit01(Decode01 *d, uint32_t op, uint32_t n) {
   ZxFunction *f = d->fn;
   if (f->length == d->code_capacity) {
     f->code = grow01(f->code, &d->code_capacity, sizeof *f->code);
+    if (d->lines) {
+      uint32_t *lines =
+          realloc(f->code_lines, d->code_capacity * sizeof *f->code_lines);
+      if (!lines) {
+        zx_error("out of memory");
+      }
+      f->code_lines = lines;
+    }
     if (d->code_capacity > d->result_capacity) {
       unsigned char *types = realloc(d->result_types, d->code_capacity);
       if (!types) {
@@ -262,6 +323,9 @@ static uint32_t *emit01(Decode01 *d, uint32_t op, uint32_t n) {
     }
     pool->capacity = size;
     pool->words = words;
+  }
+  if (f->code_lines) {
+    f->code_lines[f->length] = d->position;
   }
   f->code[f->length++] = (ZxInstruction){op, n, NULL};
   d->used = end;
@@ -1616,6 +1680,11 @@ static void decode_body01(void *state) {
   Decode01 *d = state;
   body01(d);
   function_end01(d->in);
+  if (d->lines) {
+    /* The lines come after the end of the function. */
+    Reader image = {d->in->data, d->program->reader->size, d->in->at};
+    lines01(&image, d->fn, d->fn->lines);
+  }
 }
 
 /* The function an arithmetic operation names runs like a direct callee. */
@@ -1643,6 +1712,7 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
                 .in = &in,
                 .operands = &operands,
                 .initializer = initializer,
+                .lines = f->lines != 0,
                 .runtime = r,
                 .imports = reader->imports,
                 .import_count = reader->import_count,
@@ -1667,6 +1737,8 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
     free(d.values);
     free(f->code);
     f->code = NULL;
+    free(f->code_lines);
+    f->code_lines = NULL;
     f->length = f->registers = f->decoded = f->packed_operands = 0;
     f->locals = f->arity;
     zx_reraise();
@@ -1842,10 +1914,10 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   }
   require01(in, word(in) == in->length, "size mismatch");
   uint32_t features = word(in);
-  if ((features & ~ZX01_FEATURE_PARENTS) != ZX01_FEATURES) {
+  const uint32_t optional = ZX01_FEATURE_PARENTS | ZX01_FEATURE_LINES;
+  if ((features & ~optional) != ZX01_FEATURES) {
     /* Every feature so far was added to those before it. */
-    refuse_image(features & ~(ZX01_FEATURES | ZX01_FEATURE_PARENTS) ? IMAGE_NEWER
-                                                                    : IMAGE_OLDER,
+    refuse_image(features & ~(ZX01_FEATURES | optional) ? IMAGE_NEWER : IMAGE_OLDER,
                  "ZX01 unsupported features at byte 12");
   }
   ZxProgram *p = &r->program;
@@ -2086,6 +2158,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
                   .values = values,
                   .capacity = capacity,
                   .initializer = initializer,
+                  .lines = (features & ZX01_FEATURE_LINES) != 0,
                   .runtime = r,
                   .imports = imports,
                   .import_count = import_count,
@@ -2240,6 +2313,9 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   }
   if (features & ZX01_FEATURE_PARENTS) {
     parents01(in, p, sig, text);
+  }
+  if (features & ZX01_FEATURE_LINES) {
+    line_table01(in, p);
   }
   require01(in, in->at == in->length, "trailing bytes");
   if (layout) {

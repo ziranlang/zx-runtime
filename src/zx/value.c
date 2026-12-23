@@ -4378,6 +4378,7 @@ void zx_release_operands(ZxFunction *f, uint32_t first, uint32_t end) {
 void zx_dispose_function(ZxFunction *f) {
   zx_release_operands(f, 0, f->length);
   free(f->code);
+  free(f->code_lines);
   free(f->parameters);
   free(f->types);
   free(f->signature);
