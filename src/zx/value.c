@@ -3793,9 +3793,6 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
 /* Borrowed intrinsic functions bypass a later replacement of their name. */
 static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
                                    const ZxValue *args, size_t n) {
-  if (named(name, "toString") && !n) {
-    return zx_text(r, v);
-  }
   /* A method on Object.prototype, which a language module defines. */
   ZxValue root =
       sequence_method_name(r, v, name) ? zx_void() : known_prototype(r, PARENT_RECORD);
