@@ -169,15 +169,21 @@ static void save_state(ZxRuntime *r, ZxValue obj, ZxValue key, PropertyState sta
   put_field(r, info->descriptors, key, zx_array(r, values, 3));
 }
 
+#include "parents.h"
+
 static ZxValue parent_record(ZxValue value) {
   ObjectIndex *info = value.heap->data;
   return info ? info->prototype : zx_void();
 }
 
-static ZxValue record_parent(ZxRuntime *r, ZxValue obj) {
+/* Where a search for KEY goes on after OBJ. */
+static ZxValue record_parent(ZxRuntime *r, ZxValue obj, ZxValue key) {
   ZxValue parent = parent_record(obj);
   if (parent.type != ZX_VOID || obj.heap->builtin == ZX_NULL_PROTOTYPE) {
     return parent;
+  }
+  if (instance_kind(obj)) {
+    return parent_search(r, instance_kind(obj), key);
   }
   if (error_kind(obj)) {
     return object_prototype(r, obj);
@@ -227,7 +233,7 @@ static int record_write(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue value
     int indexed =
         v.type == ZX_ARRAY && array_key(key, &index) && array_own_index(r, v, index);
     if (!indexed && !own_field(r, fields, key)) {
-      v = v.type == ZX_OBJECT  ? record_parent(r, v)
+      v = v.type == ZX_OBJECT  ? record_parent(r, v, key)
           : v.type == ZX_ARRAY ? array_parent(r, v)
                                : object_prototype(r, v);
       continue;
@@ -303,7 +309,7 @@ static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rece
     if (named(key, "__proto__")) {
       intrinsic_prototype(r, PARENT_RECORD);
     }
-    ZxValue parent = record_parent(r, v);
+    ZxValue parent = record_parent(r, v, key);
     if (is_exotic(parent)) {
       ZxValue args[] = {parent, key, receiver};
       return exotic_operation(r, ZX_OPERATION_GET, args, 3);

@@ -36,7 +36,7 @@ static inline unsigned zx_builtin_arity(unsigned id) {
     if (id == ZX_BUILTIN_FIBER_RESUME || id == ZX_BUILTIN_HANDLE_CALL ||
         id == ZX_BUILTIN_JOB_ENQUEUE || id == ZX_BUILTIN_DIGITS ||
         id == ZX_BUILTIN_PATTERN_COMPILE ||
-        id == ZX_BUILTIN_LOCALE) {
+        id == ZX_BUILTIN_LOCALE || id == ZX_BUILTIN_INSTANCE) {
       return 2;
     }
     if (id == ZX_BUILTIN_AWAITABLE_SETTLE) {
@@ -304,6 +304,15 @@ struct ZxModule {
   uint32_t source;
 };
 
+/* The parent of a whole kind of values: the function that makes it, the kind where a
+   search goes on when it does not have a key, and the text keys that it has. FILTER has
+   a bit for the hash of each. */
+typedef struct {
+  uint32_t kind, initializer, base, name_count, *names;
+  uint64_t filter;
+  int making;
+} ZxImageParent;
+
 struct ZxProgram {
   uint32_t string_count, module_count, function_count, root;
   uint32_t resource_count;
@@ -327,6 +336,11 @@ struct ZxProgram {
   size_t mapped_size;
   void (*release_image)(const unsigned char *, size_t);
   struct ZxImageReader *reader;
+  /* The kinds below PARENT_LIMIT have their record's number plus one in PARENT_INDEX.
+   */
+  uint32_t parent_count, parent_limit;
+  ZxImageParent *parents;
+  uint16_t *parent_index;
 };
 
 typedef struct ZxStackChunk ZxStackChunk;

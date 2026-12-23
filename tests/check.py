@@ -30,8 +30,8 @@ with tempfile.TemporaryDirectory() as directory:
             command.append('--run')
             executed = True
         result = subprocess.run(command, capture_output=True, timeout=15)
-        # Tables of lazy members and parents: this runner refuses them by name.
-        unread = case['valid'] and features(root / case['path']) & 0b11000
+        # A table of lazy members: this runner refuses it by name.
+        unread = case['valid'] and features(root / case['path']) & 0b1000
         if unread and not result.stderr.endswith(UNREAD):
             sys.exit(f"{case['case']}: exit {result.returncode}, {result.stderr[-512:]!r}")
         if result.returncode != (0 if case['valid'] and not unread else 1):

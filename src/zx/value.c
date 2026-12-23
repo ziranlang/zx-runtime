@@ -1295,7 +1295,7 @@ int zx_has(ZxRuntime *r, ZxValue v, ZxValue key) {
       if (object_key(r, v.heap, key, NULL) < v.heap->length) {
         return 1;
       }
-      ZxValue parent = record_parent(r, v);
+      ZxValue parent = record_parent(r, v, key);
       if (parent.type == ZX_NULL ||
           (parent.type == ZX_VOID && v.heap->builtin == ZX_NULL_PROTOTYPE)) {
         return 0;
@@ -1504,10 +1504,7 @@ static const char *parent_name(int kind) {
 /* Intrinsics belong to a runtime. GetPrototypeOf and constructor.prototype
  * must share identities, including when a constructor is read repeatedly. */
 static ZxValue intrinsic_prototype(ZxRuntime *r, int kind) {
-  if (r->prototypes.type == ZX_VOID) {
-    r->prototypes = heap(r, ZX_ARRAY, PARENT_COUNT);
-  }
-  ZxValue prototype = r->prototypes.heap->items[kind];
+  ZxValue prototype = *parent_slot(r, kind);
   if (prototype.type == ZX_VOID) {
     ZxValue ctor = zx_void();
     prototype = kind == PARENT_FUNCTION
@@ -1529,16 +1526,13 @@ static ZxValue intrinsic_prototype(ZxRuntime *r, int kind) {
 
 /* The parent with this name. Names other than those of the kinds have an empty one. */
 static ZxValue named_prototype(ZxRuntime *r, ZxValue name) {
-  if (r->prototypes.type == ZX_VOID) {
-    r->prototypes = heap(r, ZX_ARRAY, PARENT_COUNT);
-  }
+  ZxValue *others = parent_slot(r, PARENT_OTHERS);
   for (int kind = PARENT_RECORD; kind < PARENT_COUNT; kind++) {
     const char *known = parent_name(kind);
     if (known && named(name, known)) {
       return intrinsic_prototype(r, kind);
     }
   }
-  ZxValue *others = r->prototypes.heap->items;
   if (others->type == ZX_VOID) {
     *others = zx_object(r, NULL, NULL, 0);
   }
@@ -1593,6 +1587,9 @@ static ZxValue object_prototype(ZxRuntime *r, ZxValue value) {
   }
   if (value.type == ZX_OBJECT && value.heap->builtin == ZX_NULL_PROTOTYPE) {
     return zx_null();
+  }
+  if (value.type == ZX_OBJECT && instance_kind(value)) {
+    return parent_make(r, instance_kind(value));
   }
   if (error_kind(value)) {
     return intrinsic_prototype(r, PARENT_ERRORS + error_kind(value) - ZX_BUILTIN_ERROR);
@@ -2362,6 +2359,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return zx_pattern_match(r, args, n);
     case ZX_BUILTIN_METHOD_DEFINE:
       return method_define(r, args, n);
+    case ZX_BUILTIN_INSTANCE:
+      return instance_new(r, args, n);
     default:
       zx_error("invalid value builtin");
     }
@@ -2475,6 +2474,11 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   }
   if (id == ZX_BUILTIN_PROTOTYPE && n == 1 && args[0].type == ZX_STRING) {
     return named_prototype(r, args[0]);
+  }
+  if (id == ZX_BUILTIN_PROTOTYPE && n == 1 && args[0].type == ZX_NUMBER) {
+    int kind =
+        args[0].number >= 0 && args[0].number <= INT16_MAX ? (int)args[0].number : 0;
+    return image_parent(r, kind) ? parent_make(r, kind) : zx_null();
   }
   if (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) {
     property_error(r, "collection constructor requires new");
@@ -3793,6 +3797,11 @@ void zx_dispose(ZxRuntime *r) {
   free(r->program.modules);
   free(r->program.descriptors);
   free(r->program.descriptor_strings);
+  for (uint32_t i = 0; i < r->program.parent_count; i++) {
+    free(r->program.parents[i].names);
+  }
+  free(r->program.parents);
+  free(r->program.parent_index);
   free(r->program.strings);
   int mapped = r->program.mapped != NULL;
   for (uint32_t i = 0; i < r->program.resource_count; i++) {

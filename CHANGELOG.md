@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- An image can name the function that makes the parent of a kind of value; the runner calls it when a key it names is first searched. `INSTANCE` gives a record its class.
 - Text patterns are in `pattern.c`. A host that never needs them links `pattern_missing.c` instead, without PCRE2.
 - The parents of kinds of values have fixed places instead of names: reading a missing key and creating an instance take a sixth less time.
 - The memory operations `tree-data` and `tree` turn a whole plain value into bytes and back in one step. Converting between UTF-8 and strings is several times faster.

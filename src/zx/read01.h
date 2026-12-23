@@ -1784,6 +1784,48 @@ static void scalar_calls01(ZxProgram *p) {
   free(heads);
 }
 
+/* The functions that make the parents of whole kinds of values. */
+static void parents01(Reader *in, ZxProgram *p, const Signature01 *sig, uint32_t text) {
+  require01(in, !p->parents, "a second table of parents");
+  uint32_t count = vector01(in, 16);
+  require01(in, count, "no parents");
+  p->parents = alloc(count, sizeof *p->parents);
+  p->parent_count = count;
+  for (uint32_t i = 0; i < count; i++) {
+    ZxImageParent *parent = &p->parents[i];
+    parent->kind = word(in);
+    require01(in,
+              zx_parent_kind_valid(parent->kind) &&
+                  (!i || parent->kind > parent[-1].kind),
+              "invalid kind of a parent");
+    parent->initializer = index01(in, p->function_count);
+    const ZxFunction *f = &p->functions[parent->initializer];
+    const Signature01 *s = &sig[f->wire_signature];
+    require01(in,
+              !f->captures && s->arity == 1 && !s->pack && !s->async &&
+                  s->result == ZX01_DYN && zx_image_word(s->types) == ZX01_DYN,
+              "invalid initializer of a parent");
+    parent->base = word(in);
+    int found = !parent->base;
+    for (uint32_t j = 0; j < i && !found; j++) {
+      found = p->parents[j].kind == parent->base;
+    }
+    require01(in, found, "invalid base of a parent");
+    parent->name_count = vector01(in, 4);
+    parent->names = alloc(parent->name_count, sizeof *parent->names);
+    for (uint32_t j = 0; j < parent->name_count; j++) {
+      uint32_t name = parent->names[j] = index01(in, text);
+      require01(in, !j || name > parent->names[j - 1], "invalid name of a parent");
+      parent->filter |= (uint64_t)1 << (zx_string_hash(p->strings[name].heap) & 63);
+    }
+  }
+  p->parent_limit = p->parents[count - 1].kind + 1;
+  p->parent_index = alloc(p->parent_limit, sizeof *p->parent_index);
+  for (uint32_t i = 0; i < count; i++) {
+    p->parent_index[p->parents[i].kind] = (uint16_t)(i + 1);
+  }
+}
+
 static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
                    const ZxImageBindings *bindings, int lazy) {
   in->at = 4;
@@ -1799,9 +1841,10 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   }
   require01(in, word(in) == in->length, "size mismatch");
   uint32_t features = word(in);
-  if (features != ZX01_FEATURES) {
+  if ((features & ~ZX01_FEATURE_PARENTS) != ZX01_FEATURES) {
     /* Every feature so far was added to those before it. */
-    refuse_image(features & ~ZX01_FEATURES ? IMAGE_NEWER : IMAGE_OLDER,
+    refuse_image(features & ~(ZX01_FEATURES | ZX01_FEATURE_PARENTS) ? IMAGE_NEWER
+                                                                    : IMAGE_OLDER,
                  "ZX01 unsupported features at byte 12");
   }
   ZxProgram *p = &r->program;
@@ -2115,7 +2158,6 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     p->reader = reader;
   } else {
     free(signatures);
-    free(sig);
   }
   if (layout) {
     layout->resources = in->at;
@@ -2195,6 +2237,9 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
               "invalid module source position");
     previous = fn;
   }
+  if (features & ZX01_FEATURE_PARENTS) {
+    parents01(in, p, sig, text);
+  }
   require01(in, in->at == in->length, "trailing bytes");
   if (layout) {
     layout->end = in->at;
@@ -2242,5 +2287,6 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   }
   if (!lazy) {
     free(imports);
+    free(sig);
   }
 }
