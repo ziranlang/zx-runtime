@@ -118,6 +118,10 @@ static ZxValue own_string_keys(ZxRuntime *r, ZxValue source) {
   if (is_exotic(source)) {
     return exotic_own_keys(r, source, 0, 1);
   }
+  ZxValue hosted;
+  if (host_answers(r, ZX_OPERATION_OWN_KEYS, &source, 1, &hosted)) {
+    return hosted;
+  }
   ZxValue fields = property_storage(r, source, 0);
   if (fields.type == ZX_OBJECT && !as_view(source)) {
     return zx_object_names(r, fields, 1);

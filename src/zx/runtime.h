@@ -838,6 +838,9 @@ ZxValue zx_native_closure(ZxRuntime *, ZxNative function,
 enum { ZX_USERDATA_ACCESSOR = 1 };
 
 ZxValue zx_userdata(ZxRuntime *, const ZxClass *, void *data, ZxValue methods);
+/* An iterator over a host object that has a length and answers by position: over the
+ * positions, the items, or with both over pairs of them. */
+ZxValue zx_list_iterator(ZxRuntime *, ZxValue list, int positions, int items);
 void *zx_userdata_data(ZxValue, const ZxClass *);
 const char *zx_type_name(ZxValue);
 double zx_check_number(const ZxValue *args, size_t count, size_t index,

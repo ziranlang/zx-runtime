@@ -28,6 +28,14 @@ static int host_object(ZxValue v) {
   return v.type == ZX_USERDATA && v.heap->builtin == ZX_USERDATA_ACCESSOR;
 }
 
+/* Lets the host answer an operation on one of its objects, args[0], where it has fields
+ * that the runtime doesn't know, such as the items of a list. */
+static int host_answers(ZxRuntime *r, int operation, const ZxValue *args, size_t n,
+                        ZxValue *result) {
+  return r->host_method && host_object(args[0]) &&
+         r->host_method(r, operation, args, n, result);
+}
+
 static int buffer_or_data_view(ZxValue);
 static int numeric_record_property(ZxValue, ZxValue);
 static int typed_array_object(ZxValue);

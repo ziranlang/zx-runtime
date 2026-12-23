@@ -216,9 +216,12 @@ static ZxValue get_descriptor(ZxRuntime *r, ZxValue target, ZxValue key) {
   if (target.type == ZX_VOID || target.type == ZX_NULL) {
     property_error(r, "expected a property target");
   }
+  ZxValue pair[] = {target, key}, hosted;
   if (is_exotic(target)) {
-    ZxValue args[] = {target, key};
-    return exotic_operation(r, ZX_OPERATION_OWN_PROPERTY, args, 2);
+    return exotic_operation(r, ZX_OPERATION_OWN_PROPERTY, pair, 2);
+  }
+  if (host_answers(r, ZX_OPERATION_OWN_PROPERTY, pair, 2, &hosted)) {
+    return hosted;
   }
   PropertyState state = {0};
   ZxValue value = zx_void();

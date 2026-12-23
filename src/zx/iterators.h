@@ -217,6 +217,14 @@ static ZxValue *array_values_state(ZxRuntime *r, ZxValue next, ZxValue iterator)
   return state;
 }
 
+ZxValue zx_list_iterator(ZxRuntime *r, ZxValue list, int positions, int items) {
+  return array_iterator(r,
+                        !positions ? CORE_ARRAY_VALUES
+                        : items    ? CORE_ARRAY_ENTRIES
+                                   : CORE_ARRAY_KEYS,
+                        list);
+}
+
 /* The batch keeps this cursor rooted through its iterator register. Only
    dense items are read, without allocation or guest calls. */
 ZxValue *zx_iterator_values(ZxRuntime *r, ZxValue next, ZxValue iterator) {
