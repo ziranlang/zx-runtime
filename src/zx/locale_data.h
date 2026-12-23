@@ -2,9 +2,12 @@
  * comparison, boundaries and normalization. LOCALE takes an operation and the
  * array of its operands. Text goes in and comes out as strings; an operand the
  * locale data rejects gives undefined, so each language reports its own error.
- * ICU supplies the data, or the host through locale_data. Resolve ICU's versioned
- * C entry points on Linux as for the local zone names. No mutable locale setting is
+ * ICU supplies the data, or the host through locale_data. zone_name.h finds ICU's
+ * versioned C entry points on Linux. No mutable locale setting is
  * process-wide. */
+#include "zone_file.h"
+#include <ctype.h>
+
 enum {
   LOCALE_HOST,
   LOCALE_TAG,
@@ -49,31 +52,22 @@ enum {
 #include <unicode/unumsys.h>
 #include <unicode/upluralrules.h>
 #include <unicode/ureldatefmt.h>
-static pthread_once_t intl_once = PTHREAD_ONCE_INIT;
-static void *intl_library;
-
-static void intl_load(void) {
-  intl_library = dlopen("libicui18n.so." U_ICU_VERSION_SHORT, RTLD_NOW | RTLD_LOCAL);
-}
 
 static void *intl_lookup(const char *name) {
-  pthread_once(&intl_once, intl_load);
-  void *address = intl_library ? dlsym(intl_library, name) : NULL;
+  void *address = icu_symbol(name);
   if (!address) {
     zx_error("missing ICU operation %s", name);
   }
   return address;
 }
 
-#define INTL_STRINGIFY_(name) #name
-#define INTL_STRINGIFY(name) INTL_STRINGIFY_(name)
 /* Each use keeps its own address, so a repeated operation looks up nothing. */
 #define ICU(name)                                                                      \
   (__extension__({                                                                     \
     static _Atomic(void *) at;                                                         \
     void *found = at;                                                                  \
     if (!found) {                                                                      \
-      at = found = intl_lookup(INTL_STRINGIFY(name));                                  \
+      at = found = intl_lookup(ICU_TEXT(name));                                        \
     }                                                                                  \
     (__typeof__(&name))found;                                                          \
   }))
@@ -162,9 +156,68 @@ static ZxValue locale_tag_of(LocaleCall *call, const char *id) {
   return U_SUCCESS(call->error) ? zx_utf8(call->r, tag) : zx_void();
 }
 
+/* One part of a tag: LOW to HIGH letters, or as many digits when DIGITS says so. */
+static int tag_part(const char *text, size_t low, size_t high, size_t digits) {
+  size_t length = strlen(text);
+  int letters = length >= low && length <= high, numbers = length && length == digits;
+  for (size_t i = 0; i < length; i++) {
+    letters &= isalpha((unsigned char)text[i]) != 0;
+    numbers &= isdigit((unsigned char)text[i]) != 0;
+  }
+  return letters || numbers;
+}
+
+/* TAG for an ICU before 74, whose C interface has no builder for locales. */
+static ZxValue old_locale_tag(LocaleCall *call) {
+  char text[LOCALE_TEXT], id[LOCALE_TEXT], built[2 * LOCALE_TEXT];
+  char parts[4][LOCALE_TEXT];
+  UErrorCode *error = &call->error;
+  if (!locale_id(call, 0, id)) {
+    return zx_void();
+  }
+  ICU(uloc_getLanguage)(id, parts[0], LOCALE_TEXT, error);
+  ICU(uloc_getScript)(id, parts[1], LOCALE_TEXT, error);
+  ICU(uloc_getCountry)(id, parts[2], LOCALE_TEXT, error);
+  ICU(uloc_getVariant)(id, parts[3], LOCALE_TEXT, error);
+  for (size_t i = 1; i <= 3 && U_SUCCESS(*error); i++) {
+    if (locale_given(call, i) && locale_code(call, i, text)) {
+      if (!(i == 1   ? tag_part(text, 2, 8, 0) && strlen(text) != 4
+            : i == 2 ? tag_part(text, 4, 4, 0)
+                     : tag_part(text, 2, 2, 3))) {
+        *error = U_ILLEGAL_ARGUMENT_ERROR;
+      }
+      strcpy(parts[i - 1], text);
+    }
+  }
+  const char *keys = strchr(id, '@');
+  int used = snprintf(built, sizeof built, "%s%s%s%s%s%s%s%s", parts[0],
+                      *parts[1] ? "_" : "", parts[1], *parts[2] || *parts[3] ? "_" : "",
+                      parts[2], *parts[3] ? "_" : "", parts[3], keys ? keys : "");
+  if (used < 0 || used >= (int)sizeof built) {
+    *error = U_ILLEGAL_ARGUMENT_ERROR;
+  }
+  ZxValue pairs = locale_operand(call, 4);
+  for (size_t i = 0; pairs.type == ZX_ARRAY && i + 1 < pairs.heap->length; i += 2) {
+    LocaleCall pair = {call->r, pairs.heap->items + i, 2, U_ZERO_ERROR};
+    char key[LOCALE_TEXT];
+    const char *name = locale_code(&pair, 0, key) ? ICU(uloc_toLegacyKey)(key) : NULL;
+    const char *type =
+        name && locale_code(&pair, 1, text) ? ICU(uloc_toLegacyType)(key, text) : NULL;
+    if (type) {
+      ICU(uloc_setKeywordValue)(name, type, built, sizeof built, error);
+    } else {
+      *error = U_ILLEGAL_ARGUMENT_ERROR;
+    }
+  }
+  return U_SUCCESS(*error) ? locale_tag_of(call, built) : zx_void();
+}
+
 /* TAG text, language?, script?, region?, [key, type, ...]? */
 static ZxValue locale_tag(LocaleCall *call) {
   char text[LOCALE_TEXT], id[LOCALE_TEXT];
+  if (icu_version < 74) {
+    return old_locale_tag(call);
+  }
   if (!locale_code(call, 0, text)) {
     return zx_void();
   }
@@ -791,7 +844,7 @@ static ZxValue locale_dates(LocaleCall *call) {
   if (U_SUCCESS(*error)) {
     ICU(udtitvfmt_formatCalendarToResult)(format, days[0], days[1], result, error);
   }
-  int british = U_ICU_VERSION_MAJOR_NUM < 78 && !strncmp(id, "en_GB", 5);
+  int british = icu_version < 78 && !strncmp(id, "en_GB", 5);
   for (size_t i = 0; i < skeleton->length; i++) {
     british &= skeleton->text[i] < 127 && strchr("EGyMd", skeleton->text[i]) != NULL;
   }
@@ -1089,7 +1142,7 @@ static ZxValue locale_normalize(LocaleCall *call) {
   return U_SUCCESS(*error) ? result : zx_void();
 }
 
-static ZxValue locale_builtin(ZxRuntime *r, int operation, ZxValue operands) {
+static ZxValue icu_operation(ZxRuntime *r, int operation, ZxValue operands) {
   static ZxValue (*const table[])(LocaleCall *) = {
       [LOCALE_TAG] = locale_tag,
       [LOCALE_PART] = locale_part,
@@ -1144,17 +1197,78 @@ static inline const char *intl_category(const char *name) {
 
 #define ZX_INTL_CATEGORY 1
 #undef ICU
-#undef INTL_STRINGIFY
-#undef INTL_STRINGIFY_
-#else
-static ZxValue locale_builtin(ZxRuntime *r, int operation, ZxValue operands) {
-  if (r->locale_data) {
-    return r->locale_data(r, operation, operands.heap->items, operands.heap->length);
+#endif
+
+/* DATE with the letters y, M, d, H, m and s, in digits: what a computer without locale
+ * data can write of a date in a time zone. */
+static ZxValue plain_date(ZxRuntime *r, const ZxValue *args) {
+  char *zone = zx_to_utf8(r, args[2]);
+  double seconds = floor(args[3].number / 1000), offset = 0;
+  int known = zone_offset_of(zone, seconds, &offset);
+  free(zone);
+  double local = seconds + offset, days = floor(local / 86400);
+  if (!known || !(fabs(days) < 1e8)) {
+    return zx_void();
   }
-  property_error(r, "locale data needs ICU 74 or later on Linux");
+  int clock = (int)(local - days * 86400);
+  /* The day in a year that starts in March, in an era of 400 years. */
+  double shifted = days + 719468, era = floor(shifted / 146097);
+  int day = (int)(shifted - era * 146097);
+  int year = (day - day / 1460 + day / 36524 - day / 146096) / 365;
+  int rest = day - (365 * year + year / 4 - year / 100), month = (5 * rest + 2) / 153;
+  const char letters[] = "yMdHms";
+  double parts[] = {year + era * 400 + (month > 9),
+                    month + (month > 9 ? -9 : 3),
+                    rest - (153 * month + 2) / 5 + 1.0,
+                    clock / 3600,
+                    clock / 60 % 60,
+                    clock % 60};
+  char out[128];
+  size_t used = 0;
+  const ZxHeap *pattern = args[1].heap;
+  for (size_t i = 0; i < pattern->length && used + 24 < sizeof out;) {
+    uint16_t unit = pattern->text[i];
+    const char *letter = unit && unit < 127 ? strchr(letters, (int)unit) : NULL;
+    int width = 1;
+    while (i + (size_t)width < pattern->length && letter &&
+           pattern->text[i + (size_t)width] == unit) {
+      width++;
+    }
+    if (letter) {
+      used += (size_t)snprintf(out + used, sizeof out - used, "%0*.0f",
+                               width > 9 ? 9 : width, parts[letter - letters]);
+    } else if (unit > 126 || isalpha((int)unit)) {
+      return zx_void();
+    } else {
+      out[used++] = (char)unit;
+    }
+    i += (size_t)width;
+  }
+  out[used] = 0;
+  return zx_utf8(r, out);
+}
+
+/* The defaults are asked first, so without locale data they are undefined. */
+static ZxValue locale_missing(ZxRuntime *r, int operation, ZxValue operands) {
+  const ZxValue *args = operands.heap->items;
+  size_t count = operands.heap->length;
+  if (operation == LOCALE_DEFAULTS) {
+    return zx_void();
+  }
+  if (operation == LOCALE_ZONE && count && args[0].type == ZX_STRING) {
+    double offset;
+    char *zone = zx_to_utf8(r, args[0]);
+    int known = zone_offset_of(zone, 0, &offset);
+    free(zone);
+    return known ? args[0] : zx_void();
+  }
+  if (operation == LOCALE_DATE && count == 4 && args[1].type == ZX_STRING &&
+      args[2].type == ZX_STRING && args[3].type == ZX_NUMBER) {
+    return plain_date(r, args);
+  }
+  property_error(r, "this computer has no locale data (on Linux: ICU 68 or later)");
   return zx_void();
 }
-#endif
 
 /* HOST gives the host's own formatting object where it has one, as a browser
  * does; this runner has none. */
@@ -1165,5 +1279,16 @@ static ZxValue locale_call(ZxRuntime *r, const ZxValue *args, size_t n) {
     zx_error("LOCALE takes an operation and the array of its operands");
   }
   int operation = (int)args[0].number;
-  return operation == LOCALE_HOST ? zx_void() : locale_builtin(r, operation, args[1]);
+  if (operation == LOCALE_HOST) {
+    return zx_void();
+  }
+  if (r->locale_data) {
+    return r->locale_data(r, operation, args[1].heap->items, args[1].heap->length);
+  }
+#ifdef ZX_INTL_CATEGORY
+  if (icu_ready()) {
+    return icu_operation(r, operation, args[1]);
+  }
+#endif
+  return locale_missing(r, operation, args[1]);
 }

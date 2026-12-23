@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `LOCALE` reads every installed ICU from version 68 on. Without ICU a program keeps its dates and time zones.
 - `PROPERTY_DEFINE` on an object with its own rules asks that object, also in a program with an HTML page.
 - `FUNCTION_WRAP` can give a function its receiver and the function being constructed together.
 - `FUNCTION_WRAP` gives a function the plain list of its arguments; the arguments object is made by `ziran/javascript`.
