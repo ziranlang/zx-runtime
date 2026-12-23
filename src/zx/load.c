@@ -85,7 +85,7 @@ void zx_load_with_layout(ZxRuntime *r, const unsigned char *bytes, size_t size,
 
 void zx_load_image(ZxRuntime *r, const unsigned char *bytes, size_t size,
                    ZxImageLayout *layout, const ZxImageBindings *bindings) {
-  if (r->heap || r->program.modules) {
+  if (r->heap_count || r->program.modules) {
     zx_error("runtime already has a program");
   }
   Reader in = {bytes, size, 0};
@@ -99,7 +99,7 @@ void zx_load_image(ZxRuntime *r, const unsigned char *bytes, size_t size,
 
 static void load_resident(ZxRuntime *r, const unsigned char *bytes, size_t size,
                           const ZxImageBindings *bindings, int trusted) {
-  if (r->heap || r->program.modules) {
+  if (r->heap_count || r->program.modules) {
     zx_error("runtime already has a program");
   }
   check_magic(bytes, size);

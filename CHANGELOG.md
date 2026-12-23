@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Collecting memory no longer reads values that are gone: pages keep a table of the live ones.
 - Adding to the front of a long text again and again takes linear time too: 100,000 letters take 3 ms instead of 200.
 - Recursion goes 4,000 calls deep instead of 512. Calls through C code stop earlier where the C stack is smaller, always with a RangeError; ports tell its bounds in `zx_context_stack`. Fibers of 64-bit programs have 8 MB of stack.
 - Appending to an array and reading past its end make no text of the index any more. A proxy that is the parent of an array answers reads of missing indexes.

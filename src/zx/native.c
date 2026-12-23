@@ -1,3 +1,4 @@
+#include "small_heap.h"
 #include "heap.h"
 #include "opcodes.h"
 #include <stdlib.h>
@@ -494,6 +495,9 @@ ZxValue zx_userdata(ZxRuntime *r, const ZxClass *class_info, void *data,
   ZxValue value = zx_heap_value(r, ZX_USERDATA, 3);
   value.heap->items[1] = zx_void();
   value.heap->items[2] = zx_void();
+  if (class_info->finalize) {
+    zx_heap_owns(value.heap);
+  }
   value.heap->data = data;
   value.heap->userdata_class = class_info;
   value.heap->builtin = methods.type == ZX_FUNCTION ? ZX_USERDATA_ACCESSOR : 0;

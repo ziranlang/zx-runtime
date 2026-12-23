@@ -84,6 +84,8 @@ static ZxValue allocate_heap(ZxRuntime *r, int type, size_t n, bool fill_string)
       h = r->spare_string;
       r->spare_string = NULL;
       memset(h, 0, header);
+      h->next = r->heap;
+      r->heap = h;
     } else {
       h = zx_heap_block(r, header + bytes, header);
     }
@@ -92,8 +94,6 @@ static ZxValue allocate_heap(ZxRuntime *r, int type, size_t n, bool fill_string)
     size_t size = header + (string || fixed ? bytes : 0);
     h = zx_heap_block(r, size, size);
   }
-  h->next = r->heap;
-  r->heap = h;
   r->heap_count++;
   h->type = type;
   h->length = h->capacity = n;
@@ -104,6 +104,7 @@ static ZxValue allocate_heap(ZxRuntime *r, int type, size_t n, bool fill_string)
     h->items =
         type == ZX_FUNCTION ? ((ZxClosureHeap *)h)->items : ((FixedHeap *)h)->items;
   } else if (bytes) {
+    zx_heap_owns(h);
     h->items = allocate(bytes);
   }
   if (type == ZX_OBJECT && n) {
@@ -200,18 +201,19 @@ static bool inline_values(const ZxHeap *h) {
          h->items == ((const FixedHeap *)h)->items;
 }
 
-static void release(ZxRuntime *r, ZxHeap *h) {
+/* Whether a value has memory outside its block that release_contents() frees. */
+static bool owns_memory(const ZxHeap *h) {
+  return h->type == ZX_STRING     ? h->byte_view != NULL
+         : h->type == ZX_USERDATA ? h->userdata_class->finalize != NULL
+         : h->type == ZX_OBJECT && h->data
+             ? true
+             : h->capacity && !fixed_items(h->type) && !inline_values(h);
+}
+
+/* Frees what a value owns outside its block. */
+static void release_contents(ZxHeap *h) {
   if (h->type == ZX_STRING) {
     free(h->byte_view);
-    /* Retain at most one large payload between collections. Its entire
-       contents are overwritten before reuse, including the string header. */
-    if (r && h->capacity >= 65536 && h->capacity <= 1048576 &&
-        (!r->spare_string || h->capacity > r->spare_string->capacity)) {
-      zx_heap_drop(r->spare_string);
-      r->spare_string = h;
-      return;
-    }
-
   } else if (h->type == ZX_USERDATA) {
     if (h->userdata_class->finalize && h->data) {
       h->userdata_class->finalize(h->data);
@@ -222,6 +224,19 @@ static void release(ZxRuntime *r, ZxHeap *h) {
   if (h->type != ZX_STRING && h->capacity && !fixed_items(h->type) &&
       !inline_values(h)) {
     free(h->items);
+  }
+}
+
+/* Frees a value that is not in a page. */
+static void release(ZxRuntime *r, ZxHeap *h) {
+  release_contents(h);
+  /* Retain at most one large payload between collections. Its entire
+     contents are overwritten before reuse, including the string header. */
+  if (r && h->type == ZX_STRING && h->capacity >= 65536 && h->capacity <= 1048576 &&
+      (!r->spare_string || h->capacity > r->spare_string->capacity)) {
+    zx_heap_drop(r->spare_string);
+    r->spare_string = h;
+    return;
   }
   zx_heap_drop(h);
 }
@@ -468,6 +483,7 @@ const char *zx_byte_view(ZxRuntime *r, ZxValue value) {
   }
   ZxHeap *h = value.heap;
   if (!h->byte_view) {
+    zx_heap_owns(h);
     h->byte_view = zx_to_utf8_bytes(r, value, NULL);
     r->allocation_bytes += h->length + 1;
   }
@@ -803,8 +819,6 @@ enum { TEXT_ROOM_MIN = 512 };
 static ZxValue shared_text(ZxRuntime *r, ZxTextRoom *room, uint16_t *text,
                            size_t length, size_t added) {
   ZxHeap *h = zx_heap_block(r, sizeof *h, sizeof *h);
-  h->next = r->heap;
-  r->heap = h;
   r->heap_count++;
   h->type = ZX_STRING;
   h->length = length;
@@ -835,8 +849,6 @@ static ZxValue joined_text(ZxRuntime *r, size_t length, int spare) {
   }
   size_t bytes = header + capacity * sizeof(uint16_t);
   ZxHeap *h = zx_heap_block(r, bytes, header);
-  h->next = r->heap;
-  r->heap = h;
   r->heap_count++;
   h->type = ZX_STRING;
   h->length = length;
@@ -1013,6 +1025,7 @@ static ObjectIndex *rebuild_object_index(ZxRuntime *r, ZxHeap *object, size_t ne
     }
   }
   free(object->data);
+  zx_heap_owns(object);
   object->data = index;
   r->allocation_bytes += bytes;
   return index;
@@ -1076,6 +1089,7 @@ void zx_reserve_values(ZxRuntime *r, ZxHeap *heap, size_t needed) {
     capacity = needed;
   }
   bool move = old && inline_values(heap);
+  zx_heap_owns(heap);
   ZxValue *items = realloc(old && !move ? heap->items : NULL, capacity * width);
   if (!items) {
     zx_error("out of memory");
@@ -3827,12 +3841,12 @@ static void mark(ZxValue value) {
   if (!heap || heap->mark) {
     return;
   }
-  heap->mark = pending ? pending : heap;
+  zx_heap_mark(heap, pending ? pending : heap);
   if (heap->type != ZX_STRING) {
     pending = heap;
   } else if (heap->room && heap->room->owner) {
     /* The mark of a text is never followed, so any value but NULL will do. */
-    heap->room->owner->mark = heap;
+    zx_heap_mark(heap->room->owner, heap);
   }
 }
 
@@ -3892,6 +3906,99 @@ static void trace_pending(ZxRuntime *r, ZxValue *cleanup) {
   collection_clear_weak(r, weak_collections, cleanup);
 }
 
+/* The most bytes that live values can add to the budget until the next collection. */
+enum { ZX_ALLOWANCE = 16 * 1024 * 1024 };
+
+/* Prepares a live value for the next collection. Returns ALLOWANCE plus a part of the
+   storage outside the value's header. */
+static size_t survive(ZxRuntime *r, ZxHeap *h, size_t allowance) {
+  if (allowance < ZX_ALLOWANCE) {
+    size_t extra = 0;
+    if (h->type == ZX_ARRAY) {
+      extra = h->length * sizeof(ZxValue) / 4;
+    } else if (h->type == ZX_STRING) {
+      ZxHeap *owner = h->room ? h->room->owner : NULL;
+      size_t units = !owner ? h->length : owner == h ? h->room->capacity : 0;
+      extra = units * sizeof(uint16_t) / 4;
+    } else if (h->type == ZX_OBJECT) {
+      extra = h->length * item_width(ZX_OBJECT) / 4;
+    } else if (h->type == ZX_USERDATA && h->userdata_class == &buffer_class) {
+      NumericBuffer *buffer = h->data;
+      if (!buffer->detached && !buffer->linear) {
+        extra = buffer->size / 2;
+      }
+    }
+    allowance += extra < ZX_ALLOWANCE - allowance ? extra : ZX_ALLOWANCE - allowance;
+  }
+  if (h->type == ZX_STRING && h->builtin == ZX_HEAP_BYTES && intern_length(h->length)) {
+    r->interned_bytes[byte_slot(NULL, h->text, h->length)] = h;
+  }
+  h->mark = NULL;
+  return allowance;
+}
+
+/* Frees every value without a mark. */
+static size_t sweep(ZxRuntime *r) {
+  size_t allowance = 0;
+  for (ZxHeap **p = &r->heap, *h; (h = *p);) {
+    if (h->mark) {
+      allowance = survive(r, h, allowance);
+      p = &h->next;
+    } else {
+      *p = h->next;
+      r->heap_count--;
+      release(r, h);
+    }
+  }
+  ZxHeapPool *pool = r->heap_pool;
+  for (ZxHeapPage **link = pool ? &pool->pages : NULL, *page; link && (page = *link);) {
+    unsigned live = 0;
+    for (int i = 0; i < ZX_PAGE_WORDS; i++) {
+      live |= page->marked[i];
+    }
+    if (live || page->owns) {
+      live = 0;
+      int owns = 0;
+      for (unsigned i = 0; i < page->used; i++) {
+        ZxHeap *h = zx_page_slot(page, i);
+        if (zx_page_has(page->marked, zx_page_bit(page, h))) {
+          allowance = survive(r, h, allowance);
+          owns |= page->owns && owns_memory(h);
+          live++;
+        } else if (page->owns && h->type) {
+          release_contents(h);
+          h->type = 0;
+        }
+      }
+      page->owns = owns;
+    }
+    r->heap_count -= page->live - live;
+    page->live = live;
+    if (!live) {
+      *link = page->next_page;
+      if (page->prev) {
+        zx_page_remove(page);
+      }
+      if (pool->spares < ZX_SPARE_PAGES) {
+        page->next_page = pool->spare;
+        pool->spare = page;
+        pool->spares++;
+      } else {
+        free(page);
+      }
+      continue;
+    }
+    memcpy(page->kept, page->marked, sizeof page->kept);
+    memset(page->marked, 0, sizeof page->marked);
+    page->free = zx_page_free(page, 0);
+    if (live < page->count && !page->prev) {
+      zx_page_add(pool, page);
+    }
+    link = &page->next_page;
+  }
+  return allowance;
+}
+
 void zx_collect(ZxRuntime *r) {
 #ifdef ZIRAN_POSIX_RUNNER
   ZxHeapProfile *profile = zx_heap_profile;
@@ -3943,7 +4050,7 @@ void zx_collect(ZxRuntime *r) {
   ZxValue cleanup = zx_void();
   trace_pending(r, &cleanup);
   if (cleanup.heap) {
-    cleanup.heap->mark = cleanup.heap;
+    zx_heap_mark(cleanup.heap, cleanup.heap);
   }
   pending = outer;
   memset(r->interned_bytes, 0, sizeof r->interned_bytes);
@@ -3956,43 +4063,7 @@ void zx_collect(ZxRuntime *r) {
     zx_profile_allocations(profile, r);
   }
 #endif
-  const size_t limit = 16 * 1024 * 1024;
-  size_t allowance = 0;
-  ZxHeap **p = &r->heap;
-  while (*p) {
-    ZxHeap *h = *p;
-    if (h->mark) {
-      if (allowance < limit) {
-        size_t extra = 0;
-        if (h->type == ZX_ARRAY) {
-          extra = h->length * sizeof(ZxValue) / 4;
-
-        } else if (h->type == ZX_STRING) {
-          ZxHeap *owner = h->room ? h->room->owner : NULL;
-          size_t units = !owner ? h->length : owner == h ? h->room->capacity : 0;
-          extra = units * sizeof(uint16_t) / 4;
-        } else if (h->type == ZX_OBJECT) {
-          extra = h->length * item_width(ZX_OBJECT) / 4;
-        } else if (h->type == ZX_USERDATA && h->userdata_class == &buffer_class) {
-          NumericBuffer *buffer = h->data;
-          if (!buffer->detached && !buffer->linear) {
-            extra = buffer->size / 2;
-          }
-        }
-        allowance += extra < limit - allowance ? extra : limit - allowance;
-      }
-      if (h->type == ZX_STRING && h->builtin == ZX_HEAP_BYTES &&
-          intern_length(h->length)) {
-        r->interned_bytes[byte_slot(NULL, h->text, h->length)] = h;
-      }
-      h->mark = NULL;
-      p = &h->next;
-    } else {
-      *p = h->next;
-      r->heap_count--;
-      release(r, h);
-    }
-  }
+  size_t allowance = sweep(r);
   /* Widen the next interval to about four live-heap sizes (plus a fixed
      megabyte floor): pauses stay short because live data dominates the mark
      walk, while the fixed fraction of each interval that is garbage drops,
@@ -4105,11 +4176,24 @@ void zx_dispose(ZxRuntime *r) {
   free(r->program.resources);
   /* Release the resident image mapping and the retained decode tables. */
   zx_image_release(&r->program);
-  ZxHeap *h = r->heap;
-  while (h) {
-    ZxHeap *next = h->next;
+  for (ZxHeap *h = r->heap, *next; h; h = next) {
+    next = h->next;
     release(NULL, h);
-    h = next;
+  }
+  ZxHeapPool *pool = r->heap_pool;
+  for (ZxHeapPage *page = pool ? pool->pages : NULL, *next; page; page = next) {
+    next = page->next_page;
+    for (unsigned i = 0; page->owns && i < page->used; i++) {
+      ZxHeap *h = zx_page_slot(page, i);
+      if (h->type) {
+        release_contents(h);
+      }
+    }
+    free(page);
+  }
+  for (ZxHeapPage *page = pool ? pool->spare : NULL, *next; page; page = next) {
+    next = page->next_page;
+    free(page);
   }
   zx_memory_dispose(&r->memory);
   zx_heap_drop(r->spare_string);
