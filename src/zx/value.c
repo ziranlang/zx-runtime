@@ -2499,6 +2499,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return method_define(r, args, n);
     case ZX_BUILTIN_INSTANCE:
       return instance_new(r, args, n);
+    case ZX_BUILTIN_METHODS:
+      return methods_of(r, args, n);
     default:
       zx_error("invalid value builtin");
     }

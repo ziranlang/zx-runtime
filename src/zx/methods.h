@@ -340,6 +340,30 @@ static ZxValue method_define(ZxRuntime *r, const ZxValue *args, size_t n) {
   return zx_void();
 }
 
+/* METHODS kind: name, core number and a function of each registered method. */
+static ZxValue methods_of(ZxRuntime *r, const ZxValue *args, size_t n) {
+  if (n != 1 || args[0].type != ZX_NUMBER) {
+    zx_error("METHODS takes a kind of value");
+  }
+  ZxValue out = zx_array(r, NULL, 0);
+  ZxRoots roots = {r->roots, &out, 1};
+  r->roots = &roots;
+  for (size_t i = 0; i < r->method_capacity; i++) {
+    const ZxMethodEntry *entry = &r->methods[i];
+    if (entry->name.type == ZX_STRING && method_owner(entry->core) == args[0].number) {
+      /* The classes of tables share their numbers. */
+      unsigned core =
+          entry->core < CORE_TABLE ? entry->core : CORE_TABLE + entry->core % CORE_KIND;
+      int kind = (int)(entry->core / CORE_KIND);
+      zx_array_push(r, out, entry->name);
+      zx_array_push(r, out, zx_number(core));
+      zx_array_push(r, out, sequence_member(r, kind, zx_void(), r->methods[i].name));
+    }
+  }
+  r->roots = roots.parent;
+  return out;
+}
+
 static void methods_mark(const ZxRuntime *r, void (*mark)(ZxValue)) {
   for (size_t i = 0; i < r->method_capacity; i++) {
     if (r->methods[i].name.type == ZX_STRING) {

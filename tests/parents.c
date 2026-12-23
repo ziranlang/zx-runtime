@@ -52,6 +52,22 @@ int main(void) {
   assert(instance_new(&r, made, 3).heap == made[1].heap);
   assert(instance_kind(made[1]) == 128 && !made[1].heap->data);
   assert(made[1].heap->capacity == 5 && !made[1].heap->length);
+
+  /* Every method registered for a kind of value, each with a function to call. */
+  method_register(&r, CORE_TEXT_SLICE, text("slice"), 2, zx_void());
+  method_register(&r, CORE_NUMBER_SELF, text("self"), 0, zx_void());
+  method_register(&r, CORE_TABLE_GET, text("get"), 1, zx_void());
+  ZxValue kind = zx_number(PARENT_TEXT), methods = methods_of(&r, &kind, 1);
+  assert(methods.heap->length == 3 && equal(methods.heap->items[0], text("slice")));
+  assert(methods.heap->items[1].number == CORE_TEXT_SLICE);
+  ZxValue part[] = {zx_number(1)};
+  assert(equal(zx_call_receiver(&r, methods.heap->items[2], text("abc"), part, 1),
+               text("bc")));
+  kind = zx_number(PARENT_TABLES + 2);
+  methods = methods_of(&r, &kind, 1);
+  assert(methods.heap->length == 3 && methods.heap->items[1].number == CORE_TABLE_GET);
+  kind = zx_number(PARENT_FUNCTION);
+  assert(!methods_of(&r, &kind, 1).heap->length);
   puts("PASS changes of shared parents");
   return 0;
 }

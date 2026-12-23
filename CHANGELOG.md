@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `METHODS` gives the methods that an image registered for a kind of value.
 - Native code can read and write the elements of every typed array of numbers directly; the native layout version is 3.
 - An image can name the parents of all its values, such as lists, texts and errors; the runner then adds none of its own.
 - Functions that keep running take about a fifth less time: the repeated form follows constants and copies, calls built-in functions directly and drops writes nobody reads.
