@@ -82,6 +82,21 @@ static void parent_link(ZxRuntime *r, ZxValue object, ZxValue parent) {
   info->shared = 1;
 }
 
+/* Any search can lead here, and its caller keeps no root for the name or the value. So
+ * nothing is collected until the parent is made. */
+static int parent_run(ZxRuntime *r, ZxValue maker, ZxValue kind, ZxValue *made) {
+  int paused = r->collection_paused;
+  size_t count = r->next_collection, bytes = r->next_collection_bytes;
+  r->collection_paused = 1;
+  r->next_collection = SIZE_MAX;
+  r->next_collection_bytes = 0;
+  int done = zx_reserved_call(r, maker, &kind, 1, made);
+  r->collection_paused = paused;
+  r->next_collection = count;
+  r->next_collection_bytes = bytes;
+  return done;
+}
+
 /* The parent of a kind that the image names, made when this is the first need. */
 static ZX_RARE ZxValue parent_make(ZxRuntime *r, int kind) {
   ZxImageParent *parent = image_parent(r, kind);
@@ -104,9 +119,8 @@ static ZX_RARE ZxValue parent_make(ZxRuntime *r, int kind) {
   r->roots = &roots;
   live[0] = parent->base ? parent_make(r, (int)parent->base) : zx_null();
   live[1] = zx_closure(r, parent->initializer, NULL, 0);
-  ZxValue argument = zx_number(kind);
   parent->making = 1;
-  int done = zx_reserved_call(r, live[1], &argument, 1, &live[2]);
+  int done = parent_run(r, live[1], zx_number(kind), &live[2]);
   parent->making = 0;
   if (!done) {
     r->roots = roots.parent;

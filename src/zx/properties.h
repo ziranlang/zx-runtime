@@ -31,6 +31,7 @@ static ZxValue buffer_get_as(ZxRuntime *, ZxValue, ZxValue, ZxValue);
 static ZxValue function_fields(ZxRuntime *, ZxValue, int);
 static ZxValue intrinsic_prototype(ZxRuntime *, int);
 static ZxValue object_prototype(ZxRuntime *, ZxValue);
+static ZxValue own_parent(ZxRuntime *, ZxValue);
 static int is_exotic(ZxValue);
 
 /* Object internal methods share one dispatch with the Object builtins; the
@@ -362,7 +363,9 @@ static ZxValue primitive_from_methods(ZxRuntime *r, ZxValue value, int prefer_st
       }
     }
   }
-  if (!registered || bare_error(r, value)) {
+  /* An error has its text also where no code can ask for its toString. */
+  int error = error_kind(value) && own_parent(r, value).type == ZX_VOID;
+  if (!registered || error) {
     ZxValue text = registered ? error_text(r, value) : array_text(r, value);
     r->roots = roots.parent;
     return text;
