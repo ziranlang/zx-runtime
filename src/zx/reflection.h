@@ -1359,6 +1359,13 @@ static void kind_functions(ZxRuntime *r, int kind, ZxValue out) {
         document.heap->builtin == ZX_HEAP_NATIVE) {
       kind_function(r, out, "compile",
                     zx_native_closure(r, r->function_constructor, &document, 1));
+    } else {
+      /* What it makes remembers the realm. */
+      ZxValue captures[] = {zx_object(r, NULL, NULL, 0), *parent_slot(r, PARENT_RECORD),
+                            r->prototypes};
+      ZxValue empty = zx_native_closure(r, standalone_function, captures, 3);
+      empty.heap->function_properties = empty.heap->items;
+      kind_function(r, out, "compile", empty);
     }
   }
 }

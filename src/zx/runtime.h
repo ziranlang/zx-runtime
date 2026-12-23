@@ -413,8 +413,16 @@ typedef struct {
   int refused; /* The host had no room for the first page. */
 } ZxMemory;
 
-/* What compiled code needs to read a text in place. */
-enum { ZX_TEXT_UNIT = 1, ZX_TEXT_LETTER = 2, ZX_TEXT_AT = 4, ZX_TEXT_POINT = 8 };
+/* What compiled code needs to read a text or change an array in place. */
+enum {
+  ZX_TEXT_UNIT = 1,
+  ZX_TEXT_LETTER = 2,
+  ZX_TEXT_AT = 4,
+  ZX_TEXT_POINT = 8,
+  ZX_LIST_PUSH = 16,
+  ZX_LIST_POP = 32,
+  ZX_LIST_APPEND = 64 /* An item at the end, by its index. */
+};
 
 typedef struct {
   /* The operations above whose method is where the runner published it. A call sets
@@ -741,6 +749,7 @@ ZxValue zx_receiver_body(ZxRuntime *, ZxValue function);
 /* The function with a receiver that zx_method would run for RECORD, when an earlier
    call remembered it, or undefined. Runs no program code and allocates nothing. */
 ZxValue zx_known_method(ZxRuntime *, ZxValue record, ZxValue name);
+ZxValue *zx_list_room(ZxRuntime *, ZxHeap *list, ZxHeap *name, uint32_t bit);
 /* A new record of a class, or a plain one for kind 0, with fields named by these text
    numbers. NULL when a field may not simply be added; an instance made the ordinary way
    then tells. NAMES stay where they are for as long as the program runs. */
@@ -867,6 +876,9 @@ _Noreturn void zx_throw_error(ZxRuntime *, int constructor,
                               const char *message);
 int zx_protected_call(ZxRuntime *, ZxValue fn, const ZxValue *args,
                       size_t count, ZxValue *result);
+/* The same, with a reserve of calls and stack when it comes close to the limits. */
+int zx_reserved_call(ZxRuntime *, ZxValue fn, const ZxValue *args,
+                     size_t count, ZxValue *result);
 /* Calls body and handler through the explicit value convention. A handler
    sees the failing frames and receives one unchanged exception value. */
 int zx_protected_call_handler(ZxRuntime *, ZxValue fn, const ZxValue *args,

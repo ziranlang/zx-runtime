@@ -20,10 +20,15 @@ static ZxValue initialize_realm(ZxRuntime *r, ZxValue *snapshot) {
   for (size_t i = 0; i < sizeof constructors / sizeof *constructors; i++) {
     const char *label = parent_name(constructors[i].kind);
     ZxValue proto = intrinsic_prototype(r, constructors[i].kind);
+    if (proto.type == ZX_NULL) {
+      continue;
+    }
     ZxValue ctor = zx_builtin(r, constructors[i].id);
     ZxValue fields = function_fields(r, ctor, 1);
     builtin_field(r, fields, "prototype", proto, 0);
-    if (proto.type == ZX_OBJECT && !equal(proto, object)) {
+    if (image_parents(r)) {
+      /* The parents have theirs. */
+    } else if (proto.type == ZX_OBJECT && !equal(proto, object)) {
       object_info(r, proto)->prototype = ZX_ERROR_CONSTRUCTOR(constructors[i].id) &&
                                                  constructors[i].id != ZX_BUILTIN_ERROR
                                              ? intrinsic_prototype(r, PARENT_ERRORS)
@@ -37,8 +42,11 @@ static ZxValue initialize_realm(ZxRuntime *r, ZxValue *snapshot) {
   for (int i = 0; i < ZX_TA_COUNT; i++) {
     int kind = i ? PARENT_VIEWS + i : PARENT_FUNCTION;
     const char *label = parent_name(kind);
+    if (image_parents(r) && !image_parent(r, kind)) {
+      continue;
+    }
     ZxValue proto = intrinsic_prototype(r, kind);
-    if (i) {
+    if (i && !image_parents(r)) {
       object_info(r, proto)->prototype = object;
     }
     builtin_field(r, global, label, read_field(r, proto, "constructor"), method);

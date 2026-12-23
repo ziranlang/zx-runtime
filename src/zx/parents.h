@@ -115,7 +115,7 @@ static ZX_RARE ZxValue parent_make(ZxRuntime *r, int kind) {
   live[1] = zx_closure(r, parent->initializer, NULL, 0);
   ZxValue argument = zx_number(kind);
   parent->making = 1;
-  int done = zx_protected_call(r, live[1], &argument, 1, &live[2]);
+  int done = zx_reserved_call(r, live[1], &argument, 1, &live[2]);
   parent->making = 0;
   if (!done) {
     r->roots = roots.parent;

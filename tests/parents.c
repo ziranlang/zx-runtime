@@ -84,7 +84,8 @@ int main(void) {
   assert(equal(zx_get(&r, first, text("value")), text("a")));
   kind = zx_number(PARENT_FUNCTION);
   methods = methods_of(&r, &kind, 1);
-  assert(methods.heap->length == 3 && equal(methods.heap->items[0], text("inherits")));
+  assert(methods.heap->length == 6 && equal(methods.heap->items[0], text("inherits")));
+  assert(equal(methods.heap->items[3], text("compile")));
   puts("PASS changes of shared parents");
   return 0;
 }

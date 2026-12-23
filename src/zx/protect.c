@@ -342,6 +342,30 @@ int zx_protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t coun
   return protected_call(r, fn, args, count, zx_void(), 0, result);
 }
 
+/* Close to the limits the call still gets calls and stack of its own, as a handler
+   does. Only for code that cannot come back here without end. */
+int zx_reserved_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t count,
+                     ZxValue *result) {
+  unsigned depth = r->depth;
+  size_t extra = r->stack_extra;
+  if (depth > ZX_CALL_DEPTH - HANDLER_CALLS) {
+    r->depth = ZX_CALL_DEPTH - HANDLER_CALLS;
+  }
+  if (extra < HANDLER_STACK && !zx_stack_spare(r, HANDLER_STACK)) {
+    r->stack_extra = HANDLER_STACK;
+    r->stack_room = 0;
+  }
+  int done = protected_call(r, fn, args, count, zx_void(), 0, result);
+  if (r->stack_extra != extra) {
+    r->stack_extra = extra;
+    r->stack_room = 0;
+  }
+  if (!r->trapped) {
+    r->depth = depth;
+  }
+  return done;
+}
+
 /* A guest that called back into the program hosting it can end that program.
    Its host code must not continue when the guest's own call returns. */
 static void below_trapped(ZxRuntime *below, const ZxRuntime *r) {
