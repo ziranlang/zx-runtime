@@ -172,6 +172,19 @@ static int pattern_next(Pattern *pattern, ZxValue text, PatternSubject *subject,
   return found == PCRE2_ERROR_NOMATCH ? 0 : found < 0 ? found : 1;
 }
 
+/* A long match can take hundreds of megabytes, which PCRE2 keeps for the next one. A
+ * program may hold many patterns, so give that back once the match has been read. */
+static void pattern_release(Pattern *pattern) {
+  if (pcre2_get_match_data_heapframes_size(pattern->match) <= 1 << 20) {
+    return;
+  }
+  pcre2_match_data *match = pcre2_match_data_create_from_pattern(pattern->code, NULL);
+  if (match) {
+    pcre2_match_data_free(pattern->match);
+    pattern->match = match;
+  }
+}
+
 /* The text of group I of a match, or undefined. */
 static ZxValue pattern_text(ZxRuntime *r, const ZxValue *held, const PCRE2_SIZE *pairs,
                             size_t i) {
@@ -234,6 +247,7 @@ static ZxValue pattern_all(ZxRuntime *r, Pattern *pattern, ZxValue text,
       break;
     }
   }
+  pattern_release(pattern);
   if (found < 0) {
     free(offsets);
     zx_error("pattern match failed (%d)", found);
@@ -290,6 +304,7 @@ ZxValue zx_pattern_match(ZxRuntime *r, const ZxValue *args, size_t n) {
   }
   int found = pattern_next(pattern, held[3], &subject, from_zero);
   if (found < 0) {
+    pattern_release(pattern);
     zx_error("pattern match failed (%d)", found);
   }
   const PCRE2_SIZE *pairs = pcre2_get_ovector_pointer(pattern->match);
@@ -306,6 +321,7 @@ ZxValue zx_pattern_match(ZxRuntime *r, const ZxValue *args, size_t n) {
       held[1].heap->items[i] = pattern_offset(pairs[i]);
     }
   }
+  pattern_release(pattern);
   r->roots = roots.parent;
   return held[1];
 }

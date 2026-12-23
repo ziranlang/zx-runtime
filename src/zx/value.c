@@ -873,9 +873,10 @@ void zx_local_time(double seconds, struct tm *local) {
 }
 
 static long local_offset(double seconds, const struct tm *local) {
-#if defined(_WIN32) || defined(ZX_PORTABLE)
+#if defined(_WIN32) || defined(ZX_PORTABLE) || defined(__EMSCRIPTEN__)
+  /* Emscripten's tm_gmtoff lacks the seconds that offsets had long ago. */
   time_t whole = (time_t)floor(seconds);
-#ifdef ZX_PORTABLE
+#ifndef _WIN32
   struct tm *converted = gmtime(&whole);
   if (!converted) {
     zx_error("cannot convert UTC time");
@@ -887,9 +888,11 @@ static long local_offset(double seconds, const struct tm *local) {
     zx_error("cannot convert UTC time");
   }
 #endif
-  int days = local->tm_year == utc.tm_year  ? local->tm_yday - utc.tm_yday
-             : local->tm_year > utc.tm_year ? 1
-                                            : -1;
+  /* The dates are at most one day apart. Emscripten has a wrong tm_yday before 100. */
+  int later = local->tm_year != utc.tm_year ? local->tm_year - utc.tm_year
+              : local->tm_mon != utc.tm_mon ? local->tm_mon - utc.tm_mon
+                                            : local->tm_mday - utc.tm_mday;
+  int days = (later > 0) - (later < 0);
   return days * 86400L + (local->tm_hour - utc.tm_hour) * 3600L +
          (local->tm_min - utc.tm_min) * 60L + local->tm_sec - utc.tm_sec;
 #else
