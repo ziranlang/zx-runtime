@@ -833,7 +833,7 @@ static inline ZxStepFrame *zx_step_enter(ZxRuntime *r, const ZxSteps *plan,
       return NULL;
     }
   }
-  if (r->depth >= 512) {
+  if (r->depth >= ZX_CALL_DEPTH) {
     return NULL;
   }
   r->depth++;

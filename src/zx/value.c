@@ -3290,7 +3290,7 @@ ZxFrame zx_native_frame(ZxRuntime *r, ZxValue closure, const ZxValue *args, size
   if (n < f->arity) {
     zx_error("function argument count mismatch");
   }
-  if (++r->depth > 512) {
+  if (++r->depth > ZX_CALL_DEPTH || (!zx_stack_fits(r, &f) && !zx_stack_measure(r))) {
     zx_depth_error(r);
   }
   ensure_stack(r, (size_t)registers + f->locals);

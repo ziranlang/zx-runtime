@@ -5,11 +5,25 @@
 #endif
 
 /* How many fibers can run inside each other. Every one has a stack of its own,
-   so endless recursion would take memory until none is left. */
+   so endless recursion would take memory until none is left. The stacks of 32-bit
+   programs share one small address space. */
+#if UINTPTR_MAX > UINT32_MAX
 enum { ZX_FIBER_NESTING = 10000 };
+#else
+enum { ZX_FIBER_NESTING = 512 };
+#endif
 
+/* What calls leave free, for the C code that the last one can reach. */
+enum { STACK_RESERVE = 256 * 1024, STACK_GUARD = 1 << 14 };
+
+/* Only the pages that calls touch take memory. A 64-bit address space has room to
+   give every fiber as much as a main program usually has. */
 #ifndef ZX_FIBER_STACK_BYTES
+#if UINTPTR_MAX > UINT32_MAX
+#define ZX_FIBER_STACK_BYTES (8u << 20)
+#else
 #define ZX_FIBER_STACK_BYTES (2u << 20)
+#endif
 #endif
 
 #if ZX_FIBER_STACK_BYTES < 65536
@@ -23,6 +37,8 @@ static void swap_execution(ZxRuntime *r, ZxFiber *fiber) {
   ZxStackChunk *stack = r->stack, *base = r->stack_base;
   ZxRoots *roots = r->roots;
   unsigned depth = r->depth;
+  uintptr_t stack_floor = r->stack_floor;
+  size_t stack_room = r->stack_room, stack_extra = r->stack_extra;
   ZxMemory *m = &r->memory;
   uint32_t memory_stack = m->stack, memory_limit = m->stack_limit;
   uint32_t memory_bytes = m->stack_bytes;
@@ -31,6 +47,9 @@ static void swap_execution(ZxRuntime *r, ZxFiber *fiber) {
   r->stack_base = fiber->base;
   r->roots = fiber->roots;
   r->depth = fiber->depth;
+  r->stack_floor = fiber->stack_floor;
+  r->stack_room = fiber->stack_room;
+  r->stack_extra = fiber->stack_extra;
   m->stack = fiber->memory_stack;
   m->stack_limit = fiber->memory_limit;
   m->stack_bytes = fiber->memory_bytes;
@@ -39,6 +58,9 @@ static void swap_execution(ZxRuntime *r, ZxFiber *fiber) {
   fiber->base = base;
   fiber->roots = roots;
   fiber->depth = depth;
+  fiber->stack_floor = stack_floor;
+  fiber->stack_room = stack_room;
+  fiber->stack_extra = stack_extra;
   fiber->memory_stack = memory_stack;
   fiber->memory_limit = memory_limit;
   fiber->memory_bytes = memory_bytes;
@@ -60,6 +82,30 @@ static _Thread_local ZxFiber *running;
 
 void zx_call_on_thread_stack(void (*function)(void *), void *argument);
 
+int zx_stack_measure(ZxRuntime *r) {
+#ifdef __wasm__
+  return zx_stack_fits(r, NULL);
+#else
+  uintptr_t low = 0, high = 0;
+  if (running && running->context.stack) {
+    low = (uintptr_t)running->context.stack + STACK_GUARD;
+    high = (uintptr_t)running->context.stack + ZX_FIBER_STACK_BYTES;
+  } else {
+    zx_context_stack(&low, &high);
+  }
+  if (high <= low) {
+    high = UINTPTR_MAX;
+  } else {
+    size_t reserve = (high - low) / 4;
+    reserve = reserve < STACK_RESERVE ? reserve : STACK_RESERVE;
+    low += reserve - (r->stack_extra < reserve / 2 ? r->stack_extra : reserve / 2);
+  }
+  r->stack_floor = low;
+  r->stack_room = high - low;
+  return (uintptr_t)__builtin_frame_address(0) > low;
+#endif
+}
+
 /* Call before starting or resuming a fiber, while nothing has changed yet. */
 void zx_fiber_check_nesting(ZxRuntime *r) {
   if (running && running->nesting >= ZX_FIBER_NESTING) {
@@ -69,7 +115,7 @@ void zx_fiber_check_nesting(ZxRuntime *r) {
 
 void zx_fiber_resume(ZxRuntime *r, ZxFiber *fiber, void (*entry)(void)) {
   if (!fiber->context.saved) {
-    zx_context_create(&fiber->context, ZX_FIBER_STACK_BYTES, 1u << 14, entry);
+    zx_context_create(&fiber->context, ZX_FIBER_STACK_BYTES, STACK_GUARD, entry);
     fiber->memory = &r->memory;
     fiber->memory_bytes = ZX_MEMORY_FIBER_STACK;
   }

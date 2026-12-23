@@ -28,7 +28,7 @@ struct ZxProtection {
   int extended; /* A handler in this chain got its extra calls. */
 };
 
-enum { HANDLER_CALLS = 32 };
+enum { HANDLER_CALLS = 32, HANDLER_STACK = 64 * 1024 };
 
 typedef struct {
   ZxValue value;
@@ -69,11 +69,15 @@ static _Noreturn void handle(ZxValue error) {
   ZxProtection *target = protection;
   ZxValue handler = target->handler;
   target->handler = zx_void();
-  /* Close to the depth limit the handler still gets calls of its own. A chain
-     of protected calls gets them once, so handlers cannot nest without end. */
-  if (!target->extended && current->depth > 512 - HANDLER_CALLS) {
+  /* Close to the depth limit the handler still gets calls of its own, and the
+     stack for them. A chain of protected calls gets them once, so handlers
+     cannot nest without end. */
+  int deep = current->depth > ZX_CALL_DEPTH - HANDLER_CALLS;
+  if (!target->extended && (deep || !zx_stack_spare(current, HANDLER_STACK))) {
     target->extended = 1;
-    current->depth = 512 - HANDLER_CALLS;
+    current->depth = deep ? ZX_CALL_DEPTH - HANDLER_CALLS : current->depth;
+    current->stack_extra = HANDLER_STACK;
+    current->stack_room = 0;
   }
   ZxValue live[] = {handler, error};
   ZxRoots roots = {current->roots, live, 2};
@@ -278,6 +282,12 @@ _Noreturn void zx_memory_trap(ZxMemory *memory) {
                              : "trap: memory access out of range");
 }
 
+_Noreturn void zx_memory_stack_error(ZxMemory *memory) {
+  ZxRuntime *r = (ZxRuntime *)(void *)((char *)memory - offsetof(ZxRuntime, memory));
+  zx_throw_error(r, ZX_BUILTIN_RANGE_ERROR,
+                 "stack overflow (C frames exceed the shadow stack)");
+}
+
 _Noreturn void zx_depth_error(ZxRuntime *r) {
   if (r->trapped) {
     zx_trap_continue(r);
@@ -285,10 +295,10 @@ _Noreturn void zx_depth_error(ZxRuntime *r) {
   static const char message[] = "stack overflow (function call depth exceeded)";
   /* Making the error can read a property that runs program code. A call from
      there is one level deeper and gets the text alone. */
-  if (r->depth > 513) {
+  if (r->depth > ZX_CALL_DEPTH + 1) {
     zx_error(message);
   }
-  r->depth = 513;
+  r->depth = ZX_CALL_DEPTH + 1;
   zx_throw_error(r, ZX_BUILTIN_RANGE_ERROR, message);
 }
 
@@ -328,6 +338,7 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
   ZxFrame *saved_frame = r->frame;
   unsigned saved_native = saved_frame ? saved_frame->native : 0;
   unsigned saved_depth = r->depth;
+  size_t saved_extra = r->stack_extra;
   uint32_t saved_stack_pointer = r->memory.stack;
   ZxStackChunk *saved_stack = r->stack;
   size_t saved_used = saved_stack ? saved_stack->used : 0;
@@ -363,6 +374,10 @@ static int protected_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t 
     saved_frame->native = saved_native;
   }
   r->depth = saved_depth;
+  if (r->stack_extra != saved_extra) {
+    r->stack_extra = saved_extra;
+    r->stack_room = 0;
+  }
   zx_memory_stack_restore(&r->memory, saved_stack_pointer);
   r->stack = saved_stack;
   if (saved_stack) {

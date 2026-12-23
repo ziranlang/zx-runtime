@@ -196,6 +196,13 @@ enum {
   ZX_IMAGE_PROVIDERS = INT32_MAX / ZX_IMAGE_SPAN
 };
 
+/* How many calls can be active in one execution, as the specification sets it. */
+#ifdef __wasm__
+enum { ZX_CALL_DEPTH = 512 };
+#else
+enum { ZX_CALL_DEPTH = 4000 };
+#endif
+
 /* Embedded first in a numeric view. Fixed non-shared elements never move,
  * but their owning buffer can still detach between two operations. */
 typedef struct {
@@ -441,6 +448,11 @@ struct ZxRuntime {
   /* GC_AUTOMATIC(0): safepoints never collect until turned on again. */
   int collection_paused;
   unsigned depth;
+  /* The part of the C stack that calls may use, from stack_floor up. Both are 0
+     before the first call. stack_extra lowers the floor for a failing program's
+     handler. */
+  uintptr_t stack_floor;
+  size_t stack_room, stack_extra;
   ZxMemory memory;
   int initialized;
   /* Set by zx_trap: this program has ended and none of its code runs again. */
@@ -715,6 +727,34 @@ static inline void zx_debug_enter(ZxRuntime *r, ZxFrame *frame, ZxFunction *f) {
   frame->debug_scope = f->debug_scope;
   frame->debug_count = f->debug_scope_len;
 }
+
+/* Whether a call may take more of the C stack below HERE, an address in it. It fails
+   on a stack that was not measured yet, such as another thread's. */
+static inline int zx_stack_fits(const ZxRuntime *r, const void *here) {
+#ifdef __wasm__
+  /* The stack of a Wasm engine cannot be read. ZX_CALL_DEPTH fits it. */
+  (void)r;
+  (void)here;
+  return 1;
+#else
+  return (uintptr_t)here - r->stack_floor < r->stack_room;
+#endif
+}
+
+/* Whether BYTES of the C stack are left above the floor. */
+static inline int zx_stack_spare(const ZxRuntime *r, size_t bytes) {
+#ifdef __wasm__
+  (void)r;
+  (void)bytes;
+  return 1;
+#else
+  uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+  return here >= r->stack_floor && here - r->stack_floor >= bytes;
+#endif
+}
+
+/* Measures the current stack, then answers the same question. */
+int zx_stack_measure(ZxRuntime *);
 
 static inline void zx_leave_frame(ZxRuntime *r, ZxFrame *frame) {
   r->frame = frame->parent;

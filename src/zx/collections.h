@@ -373,7 +373,7 @@ static int table_overrides(ZxRuntime *r, ZxValue table, const ZxMethodEntry *ent
 
 /* Check the method without allocation, accessors or prototype walks. */
 int zx_trace_map_method(ZxRuntime *r, ZxValue receiver, ZxValue key, int write) {
-  if (r->depth >= 504 || zx_collection_kind(receiver) != ZX_BUILTIN_MAP) {
+  if (r->depth >= ZX_CALL_DEPTH - 8 || zx_collection_kind(receiver) != ZX_BUILTIN_MAP) {
     return 0;
   }
   const ZxMethodEntry *entry = method_find(r, CORE_TABLE / CORE_KIND, key);

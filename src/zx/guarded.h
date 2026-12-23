@@ -254,7 +254,7 @@ int zx_call_binding(ZxRuntime *, ZxValue, unsigned, unsigned, unsigned);
 
 /* A scalar call may elide a frame only when no hook or collection is due. */
 static inline int zx_numeric_closure(const ZxRuntime *r) {
-  if (r->depth >= 512 || r->heap_count > r->next_collection ||
+  if (r->depth >= ZX_CALL_DEPTH || r->heap_count > r->next_collection ||
       (r->next_collection_bytes && r->allocation_bytes >= r->next_collection_bytes)) {
     return 0;
   }

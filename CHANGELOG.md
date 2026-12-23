@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Recursion goes 4,000 calls deep instead of 512. Calls through C code stop earlier where the C stack is smaller, always with a RangeError; ports tell its bounds in `zx_context_stack`. Fibers of 64-bit programs have 8 MB of stack.
 - Appending to an array and reading past its end make no text of the index any more. A proxy that is the parent of an array answers reads of missing indexes.
 - A host that translates functions while they run, as in a browser, can build the runner with `ZX_LIVE_CODE`: it hears of busy functions and can finish a call from a running loop on.
 - A new field of a record no longer searches the parents each time: making 300,000 objects of a class takes 26 ms instead of 47 in native code.

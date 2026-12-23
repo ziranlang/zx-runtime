@@ -35,6 +35,8 @@ struct ZxMemoryRef {
 
 /* Ends the program that owns this memory after an access outside it. */
 _Noreturn void zx_memory_trap(ZxMemory *);
+/* Throws the RangeError for C frames that need more than the shadow stack. */
+_Noreturn void zx_memory_stack_error(ZxMemory *);
 
 /* A 64-bit host reserves every address a program can form, so growing
    never moves the array and compiled code needs no check: a load or store
@@ -215,7 +217,7 @@ static inline uint32_t zx_memory_stack_enter(ZxMemory *m, uint32_t bytes) {
   }
   uint32_t frame = (bytes + 15) & ~UINT32_C(15);
   if (m->stack < m->stack_limit || frame > m->stack - m->stack_limit) {
-    zx_error("stack overflow (C frames exceed the shadow stack)");
+    zx_memory_stack_error(m);
   }
   m->stack -= frame;
   zx_memory_check(m, m->stack, bytes);

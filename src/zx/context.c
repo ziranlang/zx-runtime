@@ -1,4 +1,7 @@
-/* sigaction and anonymous mappings, also under a strict -std=c11. */
+/* sigaction, anonymous mappings and stack bounds, also under a strict -std=c11. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
 #endif
@@ -15,7 +18,18 @@
 #if defined(_WIN32)
 #include <windows.h>
 #elif !defined(__EMSCRIPTEN__)
+#include <pthread.h>
 #include <sys/mman.h>
+#ifdef __linux__
+#include <sys/auxv.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
+#endif
+
+/* Stacks grow by touched pages; huge pages would fill them at once. */
+#ifndef MAP_STACK
+#define MAP_STACK 0
 #endif
 #ifdef ZX_MEMORY_GUARDED
 #include <stdatomic.h>
@@ -305,7 +319,7 @@ void zx_context_create(ZxContext *context, size_t size, size_t guard,
   }
 #else
   void *stack = mmap(NULL, size, PROT_READ | PROT_WRITE,
-                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
   if (stack == MAP_FAILED) {
     zx_error("cannot allocate a coroutine stack");
   }
@@ -330,6 +344,43 @@ void zx_context_dispose(ZxContext *context, size_t size) {
   }
 }
 #endif
+
+void zx_context_stack(uintptr_t *low, uintptr_t *high) {
+  *low = *high = 0;
+#if defined(_WIN32)
+  ULONG_PTR bottom = 0, top = 0;
+  GetCurrentThreadStackLimits(&bottom, &top);
+  *low = bottom;
+  *high = top;
+#elif defined(__APPLE__)
+  pthread_t self = pthread_self();
+  *high = (uintptr_t)pthread_get_stackaddr_np(self);
+  *low = *high - pthread_get_stacksize_np(self);
+#elif defined(__linux__)
+  if (getpid() == gettid()) {
+    /* The kernel grows the main stack down to its limit, from the program's name
+       at its top. */
+    struct rlimit limit;
+    uintptr_t top = getauxval(AT_EXECFN);
+    if (top && !getrlimit(RLIMIT_STACK, &limit)) {
+      uintptr_t most = (uintptr_t)64 << 20;
+      *high = top;
+      *low = top - (limit.rlim_cur < most ? (uintptr_t)limit.rlim_cur : most);
+    }
+    return;
+  }
+  pthread_attr_t attributes;
+  if (!pthread_getattr_np(pthread_self(), &attributes)) {
+    void *stack = NULL;
+    size_t size = 0;
+    if (!pthread_attr_getstack(&attributes, &stack, &size)) {
+      *low = (uintptr_t)stack;
+      *high = *low + size;
+    }
+    pthread_attr_destroy(&attributes);
+  }
+#endif
+}
 
 #ifdef ZX_MEMORY_GUARDED
 /*

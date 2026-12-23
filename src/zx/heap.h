@@ -254,7 +254,8 @@ static inline void zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closur
     stack = stack->next;
     start = 0;
   }
-  if (!stack || slots > stack->capacity || r->depth >= 512 || argc < arity) {
+  if (!stack || slots > stack->capacity || r->depth >= ZX_CALL_DEPTH || argc < arity ||
+      !zx_stack_fits(r, frame)) {
     *frame = zx_native_frame(r, closure, args, argc, registers);
     return;
   }

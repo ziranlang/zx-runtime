@@ -208,7 +208,7 @@ static int constructor_kind(int id) {
    running its inlined arithmetic. No call or allocation may occur in a batch. */
 int zx_call_binding(ZxRuntime *r, ZxValue fn, unsigned target, unsigned receiver,
                     unsigned arity) {
-  if (r->depth >= 504 || target >= r->program.function_count ||
+  if (r->depth >= ZX_CALL_DEPTH - 8 || target >= r->program.function_count ||
       !native_function_is(r, fn, call_wrapped_function) || fn.heap->length != 4) {
     return 0;
   }
