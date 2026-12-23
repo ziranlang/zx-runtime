@@ -45,9 +45,8 @@ static int own_items(ZxRuntime *r, ZxValue *value) {
   } else if (value->type == ZX_STRING) {
     *value = iterator_dispatch(r, *value, zx_utf8(r, "String"));
   } else if (table == ZX_BUILTIN_MAP || table == ZX_BUILTIN_SET) {
-    *value = collection_iterator(r, *value,
-                                 table == ZX_BUILTIN_MAP ? CORE_TABLE_ENTRIES
-                                                         : CORE_TABLE_VALUES);
+    *value = collection_iterator(
+        r, *value, table == ZX_BUILTIN_MAP ? CORE_TABLE_ENTRIES : CORE_TABLE_VALUES);
   } else {
     return 0;
   }

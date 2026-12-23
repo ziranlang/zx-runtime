@@ -104,8 +104,7 @@ static int set_parent(ZxRuntime *r, ZxValue obj, ZxValue parent) {
   if (equal(object_prototype(r, obj), parent)) {
     return 1;
   }
-  if (!proxy_object(obj) || !extensible(r, obj) ||
-      parent_is_root(r, obj)) {
+  if (!proxy_object(obj) || !extensible(r, obj) || parent_is_root(r, obj)) {
     return 0;
   }
   for (ZxValue v = parent; proxy_object(v) && !is_exotic(v);

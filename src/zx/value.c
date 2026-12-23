@@ -1667,7 +1667,8 @@ static ZX_RARE int kind_of(ZxRuntime *r, ZxValue value) {
   }
 }
 
-/* The parent that a value itself has; null for none, or nothing when its kind decides. */
+/* The parent that a value itself has; null for none, or nothing when its kind decides.
+ */
 static ZxValue own_parent(ZxRuntime *r, ZxValue value) {
   if (value.type == ZX_OBJECT) {
     return value.heap->builtin == ZX_NULL_PROTOTYPE &&
