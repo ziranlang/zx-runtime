@@ -565,6 +565,12 @@ struct ZxRuntime {
      one onFrame pass, where the module that registered it drains it. ON 1
      adds and 0 removes; returns 0, or -1 when the host cannot watch it. */
   int (*wake)(ZxRuntime *, int descriptor, int on);
+  /* The name of the local time zone at an instant in milliseconds, for a host that
+   * knows more of it than the C library. */
+  ZxValue (*zone_name)(ZxRuntime *, double time);
+  /* Answers the operations of LOCALE on a host whose locale data is not ICU's. */
+  ZxValue (*locale_data)(ZxRuntime *, int operation, const ZxValue *operands,
+                         size_t count);
   ZxValue (*call_service)(ZxRuntime *, ZxValue name, ZxValue request);
   ZxValue (*call_value_service)(ZxRuntime *, ZxValue name, ZxValue request);
   int explicit_services;

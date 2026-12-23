@@ -3322,6 +3322,9 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
                            local.tm_hour,        local.tm_min,     local.tm_sec};
     if (n == 2 && args[1].type != ZX_VOID) {
       if (named(args[1], "zone")) {
+        if (r->zone_name) {
+          return r->zone_name(r, args[0].number * 1000);
+        }
         char zone[64] = {0};
         zone_label(args[0].number * 1000, &local, zone, sizeof zone);
         return zx_utf8(r, zone);

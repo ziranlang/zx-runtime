@@ -2,8 +2,9 @@
  * comparison, boundaries and normalization. LOCALE takes an operation and the
  * array of its operands. Text goes in and comes out as strings; an operand the
  * locale data rejects gives undefined, so each language reports its own error.
- * ICU supplies the data. Resolve its versioned C entry points on Linux as for
- * the local zone names. No mutable locale setting is process-wide. */
+ * ICU supplies the data, or the host through locale_data. Resolve ICU's versioned
+ * C entry points on Linux as for the local zone names. No mutable locale setting is
+ * process-wide. */
 enum {
   LOCALE_HOST,
   LOCALE_TAG,
@@ -1147,8 +1148,9 @@ static inline const char *intl_category(const char *name) {
 #undef INTL_STRINGIFY_
 #else
 static ZxValue locale_builtin(ZxRuntime *r, int operation, ZxValue operands) {
-  (void)operation;
-  (void)operands;
+  if (r->locale_data) {
+    return r->locale_data(r, operation, operands.heap->items, operands.heap->length);
+  }
   property_error(r, "locale data needs ICU 74 or later on Linux");
   return zx_void();
 }

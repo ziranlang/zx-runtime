@@ -959,8 +959,13 @@ int zx_async_step(ZxRuntime *r, size_t limit) {
     /* Drain microtasks between consecutive timer callbacks. */
     if (!async->ready && first_delay(async) &&
         async->delays->deadline <= zx_async_time()) {
-      zx_promise_resolve(r, async->delays->promise, zx_void());
+      /* Take it off first, as its reactions can ask for the next delay. */
+      ZxValue promise = async->delays->promise;
+      ZxRoots roots = {r->roots, &promise, 1};
+      r->roots = &roots;
       drop_first_delay(async);
+      zx_promise_resolve(r, promise, zx_void());
+      r->roots = roots.parent;
       progress = 1;
       limit--;
       continue;

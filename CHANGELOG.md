@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- A host can answer the operations of `LOCALE` and name the local time zone itself (`locale_data`, `zone_name`), as web pages do. After an error in a timer was reported, the next timer due is no longer lost.
 - Images can carry source lines beside the code. Error traces then name the line of every function, in interpreted code.
 - Small values take their memory from a run of free places, and native programs can take it themselves: a new record takes about 6 ns instead of 10, a closure 10 instead of 70.
 - A program can describe an error that nothing catches (`ERROR_TEXT`), so a Python exception in a handler shows its type and message instead of "uncaught object value".
