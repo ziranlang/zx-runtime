@@ -9,14 +9,18 @@ static int error_kind(ZxValue value) {
   return ZX_ERROR_CONSTRUCTOR(id) ? id : 0;
 }
 
+static const char *bare_error(ZxRuntime *, ZxValue);
+
 static ZxValue error_text(ZxRuntime *r, ZxValue error) {
+  const char *class = bare_error(r, error);
   /* Getters and text conversions run guest code. */
   ZxValue live[] = {error, zx_void(), zx_void()};
   ZxRoots roots = {r->roots, live, 3};
   r->roots = &roots;
   live[1] = zx_get(r, error, zx_utf8(r, "name"));
   live[2] = zx_get(r, error, zx_utf8(r, "message"));
-  live[1] = live[1].type == ZX_VOID ? zx_utf8(r, "Error") : zx_text(r, live[1]);
+  live[1] = live[1].type == ZX_VOID ? zx_utf8(r, class ? class : "Error")
+                                    : zx_text(r, live[1]);
   live[2] = live[2].type == ZX_VOID ? zx_utf8(r, "") : zx_text(r, live[2]);
   r->roots = roots.parent;
   ZxValue name = live[1], message = live[2];
@@ -27,13 +31,6 @@ static ZxValue error_text(ZxRuntime *r, ZxValue error) {
     return name;
   }
   return zx_join_strings(r, zx_join_strings(r, name, zx_utf8(r, ": ")), message);
-}
-
-static ZxValue error_string_method(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                   size_t count) {
-  (void)args;
-  (void)count;
-  return error_text(r, fn.heap->items[0]);
 }
 
 static ZxValue error_stack(ZxRuntime *r, ZxValue error) {

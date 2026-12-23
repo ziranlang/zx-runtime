@@ -19,7 +19,6 @@ static ZxValue invoke_with_receiver(ZxRuntime *, ZxValue, ZxValue, const ZxValue
  * when reached through the explicit receiver-call builtin. */
 #ifndef ZX_NO_ASYNC
 #endif
-static void initialize_prototype(ZxRuntime *, int, ZxValue);
 static const char *parent_name(int);
 static int native_function_is(ZxRuntime *, ZxValue, ZxNative);
 static ZxValue property_storage(ZxRuntime *, ZxValue, int);
@@ -193,17 +192,7 @@ static ZxValue record_parent(ZxRuntime *r, ZxValue obj, ZxValue key) {
   if (parent.type != ZX_VOID || obj.heap->builtin == ZX_NULL_PROTOTYPE) {
     return parent;
   }
-  if (instance_kind(obj)) {
-    return parent_search(r, instance_kind(obj), key);
-  }
-  if (image_parents(r)) {
-    return parent_search(r, kind_of(r, obj), key);
-  }
-  if (error_kind(obj)) {
-    return object_prototype(r, obj);
-  }
-  parent = known_prototype(r, PARENT_RECORD);
-  return equal(parent, obj) ? zx_void() : parent;
+  return parent_search(r, kind_of(r, obj), key);
 }
 
 static void put_field(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
@@ -223,9 +212,6 @@ static void put_field(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
 
 static int record_write(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue value,
                         ZxValue receiver) {
-  if (named(key, "__proto__") && !image_parents(r)) {
-    intrinsic_prototype(r, PARENT_RECORD);
-  }
   for (ZxValue v = target; proxy_object(v);) {
     if (is_exotic(v)) {
       ZxValue args[] = {v, key, value, receiver};
@@ -321,9 +307,6 @@ static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rece
       }
       return v.heap->items[index];
     }
-    if (named(key, "__proto__") && !image_parents(r)) {
-      intrinsic_prototype(r, PARENT_RECORD);
-    }
     ZxValue parent = record_parent(r, v, key);
     if (is_exotic(parent)) {
       ZxValue args[] = {parent, key, receiver};
@@ -379,8 +362,8 @@ static ZxValue primitive_from_methods(ZxRuntime *r, ZxValue value, int prefer_st
       }
     }
   }
-  if (!registered) {
-    ZxValue text = array_text(r, value);
+  if (!registered || bare_error(r, value)) {
+    ZxValue text = registered ? error_text(r, value) : array_text(r, value);
     r->roots = roots.parent;
     return text;
   }
@@ -495,13 +478,7 @@ static ZxValue array_parent(ZxRuntime *r, ZxValue array, ZxValue key) {
   if (custom.type != ZX_VOID) {
     return custom;
   }
-  if (image_parents(r)) {
-    return parent_search(r, PARENT_LIST, key);
-  }
-  ZxValue parent = known_prototype(r, PARENT_LIST);
-  return parent.type == ZX_ARRAY && !equal(parent, array)
-             ? parent
-             : known_prototype(r, PARENT_RECORD);
+  return parent_search(r, PARENT_LIST, key);
 }
 
 /* The name of an index, in the caller's frame. Only for searches: they keep no key. */

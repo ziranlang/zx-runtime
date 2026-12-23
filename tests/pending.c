@@ -132,7 +132,7 @@ static void natives(ZxRuntime *r) {
   error = keep(r, zx_call(r, zx_builtin(r, ZX_BUILTIN_ERROR), NULL, 0));
   zx_set(r, error, names[0], texts[0]);
   zx_set(r, error, names[1], texts[1]);
-  assert(is(r, method(r, error, "toString", NULL, 0), "Name!: message!"));
+  assert(is(r, zx_text(r, error), "Name!: message!"));
 
   ZxValue items[] = {guest(r, zx_number(1)), guest(r, zx_number(2))};
   ZxValue make_view[] = {zx_number(ZX_TA_F64), zx_number(ZX_TA_NEW),

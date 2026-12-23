@@ -306,18 +306,12 @@ static ZxValue view_member(ZxRuntime *r, ZxValue value, ZxValue key) {
     method_register(r, CORE_VIEW + CORE_ARRAY_VALUES - CORE_ARRAY, values, 0,
                     zx_void());
   }
-  if (!image_parents(r) &&
-      (value.heap->items[1].type != ZX_VOID || named(key, "constructor") ||
-       known_prototype(r, PARENT_VIEW).type != ZX_VOID)) {
-    return buffer_get_as(r, value, key, value);
-  }
   ZxValue fields = property_storage(r, value, 0);
   if (own_field(r, fields, key)) {
     return read_record_as(r, fields, key, value);
   }
   int kind = PARENT_VIEWS + as_view(value)->kind;
-  if (image_parents(r) &&
-      (value.heap->items[1].type != ZX_VOID || image_parent(r, kind))) {
+  if (value.heap->items[1].type != ZX_VOID || image_parent(r, kind)) {
     ZxValue parent = value.heap->items[1];
     parent = parent.type == ZX_VOID ? parent_search(r, kind, key) : parent;
     ZxValue params[] = {parent, key, value};
@@ -329,8 +323,7 @@ static ZxValue view_member(ZxRuntime *r, ZxValue value, ZxValue key) {
   if (entry && (entry->core < CORE_VIEW_BASE64 || as_view(value)->kind == ZX_TA_U8)) {
     return sequence_member(r, CORE_VIEW / CORE_KIND, zx_void(), key);
   }
-  ZxValue root = image_parents(r) ? zx_void() : known_prototype(r, PARENT_RECORD);
-  return root.type == ZX_OBJECT ? read_record_as(r, root, key, value) : zx_void();
+  return zx_void();
 }
 
 /* Whether something can have replaced the intrinsic method NAME for this view. */

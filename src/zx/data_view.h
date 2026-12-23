@@ -93,11 +93,6 @@ static ZxValue new_data_view(ZxRuntime *r, const ZxValue *args, size_t count,
     numeric_range_error(r, "invalid DataView length");
   }
   ZxValue proto = numeric_prototype(r, new_target, ZX_TA_DATA_VIEW);
-  /* Resolve the default prototype once in the creating realm. Store the
-   * object, not its methods, so later property and prototype edits stay live. */
-  if (proto.type == ZX_VOID) {
-    proto = stored_parent(r, PARENT_VIEWS + ZX_TA_DATA_VIEW);
-  }
   if (buffer->detached) {
     property_error(r, "detached DataView buffer");
   }

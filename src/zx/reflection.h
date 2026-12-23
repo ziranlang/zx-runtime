@@ -3,15 +3,6 @@
 static ZxValue empty_function(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue standalone_function(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
-static ZxValue abstract_typed_array(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                    size_t n) {
-  (void)fn;
-  (void)args;
-  (void)n;
-  property_error(r, "TypedArray is an abstract constructor");
-  return zx_void();
-}
-
 static ZxValue construct_numeric(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                                  size_t n) {
   int kind = (int)fn.heap->items[0].number;
@@ -140,8 +131,6 @@ static ZxValue property_storage(ZxRuntime *r, ZxValue target, int create) {
     ZxValue *fields = target.heap->items;
     if (fields->type == ZX_VOID && create) {
       *fields = zx_object(r, NULL, NULL, 0);
-      object_info(r, *fields)->prototype =
-          image_parents(r) ? zx_void() : object_prototype(r, target);
     }
     return *fields;
   }
@@ -602,8 +591,6 @@ static ZxValue object_member(ZxRuntime *r, ZxValue obj, ZxValue key) {
   return named(key, "constructor") ? zx_builtin(r, ZX_BUILTIN_OBJECT) : zx_void();
 }
 
-static ZxValue dynamic_function_constructor(ZxRuntime *, ZxValue, const ZxValue *,
-                                            size_t);
 #include "exotic.h"
 
 /* GetFunctionRealm follows bound targets only when the prototype is not an
@@ -644,9 +631,8 @@ static int is_constructor(ZxRuntime *r, ZxValue fn) {
     return 0;
   }
   ZxNative entry = r->natives[fn.heap->function].function;
-  return entry == construct_numeric || entry == abstract_typed_array ||
-         entry == empty_function || entry == standalone_function ||
-         entry == dynamic_function_constructor || entry == r->function_constructor ||
+  return entry == construct_numeric || entry == empty_function ||
+         entry == standalone_function || entry == r->function_constructor ||
          entry == shadow_constructor ||
          (r->host_constructor && r->host_constructor(entry));
 }
@@ -1141,75 +1127,7 @@ static ZxValue standalone_function(ZxRuntime *r, ZxValue fn, const ZxValue *args
 }
 
 #ifndef ZX_NO_ASYNC
-static ZxValue empty_async_function(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                    size_t n) {
-  (void)fn;
-  (void)args;
-  (void)n;
-  return zx_promise_resolve(r, zx_promise_new(r), zx_void());
-}
-
 #endif
-
-/* Indirect access (including through a Proxy) must see the constructor
- * on the correct prototype even when there is no compiled source call. */
-static ZxValue dynamic_function_constructor(ZxRuntime *r, ZxValue fn,
-                                            const ZxValue *args, size_t n) {
-  if (!named(fn.heap->items[1], "AsyncFunction")) {
-    property_error(r, "Generator source must be known at compile time");
-  }
-#ifdef ZX_NO_ASYNC
-  (void)args;
-  (void)n;
-  property_error(r, "async functions are unavailable");
-  return zx_void();
-#else
-  if (n > 1 || (n && !named(args[0], ""))) {
-    property_error(r, "AsyncFunction source must be known at compile time");
-  }
-  ZxValue created = zx_native_closure(r, empty_async_function, NULL, 0);
-  ZxValue fields = function_fields(r, created, 1);
-  object_info(r, fields)->prototype = fn.heap->items[0];
-  builtin_field(r, fields, "name", zx_utf8(r, "anonymous"), PROP_CONFIG);
-  builtin_field(r, fields, "length", zx_number(0), PROP_CONFIG);
-  return created;
-#endif
-}
-
-static ZxValue prototype_accessor(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                  size_t n) {
-  (void)fn;
-  (void)args;
-  (void)n;
-  property_error(r, "missing prototype accessor receiver");
-  return zx_void();
-}
-
-static ZxValue access_prototype(ZxRuntime *r, ZxValue fn, ZxValue target,
-                                const ZxValue *args, size_t n) {
-  if (target.type == ZX_VOID || target.type == ZX_NULL) {
-    property_error(r, "invalid prototype accessor receiver");
-  }
-  if (!zx_truth(fn.heap->items[0])) {
-    return is_exotic(target) ? exotic_operation(r, ZX_OPERATION_PARENT, &target, 1)
-                             : object_prototype(r, target);
-  }
-  if (proxy_object(target) && n && (args[0].type == ZX_NULL || proxy_object(args[0]))) {
-    ZxValue pair[] = {target, args[0]};
-    reflection_builtin(r, ZX_BUILTIN_OBJECT_SET_PROTOTYPE, pair, 2);
-  }
-  return zx_void();
-}
-
-static ZxValue prototype_method(ZxRuntime *r, int setter) {
-  ZxValue mode = zx_boolean(setter);
-  ZxValue fn = zx_native_closure(r, prototype_accessor, &mode, 1);
-  ZxValue fields = function_fields(r, fn, 1);
-  builtin_field(r, fields, "name",
-                zx_utf8(r, setter ? "set __proto__" : "get __proto__"), PROP_CONFIG);
-  builtin_field(r, fields, "length", zx_number(setter), PROP_CONFIG);
-  return fn;
-}
 
 /* Remembers where the parent holds the method, so that a call finds it there. */
 static void method_place(ZxRuntime *r, ZxValue parent, ZxMethodEntry *entry) {
@@ -1260,15 +1178,6 @@ static void method_field(ZxRuntime *r, ZxValue proto, ZxMethodEntry *entry) {
   }
 }
 
-static void methods_publish(ZxRuntime *r, int owner, ZxValue proto) {
-  for (size_t i = 0; i < r->method_capacity; i++) {
-    ZxMethodEntry *entry = &r->methods[i];
-    if (entry->name.type == ZX_STRING && method_owner(entry->core) == owner) {
-      method_field(r, proto, entry);
-    }
-  }
-}
-
 static void method_publish(ZxRuntime *r, ZxMethodEntry *entry) {
   int kind = method_owner(entry->core);
   ZxValue proto = known_prototype(r, kind);
@@ -1278,18 +1187,6 @@ static void method_publish(ZxRuntime *r, ZxMethodEntry *entry) {
   if (proto.type == ZX_OBJECT) {
     method_field(r, proto, entry);
   }
-}
-
-/* The prototype of a list: its methods and its iterator, which every list has, also
- * where no code names VALUES. */
-static void list_methods(ZxRuntime *r, unsigned values, ZxValue proto) {
-  ZxValue key = zx_utf8(r, "values"), iterator = well_known_key(r, "iterator");
-  if (!method_find(r, (int)(values / CORE_KIND), key)) {
-    method_register(r, values, key, 0, zx_void());
-  }
-  methods_publish(r, method_owner(values), proto);
-  put_field(r, proto, iterator, raw_field(r, proto, key));
-  save_state(r, proto, iterator, (PropertyState){.flags = PROP_WRITE | PROP_CONFIG});
 }
 
 static void kind_function(ZxRuntime *r, ZxValue out, const char *name, ZxValue fn) {
@@ -1367,193 +1264,5 @@ static void kind_functions(ZxRuntime *r, int kind, ZxValue out) {
       empty.heap->function_properties = empty.heap->items;
       kind_function(r, out, "compile", empty);
     }
-  }
-}
-
-static void initialize_prototype(ZxRuntime *r, int kind, ZxValue proto) {
-  const int method = PROP_WRITE | PROP_CONFIG;
-  if (proto.type == ZX_ARRAY) {
-    ZxValue fields = array_fields(r, proto, 1);
-    builtin_field(r, fields, "constructor", zx_builtin(r, ZX_BUILTIN_ARRAY), method);
-    list_methods(r, CORE_ARRAY_VALUES, fields);
-    return;
-  }
-  if (kind == PARENT_FUNCTION) {
-    ZxValue members = function_fields(r, proto, 1);
-    object_info(r, members)->prototype = intrinsic_prototype(r, PARENT_RECORD);
-    builtin_field(r, members, "length", zx_number(0), PROP_CONFIG);
-    builtin_field(r, members, "name", zx_utf8(r, ""), PROP_CONFIG);
-    /* Restricted properties are inherited accessors. Membership checks must
-     * not invoke their getter, while both reads and writes call the thrower. */
-    ZxValue deny = zx_native_closure(r, restricted_function_property, NULL, 0);
-    const char *const restricted[] = {"caller", "arguments"};
-    for (size_t i = 0; i < sizeof restricted / sizeof *restricted; i++) {
-      ZxValue key = zx_utf8(r, restricted[i]);
-      put_field(r, members, key, zx_void());
-      save_state(r, members, key,
-                 (PropertyState){PROP_CONFIG | PROP_ACCESSOR, deny, deny});
-    }
-    ZxValue document = r->builtins[ZX_BUILTIN_DOCUMENT];
-    if (r->function_constructor && document.type == ZX_FUNCTION &&
-        document.heap->builtin == ZX_HEAP_NATIVE) {
-      /* Accessing a shared function method must not allocate a DOM or run
-       * user-defined accessors during window initialization. */
-      ZxValue ctor = zx_native_closure(r, r->function_constructor, &document, 1);
-      ZxValue fields = function_fields(r, ctor, 1);
-      builtin_field(r, fields, "length", zx_number(1), PROP_CONFIG);
-      builtin_field(r, fields, "name", zx_utf8(r, "Function"), PROP_CONFIG);
-      builtin_field(r, fields, "prototype", proto, 0);
-      builtin_field(r, members, "constructor", ctor, method);
-    } else {
-      ZxValue fields = zx_object(r, NULL, NULL, 0);
-      builtin_field(r, fields, "length", zx_number(1), PROP_CONFIG);
-      builtin_field(r, fields, "name", zx_utf8(r, "Function"), PROP_CONFIG);
-      builtin_field(r, fields, "prototype", proto, 0);
-      ZxValue captures[] = {fields, intrinsic_prototype(r, PARENT_RECORD),
-                            r->prototypes};
-      ZxValue ctor = zx_native_closure(r, standalone_function, captures, 3);
-      ctor.heap->function_properties = ctor.heap->items;
-      builtin_field(r, members, "constructor", ctor, method);
-    }
-    proto.heap->items[0] = raw_field(r, members, zx_utf8(r, "constructor"));
-    ZxValue key = well_known_key(r, "hasInstance");
-    ZxValue check = zx_native_closure(r, function_has_instance, NULL, 0);
-    ZxValue fields = function_fields(r, check, 1);
-    builtin_field(r, fields, "name", zx_utf8(r, "[Symbol.hasInstance]"), PROP_CONFIG);
-    builtin_field(r, fields, "length", zx_number(1), PROP_CONFIG);
-    put_field(r, members, key, check);
-    save_state(r, members, key, (PropertyState){0});
-    return;
-  }
-  if (proto.type != ZX_OBJECT) {
-    return;
-  }
-  int generator =
-      kind == PARENT_GENERATOR_FUNCTION || kind == PARENT_ASYNC_GENERATOR_FUNCTION;
-  if (generator || kind == PARENT_ASYNC_FUNCTION) {
-    ZxValue parent = intrinsic_prototype(r, PARENT_FUNCTION);
-    object_info(r, proto)->prototype = parent;
-    ZxValue name = zx_utf8(r, parent_name(kind)), captures[] = {proto, name};
-    ZxValue ctor = zx_native_closure(r, dynamic_function_constructor, captures, 2);
-    ZxValue fields = function_fields(r, ctor, 1);
-    object_info(r, fields)->prototype = parent.heap->items[0];
-    builtin_field(r, fields, "name", name, PROP_CONFIG);
-    builtin_field(r, fields, "length", zx_number(1), PROP_CONFIG);
-    builtin_field(r, fields, "prototype", proto, 0);
-    builtin_field(r, proto, "constructor", ctor, PROP_CONFIG);
-  }
-  if (initialize_iterator_prototype(r, kind, proto)) {
-    return;
-  }
-  if (generator) {
-    ZxValue instance = intrinsic_prototype(r, kind == PARENT_GENERATOR_FUNCTION
-                                                  ? PARENT_GENERATOR
-                                                  : PARENT_ASYNC_GENERATOR);
-    builtin_field(r, proto, "prototype", instance, PROP_CONFIG);
-    builtin_field(r, instance, "constructor", proto, PROP_CONFIG);
-  } else if (kind == PARENT_GENERATOR || kind == PARENT_ASYNC_GENERATOR) {
-    object_info(r, proto)->prototype = intrinsic_prototype(
-        r, kind == PARENT_GENERATOR ? PARENT_ITERATOR : PARENT_ASYNC_ITERATOR);
-  }
-  if (generator || kind == PARENT_ASYNC_FUNCTION || kind == PARENT_GENERATOR ||
-      kind == PARENT_ASYNC_GENERATOR) {
-    ZxValue tag = well_known_key(r, "toStringTag");
-    put_field(r, proto, tag, zx_utf8(r, parent_name(kind)));
-    save_state(r, proto, tag, (PropertyState){.flags = PROP_CONFIG});
-    return;
-  }
-  for (size_t i = 0; i < sizeof constructors / sizeof *constructors; i++) {
-    if (constructors[i].kind == kind) {
-      builtin_field(r, proto, "constructor", zx_builtin(r, constructors[i].id), method);
-      break;
-    }
-  }
-  if (kind == PARENT_VIEW) {
-    ZxValue ctor = zx_native_closure(r, abstract_typed_array, NULL, 0);
-    ZxValue fields = function_fields(r, ctor, 1);
-    builtin_field(r, fields, "name", zx_utf8(r, parent_name(kind)), PROP_CONFIG);
-    builtin_field(r, fields, "length", zx_number(0), PROP_CONFIG);
-    builtin_field(r, fields, "prototype", proto, 0);
-    builtin_field(r, proto, "constructor", ctor, method);
-    define_species(r, fields);
-    initialize_typed_array_getters(r, proto);
-    list_methods(r, CORE_VIEW + CORE_ARRAY_VALUES - CORE_ARRAY, proto);
-    builtin_field(r, fields, "from",
-                  view_static(r, typed_static, zx_number(ZX_TA_FROM), "from", 1),
-                  method);
-    builtin_field(r, fields, "of",
-                  view_static(r, typed_static, zx_number(ZX_TA_OF), "of", 0), method);
-    return;
-  }
-  if (kind > PARENT_VIEWS && kind < PARENT_ERRORS) {
-    int i = kind - PARENT_VIEWS;
-    ZxValue format = zx_number(i);
-    ZxValue ctor = zx_native_closure(r, construct_numeric, &format, 1);
-    builtin_field(r, proto, "constructor", ctor, method);
-    ZxValue fields = function_fields(r, ctor, 1);
-    builtin_field(r, fields, "prototype", proto, 0);
-    builtin_field(r, fields, "name", zx_utf8(r, parent_name(kind)), PROP_CONFIG);
-    if (zx_buffer_kind(i)) {
-      define_species(r, fields);
-    }
-    int typed = !zx_buffer_or_data_view(i);
-    builtin_field(r, fields, "length", zx_number(typed ? 3 : 1), PROP_CONFIG);
-    if (typed) {
-      ZxValue parent = intrinsic_prototype(r, PARENT_VIEW);
-      object_info(r, proto)->prototype = parent;
-      object_info(r, fields)->prototype = read_field(r, parent, "constructor");
-      ZxValue width = zx_number(zx_typed_bytes(i));
-      builtin_field(r, fields, "BYTES_PER_ELEMENT", width, 0);
-      builtin_field(r, proto, "BYTES_PER_ELEMENT", width, 0);
-      if (i == ZX_TA_U8) {
-        methods_publish(r, kind, proto);
-        builtin_field(
-            r, fields, "fromBase64",
-            view_static(r, typed_byte_decoder, zx_boolean(0), "fromBase64", 1), method);
-        builtin_field(r, fields, "fromHex",
-                      view_static(r, typed_byte_decoder, zx_boolean(1), "fromHex", 1),
-                      method);
-      }
-    } else {
-      ZxValue tag = well_known_key(r, "toStringTag");
-      put_field(r, proto, tag, zx_utf8(r, parent_name(kind)));
-      save_state(r, proto, tag, (PropertyState){.flags = PROP_CONFIG});
-      initialize_buffer_prototype(r, proto, i);
-    }
-    return;
-  }
-  if (kind >= PARENT_TABLES && kind < PARENT_VIEWS) {
-    table_methods(r, proto, ZX_BUILTIN_MAP + kind - PARENT_TABLES);
-    ZxValue tag = well_known_key(r, "toStringTag");
-    put_field(r, proto, tag, zx_utf8(r, parent_name(kind)));
-    save_state(r, proto, tag, (PropertyState){.flags = PROP_CONFIG});
-    return;
-  }
-  if (kind == PARENT_ERRORS) {
-    builtin_field(r, proto, "toString",
-                  zx_native_closure(r, error_string_method, &proto, 1), method);
-    ZxValue stack = zx_utf8(r, "stack");
-    put_field(r, proto, stack, zx_void());
-    save_state(
-        r, proto, stack,
-        (PropertyState){.flags = PROP_CONFIG | PROP_ACCESSOR,
-                        .get = zx_native_closure(r, error_stack_getter, NULL, 0)});
-  } else if (kind == PARENT_RECORD) {
-    object_info(r, proto)->prototype = zx_null();
-    ZxValue key = zx_utf8(r, "__proto__");
-    put_field(r, proto, key, zx_void());
-    save_state(r, proto, key,
-               (PropertyState){PROP_CONFIG | PROP_ACCESSOR, prototype_method(r, 0),
-                               prototype_method(r, 1)});
-  } else if (kind == PARENT_NUMBER || kind == PARENT_TEXT) {
-    int number = kind == PARENT_NUMBER;
-    ZxValue primitive = number ? zx_number(0) : zx_utf8(r, "");
-    object_info(r, proto)->boxed = primitive;
-    if (!number) {
-      builtin_field(r, proto, "length", zx_number(0), 0);
-    }
-    methods_publish(r, kind, proto);
-  } else if (kind == PARENT_BOOLEAN) {
-    object_info(r, proto)->boxed = zx_boolean(0);
   }
 }

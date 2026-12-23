@@ -28,7 +28,7 @@ static ZxValue iterator_direct(ZxRuntime *r, ZxValue source) {
   r->roots = &roots;
   ZxValue record[] = {source, read_field(r, source, "next")};
   const ObjectIndex *info = source.type == ZX_OBJECT ? source.heap->data : NULL;
-  if (record[1].type == ZX_VOID && info && info->iterator_state && image_parents(r) &&
+  if (record[1].type == ZX_VOID && info && info->iterator_state &&
       !image_parent(r, PARENT_ITERATORS + info->iterator_kind)) {
     ZxValue kind = zx_number(info->iterator_kind);
     record[1] = zx_native_closure(r, iterator_call, &kind, 1);
@@ -37,13 +37,17 @@ static ZxValue iterator_direct(ZxRuntime *r, ZxValue source) {
   return zx_array(r, record, 2);
 }
 
+static ZxValue string_iterator_next(ZxRuntime *, ZxValue, const ZxValue *, size_t);
+
 /* Replaces a list, text or table by an iterator over what it holds. */
 static int own_items(ZxRuntime *r, ZxValue *value) {
   int table = zx_collection_kind(*value);
   if (value->type == ZX_ARRAY) {
     *value = array_iterator(r, CORE_ARRAY_VALUES, *value);
   } else if (value->type == ZX_STRING) {
-    *value = iterator_dispatch(r, *value, zx_utf8(r, "String"));
+    ZxValue state[] = {*value, zx_number(0)};
+    *value = iterator_object(r, ITER_STRING,
+                             zx_native_closure(r, string_iterator_next, state, 2));
   } else if (table == ZX_BUILTIN_MAP || table == ZX_BUILTIN_SET) {
     *value = collection_iterator(
         r, *value, table == ZX_BUILTIN_MAP ? CORE_TABLE_ENTRIES : CORE_TABLE_VALUES);
@@ -60,7 +64,7 @@ static ZxValue iterator_open(ZxRuntime *r, ZxValue value, int require_iterable) 
   ZxRoots roots = {r->roots, &value, 1};
   r->roots = &roots;
   ZxValue open = zx_get(r, value, well_known_key(r, "iterator"));
-  if (open.type == ZX_VOID && image_parents(r) && !image_parent(r, kind_of(r, value)) &&
+  if (open.type == ZX_VOID && !image_parent(r, kind_of(r, value)) &&
       own_items(r, &value)) {
     /* Without a parent no name says how to walk the value, so it gives its items. */
   } else if (require_iterable || (open.type != ZX_VOID && open.type != ZX_NULL)) {
@@ -129,7 +133,6 @@ static const char *const iterator_tags[] = {[ITER_ARRAY] = "Array Iterator",
 static ZxValue iterator_object(ZxRuntime *r, enum IteratorKind kind, ZxValue state) {
   ZxValue object = zx_object(r, NULL, NULL, 0);
   ObjectIndex *info = object_info(r, object);
-  info->prototype = stored_parent(r, PARENT_ITERATORS + kind);
   info->iterator_kind = kind;
   info->iterator_state = state.heap;
   return object;
@@ -176,24 +179,6 @@ static ZxValue iterator_dispatch(ZxRuntime *r, ZxValue source, ZxValue name) {
       property_error(r, "incompatible iterator receiver");
     }
     return source;
-  }
-  if (named(name, "iterator") || named(name, "asyncIterator")) {
-    return source;
-  }
-  if (named(name, "String")) {
-    if (source.type == ZX_VOID || source.type == ZX_NULL) {
-      property_error(r, "missing string iterator receiver");
-    }
-    ZxValue state[] = {zx_text(r, source), zx_number(0)};
-    return iterator_object(r, ITER_STRING,
-                           zx_native_closure(r, string_iterator_next, state, 2));
-  }
-  if (named(name, "Map") || named(name, "Set")) {
-    int map = named(name, "Map");
-    if (zx_collection_kind(source) != (map ? ZX_BUILTIN_MAP : ZX_BUILTIN_SET)) {
-      property_error(r, "incompatible collection iterator receiver");
-    }
-    return collection_iterator(r, source, map ? CORE_TABLE_ENTRIES : CORE_TABLE_VALUES);
   }
   /* The number is the kind of the iterator whose next is called, even if guest
    * code has since changed the prototype. */
@@ -296,38 +281,4 @@ static ZxValue iterator_function_of(ZxRuntime *r, int kind, int open) {
   ZxValue operation =
       zx_number(open ? PARENT_ITERATORS - kind : kind - PARENT_ITERATORS);
   return iterator_function(r, iterator_call, operation, open ? "open" : "next", 0);
-}
-
-static void iterator_symbol(ZxRuntime *r, ZxValue proto, const char *key,
-                            const char *operation) {
-  char label[48];
-  snprintf(label, sizeof label, "[Symbol.%s]", key);
-  ZxValue property = well_known_key(r, key);
-  put_field(r, proto, property,
-            iterator_function(r, iterator_call, zx_utf8(r, operation), label, 0));
-  save_state(r, proto, property, (PropertyState){.flags = PROP_WRITE | PROP_CONFIG});
-}
-
-static int initialize_iterator_prototype(ZxRuntime *r, int kind, ZxValue proto) {
-  if (kind == PARENT_ITERATOR || kind == PARENT_ASYNC_ITERATOR) {
-    const char *key = kind == PARENT_ITERATOR ? "iterator" : "asyncIterator";
-    iterator_symbol(r, proto, key, key);
-    return 1;
-  }
-  if (kind == PARENT_TEXT || kind == PARENT_TABLES || kind == PARENT_TABLES + 1) {
-    iterator_symbol(r, proto, "iterator", parent_name(kind));
-    return 0;
-  }
-  int iterator = kind - PARENT_ITERATORS;
-  if (iterator >= ITER_ARRAY && iterator <= ITER_SET) {
-    object_info(r, proto)->prototype = intrinsic_prototype(r, PARENT_ITERATOR);
-    ZxValue key = well_known_key(r, "toStringTag");
-    put_field(r, proto, key, zx_utf8(r, iterator_tags[iterator]));
-    save_state(r, proto, key, (PropertyState){.flags = PROP_CONFIG});
-    builtin_field(r, proto, "next",
-                  iterator_function(r, iterator_call, zx_number(iterator), "next", 0),
-                  PROP_WRITE | PROP_CONFIG);
-    return 1;
-  }
-  return 0;
 }

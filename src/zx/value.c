@@ -1237,16 +1237,6 @@ static ZxValue function_get_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rec
   return proxy_object(v) ? zx_get(r, v, key) : zx_void();
 }
 
-/* Materialize the shared intrinsic on first access, even when a method is
- * read before Array.prototype itself. Deleted methods stay deleted. */
-static void ensure_array_member(ZxRuntime *r, ZxValue key) {
-  if (!image_parents(r) && known_prototype(r, PARENT_LIST).type == ZX_VOID &&
-      (method_find(r, CORE_ARRAY / CORE_KIND, key) || named(key, "constructor") ||
-       (zx_is_symbol(key) && equal(key, well_known_key(r, "iterator"))))) {
-    intrinsic_prototype(r, PARENT_LIST);
-  }
-}
-
 static ZxValue array_get_as(ZxRuntime *r, ZxValue array, ZxValue key,
                             ZxValue receiver) {
   size_t index;
@@ -1259,7 +1249,6 @@ static ZxValue array_get_as(ZxRuntime *r, ZxValue array, ZxValue key,
   if (named(key, "length")) {
     return zx_number(array_length(r, array));
   }
-  ensure_array_member(r, key);
   while (array.type == ZX_ARRAY) {
     ZxValue fields = array_fields(r, array, 0);
     if (own_field(r, fields, key)) {
@@ -1339,12 +1328,6 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
   if (v.type == ZX_BOOLEAN || v.type == ZX_STRING || v.type == ZX_NUMBER) {
     return parent_get(r, v, property_key(r, key));
   }
-  if (zx_is_promise(v) && !image_parents(r)) {
-    ZxValue fields = v.heap->items[0];
-    ZxValue proto = fields.type == ZX_OBJECT ? fields : object_prototype(r, v);
-    return proto.type == ZX_OBJECT ? read_record_as(r, proto, property_key(r, key), v)
-                                   : zx_void();
-  }
   if (v.type == ZX_USERDATA) {
     if (key.type == ZX_STRING && zx_collection_kind(v) &&
         v.heap->items[1].type == ZX_OBJECT && v.heap->items[2].type == ZX_VOID) {
@@ -1357,12 +1340,6 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
     if (key.type == ZX_NUMBER && typed_number_element(v, key, &element, false)) {
       return element;
     }
-    if (buffer_or_data_view(v) && !image_parents(r)) {
-      return buffer_get_as(r, v, property_key(r, key), v);
-    }
-    if (typed_array_object(v) && !image_parents(r)) {
-      return zx_userdata_get(r, v, property_key(r, key));
-    }
     /* Collection indexes are ordinary property names, just as in zx_set. */
     if (key.type == ZX_NUMBER && zx_collection_kind(v)) {
       key = property_key(r, key);
@@ -1371,24 +1348,14 @@ ZxValue zx_get(ZxRuntime *r, ZxValue v, ZxValue key) {
     if (own_field(r, fields, key)) {
       return read_record_as(r, fields, key, v);
     }
-    ZxValue proto = v.heap->items[1];
-    if (image_parents(r)) {
-      key = property_key(r, key);
-      proto = value_parent(r, v, key);
-      if (proxy_object(proto) && zx_has(r, proto, key)) {
-        return parent_get(r, v, key);
-      }
-      return zx_is_symbol(v) || big_data(v) || zx_is_promise(v)
-                 ? zx_void()
-                 : zx_userdata_get(r, v, key);
+    key = property_key(r, key);
+    ZxValue parent = value_parent(r, v, key);
+    if (proxy_object(parent) && zx_has(r, parent, key)) {
+      return parent_get(r, v, key);
     }
-    if (zx_is_symbol(v) || big_data(v)) {
-      return parent_get(r, v, property_key(r, key));
-    }
-    if (proto.type == ZX_OBJECT && zx_has(r, proto, key)) {
-      return read_record_as(r, proto, key, v);
-    }
-    return zx_userdata_get(r, v, key);
+    return zx_is_symbol(v) || big_data(v) || zx_is_promise(v)
+               ? zx_void()
+               : zx_userdata_get(r, v, key);
   }
   property_error(r, "property access requires an object");
 }
@@ -1587,7 +1554,6 @@ int zx_has(ZxRuntime *r, ZxValue v, ZxValue key) {
       ZxValue parent = array_parent(r, v, key);
       return proxy_object(parent) && zx_has(r, parent, key);
     }
-    ensure_array_member(r, key);
     if (own_field(r, array_fields(r, v, 0), key)) {
       return 1;
     }
@@ -1768,32 +1734,7 @@ static const char *parent_name(int kind) {
 /* Intrinsics belong to a runtime. GetPrototypeOf and constructor.prototype
  * must share identities, including when a constructor is read repeatedly. */
 static ZxValue intrinsic_prototype(ZxRuntime *r, int kind) {
-  if (image_parents(r)) {
-    return image_parent(r, kind) ? parent_make(r, kind) : zx_null();
-  }
-  ZxValue prototype = *parent_slot(r, kind);
-  if (prototype.type == ZX_VOID) {
-    ZxValue ctor = zx_void();
-    prototype = kind == PARENT_FUNCTION
-                    ? zx_native_closure(r, function_prototype_call, &ctor, 1)
-                : kind == PARENT_LIST ? zx_array(r, NULL, 0)
-                                      : zx_object(r, NULL, NULL, 0);
-    if (kind >= PARENT_ERRORS) {
-      error_field(r, prototype, "name", zx_utf8(r, parent_name(kind)));
-      error_field(r, prototype, "message", zx_utf8(r, ""));
-      if (kind > PARENT_ERRORS) {
-        object_info(r, prototype)->prototype = intrinsic_prototype(r, PARENT_ERRORS);
-      }
-    }
-    r->prototypes.heap->items[kind] = prototype;
-    r->texts.methods = 0;
-    if (kind == PARENT_RECORD) {
-      object_info(r, prototype)->shared = 1;
-      r->parent_changes++;
-    }
-    initialize_prototype(r, kind, prototype);
-  }
-  return prototype;
+  return image_parent(r, kind) ? parent_make(r, kind) : zx_null();
 }
 
 /* The parent with this name. Names other than those of the kinds have an empty one. */
@@ -1885,9 +1826,6 @@ static ZxValue own_parent(ZxRuntime *r, ZxValue value) {
 
 /* Where a search for KEY goes on after VALUE. */
 static ZxValue value_parent(ZxRuntime *r, ZxValue value, ZxValue key) {
-  if (!image_parents(r)) {
-    return object_prototype(r, value);
-  }
   ZxValue parent = own_parent(r, value);
   return parent.type == ZX_VOID ? parent_search(r, kind_of(r, value), key) : parent;
 }
@@ -1900,45 +1838,14 @@ static ZxValue object_prototype(ZxRuntime *r, ZxValue value) {
   if (own.type != ZX_VOID) {
     return own;
   }
-  if (image_parents(r)) {
-    /* The initializer of what a constructor makes can give the constructor a parent. */
-    int made = value.type == ZX_FUNCTION ? constructor_kind(value.heap->builtin) : 0;
-    ZxImageParent *parent = image_parent(r, made);
-    if (parent && !parent->making) {
-      parent_make(r, made);
-      own = own_parent(r, value);
-    }
-    return own.type != ZX_VOID ? own : intrinsic_prototype(r, kind_of(r, value));
+  /* The initializer of what a constructor makes can give the constructor a parent. */
+  int made = value.type == ZX_FUNCTION ? constructor_kind(value.heap->builtin) : 0;
+  ZxImageParent *parent = image_parent(r, made);
+  if (parent && !parent->making) {
+    parent_make(r, made);
+    own = own_parent(r, value);
   }
-  if (value.type == ZX_FUNCTION && async_function(r, value)) {
-    return intrinsic_prototype(r, PARENT_ASYNC_FUNCTION);
-  }
-  if (value.type == ZX_FUNCTION && ZX_ERROR_CONSTRUCTOR(value.heap->builtin) &&
-      value.heap->builtin != ZX_BUILTIN_ERROR) {
-    return zx_builtin(r, ZX_BUILTIN_ERROR);
-  }
-  if (value.type == ZX_ARRAY && equal(value, known_prototype(r, PARENT_LIST))) {
-    return intrinsic_prototype(r, PARENT_RECORD);
-  }
-  if (value.type == ZX_OBJECT && instance_kind(value)) {
-    return parent_make(r, instance_kind(value));
-  }
-  if (error_kind(value)) {
-    return intrinsic_prototype(r, PARENT_ERRORS + error_kind(value) - ZX_BUILTIN_ERROR);
-  }
-  NumericView *view = as_view(value);
-  if (view) {
-    return intrinsic_prototype(r, PARENT_VIEWS + view->kind);
-  }
-  if (value.type == ZX_USERDATA) {
-    return named_prototype(r, zx_utf8(r, value.heap->userdata_class->name));
-  }
-  return intrinsic_prototype(r, value.type == ZX_NUMBER     ? PARENT_NUMBER
-                                : value.type == ZX_STRING   ? PARENT_TEXT
-                                : value.type == ZX_BOOLEAN  ? PARENT_BOOLEAN
-                                : value.type == ZX_FUNCTION ? PARENT_FUNCTION
-                                : value.type == ZX_ARRAY    ? PARENT_LIST
-                                                            : PARENT_RECORD);
+  return own.type != ZX_VOID ? own : intrinsic_prototype(r, kind_of(r, value));
 }
 
 static ZxValue array_from(ZxRuntime *, const ZxValue *, size_t);
@@ -3920,8 +3827,7 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
   if (entry) {
     if ((v.type == ZX_ARRAY && (v.heap->data || v.heap->array_prototype)) ||
         (v.type == ZX_USERDATA &&
-         (typed_array_object(v) ? view_overrides(r, v, name)
-                                : table_overrides(r, v, entry))) ||
+         (typed_array_object(v) ? view_overrides(r, v, name) : table_overrides(v))) ||
         !method_in_place(r, entry)) {
       ZxValue method = zx_get(r, v, name);
       if (!method_intrinsic(r, method, entry)) {

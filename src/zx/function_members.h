@@ -45,15 +45,6 @@ static void error_field(ZxRuntime *r, ZxValue obj, const char *key, ZxValue valu
   builtin_field(r, obj, key, value, PROP_CONFIG | PROP_WRITE);
 }
 
-static ZxValue error_stack_getter(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                  size_t n) {
-  (void)r;
-  (void)fn;
-  (void)args;
-  (void)n;
-  return zx_void();
-}
-
 typedef struct {
   const char *name;
   int id;
@@ -92,9 +83,6 @@ static ZxValue species_getter(ZxRuntime *r, ZxValue fn, const ZxValue *args, siz
   (void)n;
   return zx_void();
 }
-
-static ZxValue prototype_accessor(ZxRuntime *, ZxValue, const ZxValue *, size_t);
-static ZxValue access_prototype(ZxRuntime *, ZxValue, ZxValue, const ZxValue *, size_t);
 
 static void define_species(ZxRuntime *r, ZxValue fields) {
   ZxValue key = well_known_key(r, "species");
@@ -301,17 +289,6 @@ static ZxValue numeric_dispatch(ZxRuntime *, ZxValue, ZxValue, const ZxValue *, 
 static ZxValue typed_static(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue typed_create(ZxRuntime *, int, int, ZxValue, const ZxValue *, size_t);
 
-/* The intrinsic Function prototype is itself callable with an empty body.
- * Its own properties and parent live in the usual function field record. */
-static ZxValue function_prototype_call(ZxRuntime *r, ZxValue fn, const ZxValue *args,
-                                       size_t n) {
-  (void)r;
-  (void)fn;
-  (void)args;
-  (void)n;
-  return zx_void();
-}
-
 static int async_function(ZxRuntime *r, ZxValue fn) {
   ZxValue raw =
       native_function_is(r, fn, call_wrapped_function) ? fn.heap->items[0] : fn;
@@ -444,19 +421,6 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   if (native_function_is(r, fn, typed_static)) {
     return typed_create(r, 0, (int)fn.heap->items[0].number, receiver, args, n);
   }
-  if (native_function_is(r, fn, error_stack_getter)) {
-    return error_kind(receiver) ? raw_field(r, receiver, zx_utf8(r, "stack"))
-                                : zx_void();
-  }
-  if (native_function_is(r, fn, error_string_method)) {
-    if (!proxy_object(receiver)) {
-      property_error(r, "invalid Error.toString receiver");
-    }
-    return error_text(r, receiver);
-  }
-  if (native_function_is(r, fn, prototype_accessor)) {
-    return access_prototype(r, fn, receiver, args, n);
-  }
   if (native_function_is(r, fn, species_getter)) {
     return receiver;
   }
@@ -534,7 +498,7 @@ static size_t lambda_marker(ZxValue name) {
 
 static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
   if (named(key, "constructor")) {
-    return image_parents(r) ? zx_void() : zx_get(r, object_prototype(r, fn), key);
+    return zx_void();
   }
   if (named(key, "name") || named(key, "length")) {
     if (fn.heap->data) {
