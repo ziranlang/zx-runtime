@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Native code can add to an array and take its last item in place, as long as no program changed what arrays do.
 - Methods of `Map` and `Set` are remembered between calls, and `zx_call_this` calls a method without a list of its arguments.
 - Numbers with up to 15 digits are read, and short fractions written, without the general way; searching and replacing in texts pass over four letters at a time; `String.fromCharCode` takes the letters made before.
 - Texts of one letter are made once, compiled code may read letters in place while no program replaced the methods, and `concat` writes all parts at once.

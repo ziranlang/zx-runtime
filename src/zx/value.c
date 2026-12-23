@@ -1442,7 +1442,7 @@ static int free_layout(ZxRuntime *r, int kind, const uint32_t *names, size_t cou
   ZxValue record = {.type = ZX_OBJECT, .heap = &probe};
   for (size_t i = 0; i < count; i++) {
     ZxValue name = r->program.strings[names[i]];
-    if (named(name, "__proto__") || !key_is_free(r, record, name)) {
+    if (!key_is_free(r, record, name)) {
       return 0;
     }
   }
@@ -3933,6 +3933,41 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
     return method_apply(r, entry, v, args, n);
   }
   return zx_method_intrinsic(r, v, name, args, n);
+}
+
+/* The items of an array for the operation of BIT, which compiled code then does in
+ * place, with room for one more, or NULL where a program can see more of it than its
+ * result. */
+ZxValue *zx_list_room(ZxRuntime *r, ZxHeap *list, ZxHeap *name, uint32_t bit) {
+  if (list->builtin || list->data || list->array_prototype ||
+      list->length >= INT32_MAX) {
+    return NULL;
+  }
+  if (!(r->texts.methods & bit)) {
+    if (!plain_array_chain(r)) {
+      return NULL;
+    }
+    if (bit != ZX_LIST_APPEND) {
+      const ZxMethodEntry *entry =
+          method_find(r, value_kind((ZxValue){.type = ZX_ARRAY, .heap = list}),
+                      (ZxValue){.type = ZX_STRING, .heap = name});
+      if (!entry ||
+          entry->core != (bit == ZX_LIST_PUSH ? CORE_ARRAY_PUSH : CORE_ARRAY_POP) ||
+          !method_in_place(r, entry)) {
+        return NULL;
+      }
+    }
+    ZxValue parent = known_prototype(r, PARENT_LIST);
+    if (parent.type == ZX_ARRAY) {
+      /* Every change of the parent counts from now on. */
+      object_info(r, array_fields(r, parent, 1))->shared = 1;
+    }
+    r->texts.methods |= bit;
+  }
+  if (bit != ZX_LIST_POP) {
+    zx_reserve_values(r, list, list->length + 1);
+  }
+  return list->items;
 }
 
 /* Borrowed intrinsic functions bypass a later replacement of their name. */
