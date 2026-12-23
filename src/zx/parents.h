@@ -53,7 +53,9 @@ static void parent_link(ZxRuntime *r, ZxValue object, ZxValue parent) {
   ZxValue fields = object.type == ZX_ARRAY      ? array_fields(r, object, 1)
                    : object.type == ZX_FUNCTION ? function_fields(r, object, 1)
                                                 : object;
-  object_info(r, fields)->prototype = parent;
+  ObjectIndex *info = object_info(r, fields);
+  info->prototype = parent;
+  info->shared = 1;
 }
 
 /* The parent of a kind that the image names, made when this is the first need. */
@@ -114,13 +116,22 @@ static int instance_kind(ZxValue record) {
 }
 
 static ZxValue instance_new(ZxRuntime *r, const ZxValue *args, size_t n) {
-  int kind = n == 2 && args[0].type == ZX_NUMBER && args[0].number >= PARENT_CLASSES &&
-                     args[0].number <= INT16_MAX
+  int kind = n >= 2 && n <= 3 && args[0].type == ZX_NUMBER &&
+                     args[0].number >= PARENT_CLASSES && args[0].number <= INT16_MAX
                  ? (int)args[0].number
                  : 0;
   if (!image_parent(r, kind) || args[1].type != ZX_OBJECT || args[1].heap->builtin ||
       args[1].heap->data) {
     zx_error("invalid instance of a class");
+  }
+  if (n == 3) {
+    /* Room for the fields that its constructor adds. */
+    if (args[2].type != ZX_NUMBER ||
+        !(args[2].number >= 0 && args[2].number <= 65535) ||
+        args[2].number != trunc(args[2].number)) {
+      zx_error("an instance has room for 0 to 65535 fields");
+    }
+    zx_reserve_values(r, args[1].heap, (size_t)args[2].number);
   }
   args[1].heap->builtin = (int16_t)kind;
   return args[1];

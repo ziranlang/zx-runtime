@@ -69,6 +69,13 @@ static _Noreturn void property_error(ZxRuntime *r, const char *message) {
   zx_throw_error(r, ZX_BUILTIN_TYPE_ERROR, message);
 }
 
+static void note_parent_change(ZxRuntime *r, const ZxHeap *object) {
+  const ObjectIndex *info = object->data;
+  if (info && info->shared) {
+    r->parent_changes++;
+  }
+}
+
 static ObjectIndex *object_info(ZxRuntime *r, ZxValue object) {
   if (object.type != ZX_OBJECT) {
     property_error(r, "expected an ordinary object");
@@ -93,7 +100,7 @@ ZxValue *zx_plain_field(ZxValue obj, ZxValue key) {
     return NULL;
   }
   const ObjectIndex *info = obj.heap->data;
-  if (info && info->descriptors.type != ZX_VOID) {
+  if (info && (info->descriptors.type != ZX_VOID || info->shared)) {
     return NULL;
   }
   for (size_t i = 0; i < obj.heap->length; ++i) {
@@ -162,6 +169,7 @@ static void save_state(ZxRuntime *r, ZxValue obj, ZxValue key, PropertyState sta
     obj = array_fields(r, obj, 1);
   }
   ObjectIndex *info = object_info(r, obj);
+  note_parent_change(r, obj.heap);
   if (info->descriptors.type == ZX_VOID) {
     info->descriptors = zx_object(r, NULL, NULL, 0);
   }
@@ -193,6 +201,7 @@ static ZxValue record_parent(ZxRuntime *r, ZxValue obj, ZxValue key) {
 }
 
 static void put_field(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
+  note_parent_change(r, v.heap);
   size_t *insertion = NULL;
   size_t index = object_key(r, v.heap, key, &insertion);
   if (index == v.heap->length) {

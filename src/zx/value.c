@@ -938,7 +938,9 @@ typedef struct {
   ZxValue descriptors, prototype, boxed;
   ZxValue state; /* [key, class name, value] of STATE_SET, or void */
   ZxHeap *iterator_state;
-  int iterator_kind, fixed;
+  short iterator_kind;
+  short shared; /* The parent of a kind that the image names; see parents.h. */
+  int fixed;
   size_t slots[];
 } ObjectIndex;
 
@@ -1279,7 +1281,7 @@ void zx_set(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
       }
       /* An index alone does not change the attributes of an existing field.
          Only additions need to check extensibility and inherited setters. */
-      if (!info || info->descriptors.type == ZX_VOID) {
+      if (!info || (info->descriptors.type == ZX_VOID && !info->shared)) {
         size_t index = object_key(r, v.heap, key, NULL);
         if (index < v.heap->length) {
           v.heap->items[index] = value;
@@ -1418,6 +1420,7 @@ void zx_object_delete(ZxRuntime *r, ZxValue v, ZxValue key) {
     return;
   }
   size_t bytes = (--object->length - index) * sizeof(ZxValue);
+  note_parent_change(r, object);
   memmove(object->keys + index, object->keys + index + 1, bytes);
   memmove(object->items + index, object->items + index + 1, bytes);
   /* Moving dense slots invalidates the index, but descriptor and prototype

@@ -497,6 +497,11 @@ struct ZxRuntime {
   const struct ZxFrontend *frontend;
   /* Repeated functions' second form, built on demand; see execute.c. */
   struct ZxStepTable *steps;
+  /* Goes up when a parent that the image names for a kind gets another field, value,
+     accessor or parent. A method found through such parents alone stays the one to
+     call for a record of that kind, without an own field of its name, while this
+     keeps its value. */
+  uint64_t parent_changes;
 };
 
 /* Ends the process. A host with threads of its own sets zx_before_exit to stop

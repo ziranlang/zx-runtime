@@ -114,6 +114,9 @@ static int set_parent(ZxRuntime *r, ZxValue obj, ZxValue parent) {
       return 0;
     }
   }
+  if (obj.type == ZX_OBJECT) {
+    note_parent_change(r, obj.heap);
+  }
   if (obj.type == ZX_USERDATA) {
     obj.heap->items[1] = parent;
     if (zx_is_promise(obj) && obj.heap->items[0].type == ZX_OBJECT) {
