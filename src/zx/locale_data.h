@@ -35,6 +35,8 @@ enum {
   LOCALE_OPERATIONS
 };
 
+#include "locale_memo.h"
+
 #if defined(ZX_ICU_ZONE) && U_ICU_VERSION_MAJOR_NUM >= 74
 #include <pthread.h>
 #include <unicode/ubrk.h>
@@ -741,6 +743,10 @@ static void locale_gregorian(UCalendar *calendar, UErrorCode *error) {
 }
 
 /* DATE tag, pattern, zone, milliseconds */
+static void close_date_format(void *format) {
+  ICU(udat_close)(format);
+}
+
 static ZxValue locale_date(LocaleCall *call) {
   char id[LOCALE_TEXT];
   UErrorCode *error = &call->error;
@@ -749,15 +755,28 @@ static ZxValue locale_date(LocaleCall *call) {
   }
   const ZxHeap *pattern = locale_string(call, 1), *zone = locale_string(call, 2);
   double time = locale_number(call, 3);
-  UDateFormat *format =
-      ICU(udat_open)(UDAT_PATTERN, UDAT_PATTERN, id, zone->text, (int32_t)zone->length,
-                     pattern->text, (int32_t)pattern->length, error);
-  if (U_FAILURE(*error)) {
-    return zx_void();
+  LocaleMemo *memo = locale_memo(call->r);
+  uint16_t key[MEMO_UNITS], length_of_key = locale_key(LOCALE_DATE, call->args, 3, key);
+  if (!memo->date_format || !locale_key_is(&memo->date, key, length_of_key)) {
+    UDateFormat *made = ICU(udat_open)(UDAT_PATTERN, UDAT_PATTERN, id, zone->text,
+                                       (int32_t)zone->length, pattern->text,
+                                       (int32_t)pattern->length, error);
+    if (U_FAILURE(*error)) {
+      return zx_void();
+    }
+    UCalendar *calendar = ICU(ucal_clone)(ICU(udat_getCalendar)(made), error);
+    locale_gregorian(calendar, error);
+    ICU(udat_setCalendar)(made, calendar);
+    ICU(ucal_close)(calendar);
+    if (memo->date_format) {
+      memo->close_date(memo->date_format);
+    }
+    memo->date_format = made;
+    memo->close_date = close_date_format;
+    memcpy(memo->date.key, key, length_of_key * sizeof *key);
+    memo->date.key_length = length_of_key;
   }
-  UCalendar *calendar = ICU(ucal_clone)(ICU(udat_getCalendar)(format), error);
-  locale_gregorian(calendar, error);
-  ICU(udat_setCalendar)(format, calendar);
+  UDateFormat *format = memo->date_format;
   UFieldPositionIterator *fields = ICU(ufieldpositer_open)(error);
   UChar text[1024];
   int32_t length = ICU(udat_formatForFields)(format, time, text, 1024, fields, error);
@@ -775,8 +794,6 @@ static ZxValue locale_date(LocaleCall *call) {
     free(units);
   }
   ICU(ufieldpositer_close)(fields);
-  ICU(ucal_close)(calendar);
-  ICU(udat_close)(format);
   return result;
 }
 
@@ -1270,6 +1287,18 @@ static ZxValue locale_missing(ZxRuntime *r, int operation, ZxValue operands) {
   return zx_void();
 }
 
+static ZxValue locale_ask(ZxRuntime *r, int operation, ZxValue operands) {
+  if (r->locale_data) {
+    return r->locale_data(r, operation, operands.heap->items, operands.heap->length);
+  }
+#ifdef ZX_INTL_CATEGORY
+  if (icu_ready()) {
+    return icu_operation(r, operation, operands);
+  }
+#endif
+  return locale_missing(r, operation, operands);
+}
+
 /* HOST gives the host's own formatting object where it has one, as a browser
  * does; this runner has none. */
 static ZxValue locale_call(ZxRuntime *r, const ZxValue *args, size_t n) {
@@ -1282,13 +1311,19 @@ static ZxValue locale_call(ZxRuntime *r, const ZxValue *args, size_t n) {
   if (operation == LOCALE_HOST) {
     return zx_void();
   }
-  if (r->locale_data) {
-    return r->locale_data(r, operation, args[1].heap->items, args[1].heap->length);
+  const ZxHeap *operands = args[1].heap;
+  uint16_t key[MEMO_UNITS], length = 0;
+  if (locale_steady(operation, operands->length)) {
+    length = locale_key(operation, operands->items, operands->length, key);
   }
-#ifdef ZX_INTL_CATEGORY
-  if (icu_ready()) {
-    return icu_operation(r, operation, args[1]);
+  if (!length) {
+    return locale_ask(r, operation, args[1]);
   }
-#endif
-  return locale_missing(r, operation, args[1]);
+  LocaleAnswer *answer = locale_answer(r, key, length);
+  if (locale_key_is(answer, key, length)) {
+    return locale_recall(r, answer);
+  }
+  ZxValue result = locale_ask(r, operation, args[1]);
+  locale_keep(answer, key, length, result);
+  return result;
 }

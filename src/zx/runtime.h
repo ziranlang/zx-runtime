@@ -614,6 +614,8 @@ struct ZxRuntime {
   /* Answers the operations of LOCALE on a host whose locale data is not ICU's. */
   ZxValue (*locale_data)(ZxRuntime *, int operation, const ZxValue *operands,
                          size_t count);
+  void *locale_memo; /* The last answers of LOCALE, see locale_memo.h. */
+  void (*close_locale)(ZxRuntime *);
   ZxValue (*call_service)(ZxRuntime *, ZxValue name, ZxValue request);
   ZxValue (*call_value_service)(ZxRuntime *, ZxValue name, ZxValue request);
   int explicit_services;

@@ -4805,6 +4805,9 @@ void zx_dispose(ZxRuntime *r) {
     zx_apps_dispose(r);
   }
 #endif
+  if (r->close_locale) {
+    r->close_locale(r);
+  }
   zx_clear_trace_sites(r);
   for (uint32_t i = 0; i < r->program.function_count; i++) {
     zx_dispose_function(&r->program.functions[i]);
