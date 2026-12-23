@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Engines for hosts that translate running programs interpret loops without traces.
 - A Map or Set finds the same key in about half the time, a long part of a text uses the units of that text instead of a copy, and short texts are made faster. No text takes more memory.
 - A host can answer the operations of `LOCALE` and name the local time zone itself (`locale_data`, `zone_name`), as web pages do. After an error in a timer was reported, the next timer due is no longer lost.
 - Images can carry source lines beside the code. Error traces then name the line of every function, in interpreted code.

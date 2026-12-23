@@ -165,11 +165,12 @@ typedef struct {
 
 /* Calls and loop turns between two looks at a busy function. ZX_LIVE_CODE gives
    their number for a host that translates while the program runs. Such a host
-   expects the registers of the original instructions. */
+   expects the registers of the original instructions, and needs no traces: they
+   interpret its loops no faster until these are translated. */
 #ifdef ZX_LIVE_CODE
-enum { ZX_STEP_LOOK = ZX_LIVE_CODE, ZX_STEP_TIDY = 0 };
+enum { ZX_STEP_LOOK = ZX_LIVE_CODE, ZX_STEP_TIDY = 0, ZX_STEP_TRACE = 0 };
 #else
-enum { ZX_STEP_LOOK = 1 << 16, ZX_STEP_TIDY = 1 };
+enum { ZX_STEP_LOOK = 1 << 16, ZX_STEP_TIDY = 1, ZX_STEP_TRACE = 1 };
 #endif
 
 struct ZxSteps {
@@ -658,7 +659,15 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
     free(plan);
     return NULL;
   }
-#ifndef ZX_TRACE_LLVM
+#ifdef ZX_LIVE_CODE
+  /* The host takes over at the end of a turn. */
+  for (uint32_t i = 0; i < plan->count; i++) {
+    if (plan->steps[i].op == STEP_REPEAT) {
+      plan->steps[i].op = STEP_TURN;
+      plan->steps[i].a++;
+    }
+  }
+#elif !defined ZX_TRACE_LLVM
   /* A trace interprets typed words no faster than their own steps do. */
   for (uint32_t i = 0; i < plan->count; i++) {
     ZxStep *s = &plan->steps[i];
@@ -668,11 +677,7 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
       j++;
     }
     if (s->op == STEP_REPEAT && j == i && words) {
-#ifdef ZX_LIVE_CODE
-      s->op = STEP_TURN;
-#else
       s->op = STEP_JUMP;
-#endif
       s->a++;
     }
   }
@@ -963,7 +968,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
     }
     case STEP_LOOP:
       /* Enter the last committed trace of this loop on its first trip. */
-      if (s->d != ZX_STEP_COLD &&
+      if (ZX_STEP_TRACE && s->d != ZX_STEP_COLD &&
           !zx_trace_enter(r, frame, plan->function, s->b, s->d)) {
         s->d = ZX_STEP_COLD;
       }
@@ -984,7 +989,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxSteps *plan, ZxStep *
            batch early. Reconsider the loop now and then. */
         s->d = (s->d + 1) % ZX_STEP_RETRY;
       } else {
-        int batch = zx_trace_batch(r, frame, s->b, s->c);
+        int batch = ZX_STEP_TRACE ? zx_trace_batch(r, frame, s->b, s->c) : 0;
         if (batch == ZX_TRACE_COMMITTED) {
           top->d = s->c;
           s = top;
@@ -1387,7 +1392,8 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame frame, uint32_t pc, int repe
     size_t count = instruction->count;
     /* Enter the last successful scalar loop on its first trip as well.
        A colliding site or a failed guard resumes at this same instruction. */
-    if (pc == hot_top && !zx_trace_enter(r, &frame, index, hot_top, hot_tail)) {
+    if (ZX_STEP_TRACE && pc == hot_top &&
+        !zx_trace_enter(r, &frame, index, hot_top, hot_tail)) {
       hot_top = hot_tail = UINT32_MAX;
     }
     if (instruction->op == ZX_OP_JUMP && a[0] < pc && pc != hot_tail) {
@@ -1419,7 +1425,7 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame frame, uint32_t pc, int repe
           declined_loops = 0;
         }
       } else {
-        int batch = zx_trace_batch(r, &frame, a[0], pc);
+        int batch = ZX_STEP_TRACE ? zx_trace_batch(r, &frame, a[0], pc) : 0;
         if (batch == ZX_TRACE_COMMITTED) {
           hot_top = a[0];
           hot_tail = pc;
