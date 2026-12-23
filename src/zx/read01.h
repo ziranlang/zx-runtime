@@ -27,6 +27,7 @@ typedef struct {
   int seen, signature;
   uint32_t params, *types;
   uint32_t scratch, high, clear;
+  int looped;
 } Block01;
 
 typedef struct {
@@ -355,6 +356,12 @@ static ZxSsaDominator *dominators01(Decode01 *d) {
 
 static void move01(Decode01 *d, uint32_t to, uint32_t from, uint32_t type);
 
+/* Whether OP gives a value that the program holds anyway, or no memory. */
+static int constant01(uint32_t op) {
+  return op == ZX_OP_STRING || op == ZX_OP_NUMBER || op == ZX_OP_BOOLEAN ||
+         op == ZX_OP_UNDEFINED || op == ZX_OP_NATIVE || op == ZX_OP_BUILTIN;
+}
+
 static void define01(Decode01 *d, Value01 v) {
   if (d->count == d->capacity) {
     d->values = grow01(d->values, &d->capacity, sizeof *d->values);
@@ -367,8 +374,10 @@ static void define01(Decode01 *d, Value01 v) {
     v.last = d->values[d->count].last;
     v.uses = d->values[d->count].uses;
     if (d->dom && v.saved) {
+      uint32_t made =
+          d->fn->length > d->op_start ? d->fn->code[d->fn->length - 1].op : ZX_OP_MOVE;
       move01(d, v.saved - 1, v.slot, v.type);
-      if (!zx01_scalar(v.type)) {
+      if (!zx01_scalar(v.type) && !constant01(made)) {
         uint32_t home = v.saved - 1 - (d->fn->registers - d->home_count);
         d->homes[home][2 * ((d->blocks + 31) / 32)] = 1;
       }
@@ -754,8 +763,12 @@ static void transfer01(Decode01 *d, uint32_t *edge) {
   }
 }
 
-/* A scope exit also ends the shared values that do not enter TARGET. */
+/* A scope exit also ends the shared values that do not enter TARGET. In a loop the
+ * next turn overwrites them. */
 static void clear_homes01(Decode01 *d, uint32_t target) {
+  if (d->cfg[d->block].looped) {
+    return;
+  }
   uint32_t first = d->fn->registers - d->home_count;
   uint32_t words = (d->blocks + 31) / 32, bit = 1u << (target % 32);
   for (uint32_t i = 0, dead = 0; i <= d->home_count; i++) {
@@ -1469,6 +1482,9 @@ static void homes01(Decode01 *d, uint32_t *work) {
       uint32_t to = d->cfg[b].edges[k];
       pred[edges++] = (Use01){b, heads[to]};
       heads[to] = edges;
+      for (uint32_t i = to; i <= b; i++) {
+        d->cfg[i].looped = 1;
+      }
     }
   }
   uint32_t **homes = alloc(d->count, sizeof *homes), count = 0;
