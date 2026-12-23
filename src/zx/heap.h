@@ -68,11 +68,12 @@ static inline ZxValue *zx_frame_capture(ZxFrame *frame, uint32_t index) {
 /* The start of every native call context. Emitted bodies read constants,
    module slots, captures and the source line through these fields in place,
    so the emitter mirrors this layout and asserts it. */
-typedef struct {
+typedef struct ZxNativeContext {
   ZxFrame frame;
   const ZxValue *strings;
   const ZxModule *modules;
   const ZxTexts *texts;
+  ZxRuntime *runtime;
 } ZxNativeContext;
 
 static inline ZxValue *zx_module_slot(ZxRuntime *r, uint32_t module, uint32_t slot) {

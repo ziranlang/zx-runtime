@@ -160,6 +160,55 @@ static ZxValue array_callback(ZxRuntime *r, ZxValue callback, ZxValue *args,
   return zx_call(r, callback, args, count);
 }
 
+/* A function to call many times with COUNT arguments. */
+typedef struct {
+  ZxNativeContext context;
+  ZxValue function;
+  ZxLeaf leaf;
+  unsigned refused;
+} RepeatedCall;
+
+enum { LEAF_ROOM = 8, LEAF_REFUSALS = 64 };
+
+static void repeated_call(ZxRuntime *r, RepeatedCall *call, ZxValue function,
+                          size_t count) {
+  call->function = function;
+  call->refused = 0;
+  call->leaf = NULL;
+  if (function.type != ZX_FUNCTION || function.heap->builtin != ZX_HEAP_CLOSURE ||
+      r->depth + LEAF_ROOM > ZX_CALL_DEPTH) {
+    return;
+  }
+#ifdef ZIRAN_POSIX_RUNNER
+  if (zx_execution_profile) {
+    return;
+  }
+#endif
+  const ZxFunction *f = &r->program.functions[function.heap->function];
+  if (f->leaf && f->arity <= count) {
+    call->leaf = f->leaf;
+    call->context.strings = r->program.strings;
+    call->context.modules = r->program.modules;
+    call->context.texts = &r->texts;
+    call->context.runtime = r;
+  }
+}
+
+/* The function runs without a frame where it can, and otherwise as any other. */
+static inline ZxValue call_again(ZxRuntime *r, RepeatedCall *call, ZxValue *args,
+                                 size_t count) {
+  if (call->leaf) {
+    ZxValue result;
+    if (call->leaf(&call->context, call->function.heap, args, &result)) {
+      return result;
+    }
+    if (++call->refused == LEAF_REFUSALS) {
+      call->leaf = NULL;
+    }
+  }
+  return array_callback(r, call->function, args, count);
+}
+
 static size_t array_like_length(ZxRuntime *r, ZxValue obj) {
   if (obj.type == ZX_ARRAY) {
     return array_length(r, obj);
@@ -362,16 +411,22 @@ static ZxValue visit_array(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue
   ZxValue live[] = {output, zx_void()};
   ZxRoots roots = {r->roots, live, 2};
   r->roots = &roots;
+  RepeatedCall repeated;
+  repeated_call(r, &repeated, args[0], reduce ? 4 : 3);
   for (size_t step = start; step < length; step++) {
     size_t i = right ? length - 1 - step : step;
-    if (!find && !index && !array_like_has(r, v, i)) {
+    if (v.type == ZX_ARRAY && !v.heap->data && i < v.heap->length &&
+        !is_hole(v.heap->items[i])) {
+      live[1] = v.heap->items[i];
+    } else if (!find && !index && !array_like_has(r, v, i)) {
       continue;
+    } else {
+      live[1] = array_like_item(r, v, i);
     }
-    live[1] = array_like_item(r, v, i);
     ZxValue call[] = {live[0], live[1], zx_number((double)i), v};
     ZxValue result = !reduce && n > 1
                          ? invoke_with_receiver(r, args[0], args[1], call + 1, 3)
-                         : array_callback(r, args[0], call + !reduce, reduce ? 4 : 3);
+                         : call_again(r, &repeated, call + !reduce, reduce ? 4 : 3);
     if (reduce) {
       live[0] = result;
     } else if (core == CORE_ARRAY_MAP && output.type == ZX_USERDATA) {
@@ -396,15 +451,15 @@ static ZxValue visit_array(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue
   return live[0];
 }
 
-static int array_after(ZxRuntime *r, ZxValue a, ZxValue b, ZxValue compare,
+static int array_after(ZxRuntime *r, ZxValue a, ZxValue b, RepeatedCall *compare,
                        bool numeric) {
   if (a.type == ZX_VOID || b.type == ZX_VOID) {
     return a.type == ZX_VOID && b.type != ZX_VOID;
   }
-  if (compare.type == ZX_FUNCTION) {
+  if (compare->function.type == ZX_FUNCTION) {
     ZxValue pair[] = {a, b};
-    ZxValue result = array_callback(r, compare, pair, 2);
-    return property_number(r, result) > 0;
+    ZxValue result = call_again(r, compare, pair, 2);
+    return (result.type == ZX_NUMBER ? result.number : property_number(r, result)) > 0;
   }
   if (numeric) {
     if (big_data(a) && big_data(b)) {
@@ -454,6 +509,8 @@ static ZxValue sort_array(ZxRuntime *r, ZxValue v, ZxValue compare, bool copy,
   }
   size_t count = items->length;
   live[1] = heap(r, ZX_ARRAY, count);
+  RepeatedCall repeated;
+  repeated_call(r, &repeated, compare, 2);
   for (size_t width = 1; width < count; width *= 2) {
     ZxValue *src = live[0].heap->items, *dest = live[1].heap->items;
     for (size_t first = 0; first < count; first += 2 * width) {
@@ -461,8 +518,8 @@ static ZxValue sort_array(ZxRuntime *r, ZxValue v, ZxValue compare, bool copy,
       size_t end = middle + width < count ? middle + width : count;
       size_t left = first, right = middle;
       for (size_t at = first; at < end; at++) {
-        if (right < end && (left == middle ||
-                            array_after(r, src[left], src[right], compare, numeric))) {
+        if (right < end && (left == middle || array_after(r, src[left], src[right],
+                                                          &repeated, numeric))) {
           dest[at] = src[right++];
         } else {
           dest[at] = src[left++];
@@ -475,7 +532,12 @@ static ZxValue sort_array(ZxRuntime *r, ZxValue v, ZxValue compare, bool copy,
   }
   if (!copy) {
     for (size_t i = 0; i < count; i++) {
-      zx_set(r, v, zx_number(i), live[0].heap->items[i]);
+      if (v.type == ZX_ARRAY && !v.heap->data && i < v.heap->length &&
+          !is_hole(v.heap->items[i])) {
+        v.heap->items[i] = live[0].heap->items[i];
+      } else {
+        zx_set(r, v, zx_number(i), live[0].heap->items[i]);
+      }
     }
     for (size_t i = count; i < length; i++) {
       delete_array_like(r, v, i);

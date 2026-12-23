@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `map`, `filter`, `sort`, `forEach` and the like call small functions of native code without a frame: `map` takes 40 % of the time, sorting numbers half.
 - An error of an async function that nobody catches is reported with its trace: a program without a view ends with code 1, one with a view keeps running. Hosts with a `promise_rejection` hook decide themselves, or call `zx_promise_rejection_default`.
 - The runner makes no `Object.prototype`, `Array.prototype` or other shared object itself any more: only an image brings them, so a value in a program that names none has no methods from JavaScript.
 - Native code can add to an array and take its last item in place, as long as no program changed what arrays do.

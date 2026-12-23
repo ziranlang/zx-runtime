@@ -140,6 +140,11 @@ typedef struct {
 } ZxValue;
 
 typedef ZxValue (*ZxNative)(ZxRuntime *, ZxValue, const ZxValue *, size_t);
+/* Runs a whole small function and answers 1, or does nothing and answers 0. The
+   arguments are at least as many as its parameters. It never collects or throws. */
+struct ZxNativeContext;
+typedef int (*ZxLeaf)(struct ZxNativeContext *, const ZxHeap *closure,
+                      const ZxValue *args, ZxValue *result);
 
 typedef struct ZxNumberBatch ZxNumberBatch;
 typedef int (*ZxBatchMethod)(const ZxNumberBatch *);
@@ -298,8 +303,8 @@ struct ZxFunction {
   uint32_t debug_scope_len;
   ZxInstruction *code;
   ZxNative native;
-  /* Optional pure numeric entry using positional arguments directly. */
-  ZxNative numeric;
+  /* The same without a frame, for callers that can go on without it, or NULL. */
+  ZxLeaf leaf;
   /* Resident images decode each body on its first call. `body` holds the
      byte offset of the undecoded wire body — 0 once decoded, and a record
      never starts at 0 — while `wire_signature` indexes the retained
@@ -432,7 +437,9 @@ enum {
   ZX_TEXT_POINT = 8,
   ZX_LIST_PUSH = 16,
   ZX_LIST_POP = 32,
-  ZX_LIST_APPEND = 64 /* An item at the end, by its index. */
+  ZX_LIST_APPEND = 64, /* An item at the end, by its index. */
+  ZX_TEXT_SLICE = 128,
+  ZX_TEXT_SPAN = 256
 };
 
 typedef struct {
