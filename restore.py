@@ -1,9 +1,9 @@
 """Restore locked files from public Gitea archives or local Git objects."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tarfile
 import tempfile
 
@@ -25,8 +25,12 @@ def local(repo, revision, wanted):
         yield path, subprocess.check_output(['git', '-C', repo, 'show', f'{revision}:{path}'])
 
 
-cache = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
-for name, pin in json.loads(Path('dependencies.json').read_text()).items():
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('cache', nargs='?', type=Path, help='read Git objects from this SDK')
+parser.add_argument('--manifest', type=Path, default=Path('dependencies.json'))
+args = parser.parse_args()
+cache = args.cache.resolve() if args.cache else None
+for name, pin in json.loads(args.manifest.read_text()).items():
     spec = name == 'zx-spec'
     folder = Path('.deps/spec') if spec else Path('modules') / name
     wanted = pin['files']
@@ -38,10 +42,10 @@ for name, pin in json.loads(Path('dependencies.json').read_text()).items():
     restored = set()
     for path, data in files:
         if hashlib.sha256(data).hexdigest() != wanted[path]:
-            sys.exit(f'Incorrect content for {name}/{path}')
+            raise SystemExit(f'Incorrect content for {name}/{path}')
         target = folder / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         restored.add(path)
     if restored != wanted.keys():
-        sys.exit(f'Missing files from {name}: {wanted.keys() - restored}')
+        raise SystemExit(f'Missing files from {name}: {wanted.keys() - restored}')
