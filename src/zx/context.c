@@ -28,6 +28,9 @@
 #endif
 
 /* Stacks grow by touched pages; huge pages would fill them at once. */
+#ifndef MAP_NORESERVE
+#define MAP_NORESERVE 0
+#endif
 #ifndef MAP_STACK
 #define MAP_STACK 0
 #endif
@@ -46,6 +49,16 @@
  * restoring the registers it holds. A new context starts with zeroed
  * registers and returns into ENTRY, which must never return.
  */
+
+/* Mach-O prefixes C symbols and does not use ELF function metadata. */
+#ifdef __APPLE__
+#define ZX_SWITCH_BEGIN ".globl _zx_context_switch\n.p2align 2\n_zx_context_switch:\n"
+#define ZX_SWITCH_END ""
+#else
+#define ZX_SWITCH_BEGIN                                                                \
+  ".globl zx_context_switch\n.type zx_context_switch, %function\nzx_context_switch:\n"
+#define ZX_SWITCH_END ".size zx_context_switch, .-zx_context_switch\n"
+#endif
 
 #if defined(_WIN32)
 
@@ -164,11 +177,7 @@ void zx_context_dispose_caller(void *data) {
 
 #elif defined(__i386__)
 
-__asm__(".text\n"
-        ".globl zx_context_switch\n"
-        ".type zx_context_switch, @function\n"
-        "zx_context_switch:\n"
-        "  movl 4(%esp), %eax\n"
+__asm__(".text\n" ZX_SWITCH_BEGIN "  movl 4(%esp), %eax\n"
         "  movl 8(%esp), %edx\n"
         "  pushl %ebp\n"
         "  pushl %ebx\n"
@@ -180,8 +189,7 @@ __asm__(".text\n"
         "  popl %esi\n"
         "  popl %ebx\n"
         "  popl %ebp\n"
-        "  ret\n"
-        ".size zx_context_switch, .-zx_context_switch\n");
+        "  ret\n" ZX_SWITCH_END);
 
 static void *context_make(void *stack, size_t size, void (*entry)(void)) {
   uintptr_t top = ((uintptr_t)stack + size) & ~(uintptr_t)15;
@@ -194,11 +202,7 @@ static void *context_make(void *stack, size_t size, void (*entry)(void)) {
 
 #elif defined(__x86_64__)
 
-__asm__(".text\n"
-        ".globl zx_context_switch\n"
-        ".type zx_context_switch, @function\n"
-        "zx_context_switch:\n"
-        "  pushq %rbp\n"
+__asm__(".text\n" ZX_SWITCH_BEGIN "  pushq %rbp\n"
         "  pushq %rbx\n"
         "  pushq %r12\n"
         "  pushq %r13\n"
@@ -217,8 +221,7 @@ __asm__(".text\n"
         "  popq %r12\n"
         "  popq %rbx\n"
         "  popq %rbp\n"
-        "  ret\n"
-        ".size zx_context_switch, .-zx_context_switch\n");
+        "  ret\n" ZX_SWITCH_END);
 
 static void *context_make(void *stack, size_t size, void (*entry)(void)) {
   uintptr_t top = ((uintptr_t)stack + size) & ~(uintptr_t)15;
@@ -233,11 +236,7 @@ static void *context_make(void *stack, size_t size, void (*entry)(void)) {
 
 #elif defined(__aarch64__)
 
-__asm__(".text\n"
-        ".globl zx_context_switch\n"
-        ".type zx_context_switch, %function\n"
-        "zx_context_switch:\n"
-        "  sub sp, sp, #176\n"
+__asm__(".text\n" ZX_SWITCH_BEGIN "  sub sp, sp, #176\n"
         "  stp x19, x20, [sp, #0]\n"
         "  stp x21, x22, [sp, #16]\n"
         "  stp x23, x24, [sp, #32]\n"
@@ -262,8 +261,7 @@ __asm__(".text\n"
         "  ldp d12, d13, [sp, #128]\n"
         "  ldp d14, d15, [sp, #144]\n"
         "  add sp, sp, #176\n"
-        "  ret\n"
-        ".size zx_context_switch, .-zx_context_switch\n");
+        "  ret\n" ZX_SWITCH_END);
 
 static void *context_make(void *stack, size_t size, void (*entry)(void)) {
   uintptr_t top = ((uintptr_t)stack + size) & ~(uintptr_t)15;
@@ -277,18 +275,13 @@ static void *context_make(void *stack, size_t size, void (*entry)(void)) {
 
 __asm__(".text\n"
         ".syntax unified\n"
-        ".arm\n"
-        ".globl zx_context_switch\n"
-        ".type zx_context_switch, %function\n"
-        "zx_context_switch:\n"
-        "  push {r4-r12, lr}\n"
+        ".arm\n" ZX_SWITCH_BEGIN "  push {r4-r12, lr}\n"
         "  vpush {d8-d15}\n"
         "  str sp, [r0]\n"
         "  mov sp, r1\n"
         "  vpop {d8-d15}\n"
         "  pop {r4-r12, lr}\n"
-        "  bx lr\n"
-        ".size zx_context_switch, .-zx_context_switch\n");
+        "  bx lr\n" ZX_SWITCH_END);
 
 static void *context_make(void *stack, size_t size, void (*entry)(void)) {
   uintptr_t top = ((uintptr_t)stack + size) & ~(uintptr_t)7;

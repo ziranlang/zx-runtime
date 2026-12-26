@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Native fibers use Mach-O symbols on Apple silicon and Intel Macs.
+
 - `window_state` of the runtime tells the services that the window goes to the background or comes back.
 - The end of a scope also frees the values that several blocks shared, so a big list goes as soon as nothing reads it.
 - `Object.keys`, `for`-`in` and property descriptors ask the host about its objects, and `zx_list_iterator` walks a list of the host as it changes.
@@ -19,96 +21,12 @@
 - `Object.groupBy`, `defineProperties`, `seal`, `isSealed`, `isFrozen`, `getOwnPropertyDescriptors`, `getOwnPropertyNames` and `getOwnPropertySymbols` are functions of `ziran/javascript`, no longer of the runner.
 - Templates are written once, straight into the new text, and short parts of a text are copied without a loop.
 - A short template or joined text comes together without copying its parts twice.
-- Engines for hosts that translate running programs interpret loops without traces.
-- A Map or Set finds the same key in about half the time, a long part of a text uses the units of that text instead of a copy, and short texts are made faster. No text takes more memory.
-- A host can answer the operations of `LOCALE` and name the local time zone itself (`locale_data`, `zone_name`), as web pages do. After an error in a timer was reported, the next timer due is no longer lost.
-- Images can carry source lines beside the code. Error traces then name the line of every function, in interpreted code.
-- Small values take their memory from a run of free places, and native programs can take it themselves: a new record takes about 6 ns instead of 10, a closure 10 instead of 70.
-- A program can describe an error that nothing catches (`ERROR_TEXT`), so a Python exception in a handler shows its type and message instead of "uncaught object value".
-- A host can add an image with several modules and classes to a program that runs.
-- Reading the `length` of a typed array takes about 11 ns instead of 104 in native programs, as long as the program changes nothing about it.
-- Records of the same shape share their field names: one with two fields takes 104 bytes instead of 136, and records with up to 16 fields need no second block of memory.
-- `map`, `filter`, `sort`, `forEach` and the like call small functions of native code without a frame: `map` takes 40 % of the time, sorting numbers half.
-- An error of an async function that nobody catches is reported with its trace: a program without a view ends with code 1, one with a view keeps running. Hosts with a `promise_rejection` hook decide themselves, or call `zx_promise_rejection_default`.
-- The runner makes no `Object.prototype`, `Array.prototype` or other shared object itself any more: only an image brings them, so a value in a program that names none has no methods from JavaScript.
-- Native code can add to an array and take its last item in place, as long as no program changed what arrays do.
-- Methods of `Map` and `Set` are remembered between calls, and `zx_call_this` calls a method without a list of its arguments.
-- Numbers with up to 15 digits are read, and short fractions written, without the general way; searching and replacing in texts pass over four letters at a time; `String.fromCharCode` takes the letters made before.
-- Texts of one letter are made once, compiled code may read letters in place while no program replaced the methods, and `concat` writes all parts at once.
-- Native code can ask for the method that an earlier call found, and make a record of a class with all its fields at once.
-- Collecting memory no longer reads values that are gone: pages keep a table of the live ones.
-- Adding to the front of a long text again and again takes linear time too: 100,000 letters take 3 ms instead of 200.
-- Recursion goes 4,000 calls deep instead of 512. Calls through C code stop earlier where the C stack is smaller, always with a RangeError; ports tell its bounds in `zx_context_stack`. Fibers of 64-bit programs have 8 MB of stack.
-- Appending to an array and reading past its end make no text of the index any more. A proxy that is the parent of an array answers reads of missing indexes.
-- A host that translates functions while they run, as in a browser, can build the runner with `ZX_LIVE_CODE`: it hears of busy functions and can finish a call from a running loop on.
-- A new field of a record no longer searches the parents each time: making 300,000 objects of a class takes 26 ms instead of 47 in native code.
-- Calls of methods on instances of a class that the image names remember the method, and enter a function that takes its receiver directly: a million calls take 37 ms instead of 94.
-- `METHODS` gives the methods that an image registered for a kind of value and what only the runner has for iterators and functions. A parent made of them keeps calls as fast as before.
-- Native code can read and write the elements of every typed array of numbers directly; the native layout version is 3.
-- An image can name the parents of all its values, such as lists, texts and errors; the runner then adds none of its own.
-- Functions that keep running take about a fifth less time: the repeated form follows constants and copies, calls built-in functions directly and drops writes nobody reads.
-- A host can replace functions of a running program by compiled ones: `zx_steps_busy`, `zx_steps_work` and `zx_steps_replace`.
-- `LOCALE` writes every NaN the same way.
-- On 32-bit targets, as in a browser, deleting a field of a record with 16 or more no longer finds removed fields or stops with a memory error.
-- `INSTANCE` can reserve room for the fields of a record, and `parent_changes` counts changes of the parents that an image names.
-- Building a long text piece by piece takes time in proportion to its length: 100,000 joins take 6 ms instead of 181 ms. `text[length]` of a text may belong to a longer one that shares its buffer.
-- An image can name the function that makes the parent of a kind of value; the runner calls it when a key it names is first searched. `INSTANCE` gives a record its class.
-- Text patterns are in `pattern.c`. A host that never needs them links `pattern_missing.c` instead, without PCRE2.
-- The parents of kinds of values have fixed places instead of names: reading a missing key and creating an instance take a sixth less time.
-- The memory operations `tree-data` and `tree` turn a whole plain value into bytes and back in one step. Converting between UTF-8 and strings is several times faster.
-- `convert` mode 10 turns a float into the i32 with the same low 32 bits, as JavaScript's `x | 0` does. It never throws.
-- JavaScript's `RegExp` is gone from the runner; `ziran/javascript/regexp` has it, over the neutral pattern operations. Older images with patterns must be built again.
-- The `Object` function's static methods are gone from the runner; `ziran/javascript/object-statics` defines them where a program reads one as a value.
-- A call with too few arguments gives undefined for the others, as `Buffer.from(bytes)` needs, and is no error.
-- `PRINT` flushes each line, as Node does, so a running app's log and the lines before a crash are kept.
-- Calling a method of an object takes half the time in the interpreter: the function runs in the same loop, and one that uses its receiver gets it.
-- `PATTERN_MATCH` gives the texts of the groups, all matches at once as offsets or texts, or only whether there is a match.
-- The `Symbol` function's own properties, the well-known symbols, `for` and `keyFor`, are gone from the runner; `ziran/javascript/primitive` defines them.
-- Arithmetic follows no source language: two numbers are computed directly, for anything else the image names a function. Older images must be built again.
-- `Object.prototype`'s methods are gone from the runner; `ziran/javascript/object-prototype` has them. `STATE_NAME` gives the class name of a value's hidden state.
-- Methods of numbers, strings, arrays and typed arrays run through a table the image fills with `METHOD_DEFINE`; the runner converts no operands and knows no names itself. Pattern methods still have their rules here.
-- Typed arrays take every iterable and array-like object, as in `new Uint8Array(new Set([1]))`; `indexOf` and `includes` search them 15 times faster or more.
-- `forEach` of `Map` and `Set` takes a receiver; filling them is a quarter to a third faster.
-- `splice`, `shift`, `concat`, `slice` and `push` run five times faster or more. Host code appends with `zx_array_push` and joins with `zx_array_join`.
-- The set operations of `Set`, `Map.groupBy` and `getOrInsert` are gone from the runner; `ziran/javascript/collections` has them.
-- `BOXED_VALUE`, `KEY_DESCRIPTION` and `DIGITS` read a wrapped value, a unique key's description and a big integer's digits. The runner keeps no `Boolean`, `Symbol` or `BigInt` method except `BigInt.prototype.toLocaleString`.
-- `zx_async_stuck` tells a host that nothing in the program can continue its waiting bodies; `zx_async_check_root` ends such a program with an error.
-- A refused image says what to do: update the app or build it again. The exact fault follows.
-- `STATE_SET` can make an object with a parent and a state, much faster than three calls.
-- The rules for Python dictionaries are gone from the runner; `ziran/python/dictionary` has them. `TEXT_HASH` and `TABLE_CHANGES` are new.
-- Run the typed operations `floor`, `ceil`, `trunc` and `sqrt`.
-- `Temporal` is gone from the runner; `ziran/javascript/temporal` supplies it.
-- `Date` is gone from the runner; `ziran/javascript/date` supplies it. `LOCAL_TIME` can give one part, such as the zone.
-- Naming the local time zone no longer leaks memory.
-- Iterator helpers, `Iterator.from` and disposal of iterators are gone from the runner; `ziran/javascript` has them.
-- A program can read standard input again after an earlier end of input.
-- `STATE_SET` and `STATE_GET` give an object a hidden state that only one module can read.
-- A call that is too deep throws a `RangeError` instead of a string.
-- The handler of `HANDLE_CALL` can make calls after a stack overflow.
-- Promise and disposal rules are gone from the runner; `ziran/javascript` has them. `zx_await` waits for awaitables only.
-- A program can end a delay early by settling its awaitable; the delay no longer keeps the program alive.
-- An awaitable keeps the parent that applied where it was made, for code such as Lua that sets none.
-- Async bodies or fibers that start each other without end throw a RangeError after 10,000 levels.
-- `BOXED_IS` also answers for big integers and symbols; any other kind is an error.
-- Standalone ZX01 loader, interpreter and host interfaces, with a headless archive build. `portable.mk` lists its sources.
-- An access outside linear memory traps: the program ends with a named error and no handler runs. On 64-bit hosts reserved address space catches it, so compiled code needs no extra check.
-- A memory request that cannot fit returns zero instead of ending the program.
-- A numeric module slot starts at zero.
-- The built-in Lua runtime is gone; Lua support belongs in `ziran/lua`. Missing native bindings report `CompatibilityModuleUnavailable`.
-- New builtins: `RESULT_TYPE`, `HANDLE_CALL`, `FIBER_*`, `GC_*`, frame and function reflection, and `ITEMS_*`, `UNITS_*` and `OWN_KEYS`.
-- Every language can make and settle results that arrive later: `AWAITABLE_*`, `JOB_ENQUEUE` and `TASK_FINISH`.
-- Numeric builtins and the power operator return the same bits on every host. `zx_numeric_shape`, `zx_numeric_start` and `zx_numeric_apply` are public.
-- `zx_join_strings`, `zx_same_value` and `zx_string_units` are public.
-- Frontend callbacks belong to each runtime through `runtime->frontend`, which native ABI checks include.
-- Builtin slots 139–141 are retired without renumbering.
-- A function body is checked on its first call even when a launch record trusts the image.
-- A function refused on its first call stays refused, on every thread; a second call could write outside its memory.
-- Images list linked namespace exports in UTF-16 order; rebuild JavaScript images with the matching compiler.
-- Obsolete features, alternate encodings, malformed framing and `convert` mode 9 are rejected.
-- Loading allocates less, and ordinary array reads, writes and numeric table scans are faster.
-- Repeated functions and loops run faster: calls stay in one loop, and line markers and constants cost no step of their own.
-- C programs that print no longer clear 2 MB of memory at startup.
-- Errors thrown from native methods no longer leak memory, and protected calls restore the caller's error context.
-- Fixed: a rare wrong result when memory was cleaned up during `finally`.
-- An error thrown in `finally` replaces the error or result before it.
-- Fixed: rare wrong results when memory was cleaned up while creating errors or reading typed array, `match`, `Intl` and `Temporal` arguments.
+- Hosts can translate functions, replace running code, handle locale data and supply frontend callbacks per runtime.
+- Source lines, traces and uncaught async errors improve diagnostics. Deep calls raise recoverable errors.
+- Object shapes, array access, typed arrays, maps, sets, numbers and text joins take less time and memory.
+- Shared language modules own JavaScript prototypes, collections, promises, dates, patterns, Python dictionaries and Lua support.
+- Typed operations, hidden state, result types, iteration, captures, disposal and fibers are available to frontends.
+- Async hosts can detect stalled work and settle pending results across calls. Programs can reread stdin after EOF.
+- The standalone ZX01 loader checks lazy functions and rejects invalid encodings and obsolete features.
+- Linear memory traps on invalid access and returns zero for impossible allocations. Numeric slots start at zero.
+- Fixed cleanup of live values, native errors and exceptions raised in finally blocks.
