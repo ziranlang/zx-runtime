@@ -4505,7 +4505,7 @@ static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
    The last link points to itself, leaving NULL exclusively for white objects. */
 static _Thread_local ZxHeap *pending;
 
-static void mark(ZxValue value) {
+static inline void mark_into(ZxHeap **head, ZxValue value) {
   if (!zx_is_reference(value)) {
     return;
   }
@@ -4513,18 +4513,25 @@ static void mark(ZxValue value) {
   if (!heap || heap->mark) {
     return;
   }
-  zx_heap_mark(heap, pending ? pending : heap);
+  zx_heap_mark(heap, *head ? *head : heap);
   if (heap->type != ZX_STRING) {
-    pending = heap;
+    *head = heap;
   } else if (heap->room && heap->room->owner) {
     /* The mark of a text is never followed, so any value but NULL will do. */
     zx_heap_mark(heap->room->owner, heap);
   }
 }
 
-static void mark_values(const ZxValue *values, size_t count) {
+static void mark(ZxValue value) {
+  mark_into(&pending, value);
+}
+
+/* Resolve the thread-local worklist once in the collector. On hosts with
+   emulated TLS, resolving it inside this loop's function costs a runtime
+   call for every nonempty object, even for arrays of scalars. */
+static void mark_values(ZxHeap **head, const ZxValue *values, size_t count) {
   for (size_t i = 0; i < count; i++) {
-    mark(values[i]);
+    mark_into(head, values[i]);
   }
 }
 
@@ -4544,14 +4551,14 @@ static void trace_pending(ZxRuntime *r, ZxValue *cleanup) {
           }
         }
       }
-      mark_values(heap->items, heap->length);
+      mark_values(&pending, heap->items, heap->length);
       if (heap->type == ZX_OBJECT) {
         ZxNames *names = shared_names(heap);
         if (!names) {
-          mark_values(heap->keys, heap->length);
+          mark_values(&pending, heap->keys, heap->length);
         } else if (names->round != r->names_round) {
           names->round = r->names_round;
-          mark_values(names->keys, names->count);
+          mark_values(&pending, names->keys, names->count);
         }
         ObjectIndex *info = heap->data;
         if (info) {
@@ -4687,12 +4694,12 @@ void zx_collect(ZxRuntime *r) {
   pending = NULL;
   r->names_round++;
   r->texts.round++;
-  mark_values(r->program.strings, r->program.string_count);
+  mark_values(&pending, r->program.strings, r->program.string_count);
   for (uint32_t i = 0; i < r->program.resource_count; i++) {
     mark(r->program.resources[i].value);
   }
   for (uint32_t m = 0; m < r->program.module_count; m++) {
-    mark_values(r->program.modules[m].globals, r->program.modules[m].slots);
+    mark_values(&pending, r->program.modules[m].globals, r->program.modules[m].slots);
   }
   for (size_t i = 0; i < sizeof r->texts.letters / sizeof *r->texts.letters; i++) {
     mark((ZxValue){ZX_STRING, .heap = r->texts.letters[i]});
@@ -4715,7 +4722,7 @@ void zx_collect(ZxRuntime *r) {
 #endif
   mark(r->atomics);
   mark(r->atomic_waiters);
-  mark_values(r->builtins, ZX_BUILTIN_COUNT);
+  mark_values(&pending, r->builtins, ZX_BUILTIN_COUNT);
   zx_memory_mark(&r->memory, mark);
   zx_natives_mark(r, mark);
   mark(r->empty_pack);
@@ -4727,14 +4734,14 @@ void zx_collect(ZxRuntime *r) {
 #endif
   for (ZxFrame *f = r->frame; f; f = f->parent) {
     mark(f->closure);
-    mark_values(f->locals, f->nlocals);
-    mark_values(f->registers, f->nregisters);
+    mark_values(&pending, f->locals, f->nlocals);
+    mark_values(&pending, f->registers, f->nregisters);
 #ifdef ZX_RESUMABLE
     mark(f->copied);
 #endif
   }
   for (ZxRoots *roots = r->roots; roots; roots = roots->parent) {
-    mark_values(roots->values, roots->count);
+    mark_values(&pending, roots->values, roots->count);
   }
   ZxValue cleanup = zx_void();
   trace_pending(r, &cleanup);
