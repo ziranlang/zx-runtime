@@ -4393,7 +4393,12 @@ ZxValue zx_method(ZxRuntime *r, ZxValue v, ZxValue name, const ZxValue *args,
   }
   const ZxMethodEntry *entry = method_find(r, value_kind(v), name);
   if (entry) {
-    if ((v.type == ZX_ARRAY && (v.heap->data || v.heap->array_prototype)) ||
+    /* Sparse entries share storage with named fields. Only an override or
+     * an explicit parent can displace a registered method on this list. */
+    if ((v.type == ZX_ARRAY &&
+         (v.heap->array_prototype ||
+          (v.heap->data && (explicit_parent(r, v).type != ZX_VOID ||
+                            own_field(r, array_fields(r, v, 0), name))))) ||
         (v.type == ZX_USERDATA &&
          (typed_array_object(v) ? view_overrides(r, v, name) : table_overrides(v))) ||
         !method_in_place(r, entry)) {
