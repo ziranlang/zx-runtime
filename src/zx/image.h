@@ -38,6 +38,11 @@ void zx_load_with_layout(struct ZxRuntime *, const unsigned char *, size_t,
 void zx_load_resident(struct ZxRuntime *, const unsigned char *, size_t,
                       const ZxImageBindings *);
 
+/* Check all bodies before returning. The caller keeps the immutable image
+   alive through disposal. Only invoked bodies retain decoded storage. */
+int zx_protected_load_borrowed(struct ZxRuntime *, const unsigned char *, size_t,
+                               char *message, size_t message_size);
+
 /* Trusted resident load: skips the checks of the eager header pass. Only
  * callers that verified the image digest themselves may use it. Function
  * bodies still run their checks when they decode on first call. */

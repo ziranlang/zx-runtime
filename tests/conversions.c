@@ -67,7 +67,23 @@ static void check(uint32_t op, uint32_t mode, uint32_t from, uint32_t to, int va
   }
   zx_dispose(&eager);
 
-  zx_load_resident(&resident, bytes, at, NULL);
+  ZxRuntime peer = {0};
+  assert(zx_protected_load_borrowed(&peer, bytes, at, message, sizeof message) ==
+         valid);
+  if (!valid) {
+    assert(strstr(message, "invalid conversion"));
+  } else {
+    assert(zx_protected_load_borrowed(&resident, bytes, at, message, sizeof message));
+    assert(peer.program.mapped == bytes && resident.program.mapped == bytes);
+    assert(peer.program.functions != resident.program.functions);
+    zx_initialize(&peer);
+    zx_lazy_function(&peer, 1);
+    assert(!peer.program.functions[1].body && resident.program.functions[1].body);
+  }
+  zx_dispose(&peer);
+  if (!valid) {
+    zx_load_resident(&resident, bytes, at, NULL);
+  }
   zx_initialize(&resident);
   assert(resident.program.functions[1].body);
   ZxValue fn = zx_closure(&resident, 1, NULL, 0), result;

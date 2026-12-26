@@ -633,8 +633,34 @@ int zx_protected_body_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t
   return protected_call(r, fn, args, count, zx_void(), 1, failed, NULL, result);
 }
 
+typedef enum { LOAD_EAGER, LOAD_TRUSTED, LOAD_BORROWED } LoadMode;
+
+/* Validate every body before guest initialization, including cold paths.
+   Keep only the resident header and initializers. No frame can observe the
+   temporary decoded body or its private bindings during this pass. */
+static void check_borrowed(ZxRuntime *r, const unsigned char *bytes, size_t size) {
+  zx_load_resident(r, bytes, size, NULL);
+  for (uint32_t i = 0; i < r->program.function_count; i++) {
+    ZxFunction *f = &r->program.functions[i];
+    if (!f->body) {
+      continue;
+    }
+    ZxFunction header = *f;
+    int valid = zx_protected_lazy_decode(r, i);
+    free(f->code);
+    free(f->code_lines);
+    free(f->types);
+    free(f->debug_scope);
+    free(f->debug_info);
+    *f = header;
+    if (!valid) {
+      zx_reraise();
+    }
+  }
+}
+
 static int protected_load(ZxRuntime *r, const unsigned char *bytes, size_t size,
-                          char *message, size_t message_size, int trusted) {
+                          char *message, size_t message_size, LoadMode mode) {
   ZxProtection frame = {.parent = protection, .handler = zx_void()};
   ZxRuntime *saved_current = current;
   current = r;
@@ -643,7 +669,9 @@ static int protected_load(ZxRuntime *r, const unsigned char *bytes, size_t size,
   uint32_t saved_span = zx_module_trace(r) ? zx_module_trace(r)->active : 0;
 #endif
   if (!setjmp(frame.jump)) {
-    if (trusted) {
+    if (mode == LOAD_BORROWED) {
+      check_borrowed(r, bytes, size);
+    } else if (mode == LOAD_TRUSTED) {
       /* An installed application whose artifact digest matched install.json:
          the checks were paid at install, never at every launch. */
       zx_load_resident_trusted(r, bytes, size, NULL);
@@ -671,14 +699,19 @@ static int protected_load(ZxRuntime *r, const unsigned char *bytes, size_t size,
 
 int zx_protected_load(ZxRuntime *r, const unsigned char *bytes, size_t size,
                       char *message, size_t message_size) {
-  return protected_load(r, bytes, size, message, message_size, 0);
+  return protected_load(r, bytes, size, message, message_size, LOAD_EAGER);
+}
+
+int zx_protected_load_borrowed(ZxRuntime *r, const unsigned char *bytes, size_t size,
+                               char *message, size_t message_size) {
+  return protected_load(r, bytes, size, message, message_size, LOAD_BORROWED);
 }
 
 /* Trusted resident load: BYTES must stay valid for the runtime's lifetime
    (see zx_load_resident_trusted). */
 int zx_protected_load_trusted(ZxRuntime *r, const unsigned char *bytes, size_t size,
                               char *message, size_t message_size) {
-  return protected_load(r, bytes, size, message, message_size, 1);
+  return protected_load(r, bytes, size, message, message_size, LOAD_TRUSTED);
 }
 
 /* Keep the caller's decode context alive across an error so it can release
