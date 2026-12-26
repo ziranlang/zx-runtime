@@ -38,11 +38,11 @@ with tempfile.TemporaryDirectory() as directory:
         if run(image, '--resident').returncode != 0:
             continue  # Rejected by the header pass already.
         bodies += 1
-        for mode in ('--resident-decode', '--resident-trusted-decode'):
+        for mode in ('--resident-decode', '--resident-trusted-decode', '--borrowed'):
             result = run(image, mode)
             if result.returncode != 1 or 'ZX01 ' not in result.stderr:
                 sys.exit(f"{case['case']} {mode}: exit {result.returncode}, "
                          f"{result.stderr[-512:]!r}")
     if not bodies:
         sys.exit('The corpus has no image with valid headers and a damaged body')
-    print(f'PASS {bodies} damaged-body images fail by name on first and recorded launches')
+    print(f'PASS {bodies} damaged-body images fail by name on first, recorded and borrowed loads')

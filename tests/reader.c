@@ -33,7 +33,15 @@ int main(int argc, char **argv) {
     return 2;
   }
   ZxRuntime runtime = {0};
-  if (argc == 3 && !strncmp(argv[2], "--resident", 10)) {
+  if (argc == 3 && !strcmp(argv[2], "--borrowed")) {
+    char message[512];
+    if (!zx_protected_load_borrowed(&runtime, bytes, size, message, sizeof message)) {
+      fprintf(stderr, "%s\n", message);
+      zx_dispose(&runtime);
+      free(bytes);
+      return 1;
+    }
+  } else if (argc == 3 && !strncmp(argv[2], "--resident", 10)) {
     ZxImageBindings bindings = {NULL, binding};
     /* --resident-trusted-decode is a later launch whose digest was recorded:
        header checks are skipped, body checks must still run. */
