@@ -75,6 +75,18 @@ ZxValue zx_object_names(ZxRuntime *r, ZxValue value, int include_hidden) {
     zx_error("Object.keys requires a record object or array");
   }
   Property *p = properties(value);
+  /* A plain record already stores its names in output order. Give the caller
+   * an independent array without growing it one field at a time. */
+  const ObjectIndex *info = value.heap->data;
+  if (!p && (include_hidden || !info || info->descriptors.type == ZX_VOID)) {
+    size_t n = value.heap->length, i = 0;
+    while (i < n && value.heap->keys[i].type == ZX_STRING) {
+      i++;
+    }
+    if (i == n) {
+      return zx_array(r, value.heap->keys, n);
+    }
+  }
   ZxValue result = zx_array(r, NULL, 0);
   for (size_t i = 0; i < value.heap->length; i++) {
     ZxValue key = value.heap->keys[p ? p[i].index : i];
