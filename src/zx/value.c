@@ -2390,6 +2390,12 @@ static ZxValue code_reflection_builtin(ZxRuntime *r, int id, const ZxValue *args
     if (!slot) {
       return zx_void();
     }
+    /* An explicit identity request returns the shared cell as an opaque
+     * value. Reading a capture normally still returns its name and contents. */
+    if (id == ZX_BUILTIN_CAPTURE && n == 3 && arg[2].type == ZX_BOOLEAN &&
+        arg[2].number) {
+      return slot->type == ZX_CELL ? *slot : zx_void();
+    }
     ZxValue items[] = {name, cell_content(*slot)};
     return zx_array(r, items, 2);
   }
@@ -2398,6 +2404,14 @@ static ZxValue code_reflection_builtin(ZxRuntime *r, int id, const ZxValue *args
     ZxValue *slot = capture_slot(r, arg[0], arg[1], &name);
     if (!slot || slot->type != ZX_CELL) {
       return zx_number(0);
+    }
+    if (n == 4) {
+      ZxValue *source = capture_slot(r, arg[2], arg[3], &name);
+      if (!source || source->type != ZX_CELL) {
+        return zx_number(0);
+      }
+      *slot = *source;
+      return zx_number(1);
     }
     slot->heap->items[0] = arg[2];
     return zx_number(1);
