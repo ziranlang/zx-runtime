@@ -684,7 +684,7 @@ static void collection_mark_values(Collection *list, void (*mark)(ZxValue)) {
     }
     for (size_t i = 0; i < c->used; i++) {
       CollectionEntry *e = &c->entries[i];
-      if (e->live && e->key.heap->mark) {
+      if (e->live && zx_heap_marked(e->key.heap)) {
         mark(e->value);
       }
     }
@@ -698,10 +698,10 @@ static void collection_clear_weak(ZxRuntime *r, Collection *list, ZxValue *queue
       if (!e->live) {
         continue;
       }
-      if (e->token.heap && !e->token.heap->mark) {
+      if (e->token.heap && !zx_heap_marked(e->token.heap)) {
         e->token = zx_void();
       }
-      if (e->key.heap->mark) {
+      if (zx_heap_marked(e->key.heap)) {
         continue;
       }
       if (c->kind == ZX_BUILTIN_FINALIZATION_REGISTRY) {

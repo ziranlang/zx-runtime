@@ -1,7 +1,7 @@
 # Changelog
 
 ## [Unreleased]
-- Garbage collection scans large record arrays in place and avoids repeated thread-local lookups on Android.
+- Garbage collection skips a second scan of pages filled with live records and avoids repeated thread-local lookups on Android.
 - Large dense array slices avoid clearing storage before copying and can append one item without growing.
 - Native hosts can read embedded resources in place while keeping full startup validation. Resources added later are freed when the app closes.
 - Concurrent first calls keep image decoding errors separate until the caller handles them.

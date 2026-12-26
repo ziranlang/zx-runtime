@@ -280,7 +280,7 @@ struct ZxHeap {
     char *byte_view;
   };
 
-  /* NULL when unmarked. Doubles as a worklist link during collection. */
+  /* Worklist link during collection. Page-only marks have no link. */
   ZxHeap *mark;
 };
 

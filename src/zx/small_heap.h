@@ -46,6 +46,8 @@ struct ZxHeapPage {
   unsigned live, free, used, count, stride, bucket;
   /* Whether a value may own memory outside the page. */
   int owns;
+  /* Plain records fully traced from arrays during this collection. */
+  unsigned traced, fields;
   /* The slots that survived the last collection, and those marked in this one. */
   uint32_t kept[ZX_PAGE_WORDS], marked[ZX_PAGE_WORDS];
   ZxSlotHeader data[];
@@ -100,12 +102,26 @@ static inline unsigned zx_page_free(ZxHeapPage *page, unsigned index) {
   return index;
 }
 
+static inline void zx_page_mark(ZxHeapPage *page, ZxHeap *heap) {
+  unsigned bit = zx_page_bit(page, heap);
+  page->marked[bit / 32] |= UINT32_C(1) << bit % 32;
+}
+
+/* A fully traced record needs no worklist link. Its bit remains authoritative
+   for aliases, weak keys and finalizer tokens until sweeping finishes. */
+static inline int zx_heap_marked(const ZxHeap *heap) {
+  if (heap->mark || heap->type != ZX_OBJECT) {
+    return heap->mark != NULL;
+  }
+  const ZxHeapPage *page = ((const ZxSlotHeader *)heap - 1)->page;
+  return page && zx_page_has(page->marked, zx_page_bit(page, heap));
+}
+
 static inline void zx_heap_mark(ZxHeap *heap, ZxHeap *mark) {
   heap->mark = mark;
   ZxHeapPage *page = ((ZxSlotHeader *)heap - 1)->page;
   if (page) {
-    unsigned bit = zx_page_bit(page, heap);
-    page->marked[bit / 32] |= UINT32_C(1) << bit % 32;
+    zx_page_mark(page, heap);
   }
 }
 

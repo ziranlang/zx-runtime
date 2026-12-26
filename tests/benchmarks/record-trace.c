@@ -53,6 +53,37 @@ int main(void) {
       assert(row->keys[1].heap == keys[1].heap);
     }
   }
+  /* A weak key may have only a page mark. Its value must stay alive until
+     the last strong reference disappears, even after repeated collections. */
+  ZxValue map = zx_collection_new(&r, ZX_BUILTIN_WEAK_MAP);
+  zx_set(&r, rows, zx_number(ROWS + 4), map);
+  zx_collect(&r);
+  size_t with_map = r.heap_count;
+  zx_collection_insert(map, rows.heap->items[ROWS / 2], zx_array(&r, NULL, 0));
+  zx_collect(&r);
+  assert(r.heap_count == with_map + 1);
+  zx_set(&r, rows, zx_number(ROWS / 2), zx_void());
+  zx_collect(&r);
+  assert(r.heap_count == with_map - 1);
+  /* Remove scattered records and reuse the holes. Live neighbors, names
+     and the allowance for their inline fields must survive the transition. */
+  size_t budget = r.next_collection_bytes;
+  for (int i = 1; i < ROWS; i += 3) {
+    zx_set(&r, rows, zx_number(i), zx_void());
+  }
+  zx_collect(&r);
+  assert(r.heap_count == with_map - 1 - ROWS / 3);
+  for (int i = 1; i < ROWS; i += 3) {
+    values[1] = zx_number(i);
+    zx_set(&r, rows, zx_number(i), zx_object(&r, keys, values, FIELDS));
+  }
+  zx_collect(&r);
+  assert(r.heap_count == with_map - 1 && r.next_collection_bytes == budget);
+  for (int i = 0; i < ROWS; i++) {
+    if (i != ROWS / 2) {
+      assert(rows.heap->items[i].heap->items[1].number == i);
+    }
+  }
   r.roots = roots.parent;
   zx_dispose(&r);
   return 0;

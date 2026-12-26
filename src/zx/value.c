@@ -4510,7 +4510,7 @@ static inline void mark_into(ZxHeap **head, ZxValue value) {
     return;
   }
   ZxHeap *heap = value.heap;
-  if (!heap || heap->mark) {
+  if (!heap || zx_heap_marked(heap)) {
     return;
   }
   zx_heap_mark(heap, *head ? *head : heap);
@@ -4551,9 +4551,15 @@ static void mark_array(ZxRuntime *r, ZxHeap **head, const ZxHeap *array) {
     if (item.type == ZX_OBJECT && item.heap && !item.heap->mark &&
         item.heap->type == ZX_OBJECT && !item.heap->data) {
       ZxHeap *row = item.heap;
+      ZxHeapPage *page = ((ZxSlotHeader *)row - 1)->page;
+      if (page && zx_page_has(page->marked, zx_page_bit(page, row))) {
+        continue;
+      }
       ZxNames *names = shared_names(row);
-      if (names) {
-        zx_heap_mark(row, row);
+      if (page && names) {
+        zx_page_mark(page, row);
+        page->traced++;
+        page->fields += row->length;
         mark_names(r, head, names);
         mark_values(head, row->items, row->length);
         continue;
@@ -4671,25 +4677,34 @@ static size_t sweep(ZxRuntime *r) {
   ZxHeapPool *pool = r->heap_pool;
   for (ZxHeapPage **link = pool ? &pool->pages : NULL, *page; link && (page = *link);) {
     unsigned live = 0;
-    for (int i = 0; i < ZX_PAGE_WORDS; i++) {
-      live |= page->marked[i];
-    }
-    if (live || page->owns) {
-      live = 0;
-      int owns = 0;
-      for (unsigned i = 0; i < page->used; i++) {
-        ZxHeap *h = zx_page_slot(page, i);
-        if (zx_page_has(page->marked, zx_page_bit(page, h))) {
-          allowance = survive(r, h, allowance);
-          owns |= page->owns && owns_memory(h);
-          live++;
-        } else if (page->owns && h->type) {
-          release_contents(h);
-          h->type = 0;
-        }
+    /* Runs have returned their unused slots. If every allocated slot was
+       traced in place, there are no links to clear or dead values to free. */
+    if (page->traced && page->traced == page->live && !page->owns) {
+      live = page->traced;
+      size_t extra = page->fields * sizeof(ZxValue) / 4;
+      allowance += extra < ZX_ALLOWANCE - allowance ? extra : ZX_ALLOWANCE - allowance;
+    } else {
+      unsigned marked = 0;
+      for (int i = 0; i < ZX_PAGE_WORDS; i++) {
+        marked |= page->marked[i];
       }
-      page->owns = owns;
+      if (marked || page->owns) {
+        int owns = 0;
+        for (unsigned i = 0; i < page->used; i++) {
+          ZxHeap *h = zx_page_slot(page, i);
+          if (zx_page_has(page->marked, zx_page_bit(page, h))) {
+            allowance = survive(r, h, allowance);
+            owns |= page->owns && owns_memory(h);
+            live++;
+          } else if (page->owns && h->type) {
+            release_contents(h);
+            h->type = 0;
+          }
+        }
+        page->owns = owns;
+      }
     }
+    page->traced = page->fields = 0;
     r->heap_count -= page->live - live;
     page->live = live;
     if (!live) {
@@ -4708,7 +4723,7 @@ static size_t sweep(ZxRuntime *r) {
     }
     memcpy(page->kept, page->marked, sizeof page->kept);
     memset(page->marked, 0, sizeof page->marked);
-    page->free = zx_page_free(page, 0);
+    page->free = live == page->count ? page->count : zx_page_free(page, 0);
     if (live < page->count && !page->prev) {
       zx_page_add(pool, page);
     }
