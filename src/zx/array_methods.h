@@ -857,7 +857,17 @@ static ZxValue array_slice(ZxRuntime *r, ZxValue v, const ZxValue *args, size_t 
   size_t end = array_position(args, n, 1, length, length);
   size_t count = end > start ? end - start : 0;
   if (dense_array(r, v)) {
-    return zx_array(r, v.heap->items + start, count);
+    if (count <= 8) {
+      return zx_array(r, count ? v.heap->items + start : NULL, count);
+    }
+    /* Outside inline storage the copy overwrites every slot. Reserve once,
+     * with room for a single append, and publish only initialized values. */
+    ZxValue copy = zx_array(r, NULL, 0);
+    size_t extra = count < SIZE_MAX / sizeof(ZxValue);
+    zx_reserve_values(r, copy.heap, count + extra);
+    memcpy(copy.heap->items, v.heap->items + start, count * sizeof(ZxValue));
+    copy.heap->length = count;
+    return copy;
   }
   ZxValue result = array_result(r, count, 0);
   ZxRoots roots = {r->roots, &result, 1};

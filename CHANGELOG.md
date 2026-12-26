@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Large dense array slices avoid clearing storage before copying and can append one item without growing.
 - Native hosts can read embedded resources in place while keeping full startup validation. Resources added later are freed when the app closes.
 - Concurrent first calls keep image decoding errors separate until the caller handles them.
 - Numeric views expose their original offset and list iteration preserves values across conversions.
