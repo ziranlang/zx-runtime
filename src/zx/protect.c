@@ -37,6 +37,7 @@ struct ZxProtection {
   ZxValue handler;
   void (*failed)(ZxRuntime *, ZxValue); /* Sees an error before its frames go. */
   int extended; /* A handler in this chain got its extra calls. */
+  int decoding;
   ZxPlace place;
 #ifdef ZX_RESUMABLE
   const ZxRest *rest; /* All that is left to do after the call, if that is known. */
@@ -107,7 +108,9 @@ void zx_raise_message(const char *message) {
   if (!protection) {
     return;
   }
-  if (current) {
+  /* Concurrent image readers keep diagnostics in thread-local pending. Only
+     the enclosing guest call records a trace when the error reaches it. */
+  if (current && !protection->decoding) {
     zx_trace_note(current, zx_void());
   }
   char located[2048];
@@ -717,7 +720,7 @@ int zx_protected_load_trusted(ZxRuntime *r, const unsigned char *bytes, size_t s
 /* Keep the caller's decode context alive across an error so it can release
    scratch before re-raising. The pending message stays for zx_reraise. */
 int zx_protected_image_decode(ZxRuntime *r, void (*decode)(void *), void *state) {
-  ZxProtection frame = {.parent = protection, .handler = zx_void()};
+  ZxProtection frame = {.parent = protection, .handler = zx_void(), .decoding = 1};
   ZxRuntime *saved_current = current;
   current = r;
   protection = &frame;
