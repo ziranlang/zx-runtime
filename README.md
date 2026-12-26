@@ -61,6 +61,10 @@ coercion, defaults, namespace metadata and source-language exceptional cases.
 After building the archive, run `python3 tests/numeric_api.py` to check that
 boundary, including invalid inputs, raw numeric power and signed-zero reductions.
 
+## Host integration
+
+`zx_launch_drain` in `src/zx/launch.h` runs pending tasks until a command finishes. Supply a sleep callback in microseconds and, where applicable, the host timer and active-page callbacks. POSIX hosts share the file mapping adapter in `src/platform/posix/image.h`. It is separate from the portable archive.
+
 ## Origin
 
 `commit-map` records the source and extracted revisions, including 474 through

@@ -53,3 +53,34 @@ ZxValue zx_launch_result(ZxRuntime *r) {
   }
   return zx_promise_settled(r->root) ? zx_promise_value(r->root) : r->root;
 }
+
+void zx_launch_drain(ZxRuntime *r, void (*wait_us)(unsigned),
+                     double (*timers_ms)(ZxRuntime *, int),
+                     int (*active)(ZxRuntime *)) {
+  for (;;) {
+    if (zx_async_pending(r) && zx_async_pump(r)) {
+      continue;
+    }
+    if (timers_ms) {
+      double delay = timers_ms(r, 1);
+      if (delay == 0) {
+        continue;
+      }
+      if (delay > 0) {
+        unsigned limit = zx_async_wait_us(r);
+        wait_us(delay * 1000 < limit ? (unsigned)(1000 * delay) + 1 : limit);
+        continue;
+      }
+    }
+    int pending = zx_async_pending(r);
+    /* An active page can still settle promises through host callbacks. */
+    if ((!active || !active(r)) && (!pending || zx_async_stuck(r))) {
+      zx_async_check_root(r);
+      return;
+    }
+    if (!pending) {
+      return;
+    }
+    wait_us(zx_async_wait_us(r));
+  }
+}
