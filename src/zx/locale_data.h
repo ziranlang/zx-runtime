@@ -54,6 +54,7 @@ enum {
 #include <unicode/unumsys.h>
 #include <unicode/upluralrules.h>
 #include <unicode/ureldatefmt.h>
+#include <unicode/ures.h>
 
 static void *intl_lookup(const char *name) {
   void *address = icu_symbol(name);
@@ -299,19 +300,43 @@ static ZxValue locale_likely(LocaleCall *call) {
   return U_SUCCESS(call->error) ? locale_tag_of(call, result) : zx_void();
 }
 
-/* AVAILABLE tag: the tag, or the nearest parent of it, that has data */
+/* AVAILABLE tag [service]: collation (1) and plural rules (2) have
+ * narrower sets of locales than the general formatting data (0). */
 static ZxValue locale_available(LocaleCall *call) {
   char id[LOCALE_TEXT], current[LOCALE_TEXT], parent[LOCALE_TEXT], likely[LOCALE_TEXT];
   if (!locale_id(call, 0, id)) {
     return zx_void();
   }
   ICU(uloc_getBaseName)(id, current, sizeof current, &call->error);
-  int count = ICU(uloc_countAvailable)();
+  int service = locale_given(call, 1) ? locale_choice(call, 1, 0, 2) : 0;
+  if (service == 2) {
+    /* ICU's plural data maps locale identifiers to rule sets. A region
+     * such as pt_PT can have rules distinct from the base language. */
+    UResourceBundle *bundle = ICU(ures_openDirect)(NULL, "plurals", &call->error);
+    UResourceBundle *locales =
+        ICU(ures_getByKey)(bundle, "locales", NULL, &call->error);
+    while (U_SUCCESS(call->error) && *current) {
+      UErrorCode status = U_ZERO_ERROR;
+      int32_t size;
+      if (ICU(ures_getStringByKey)(locales, current, &size, &status) &&
+          U_SUCCESS(status)) {
+        break;
+      }
+      ICU(uloc_getParent)(current, parent, sizeof parent, &call->error);
+      strcpy(current, parent);
+    }
+    ICU(ures_close)(locales);
+    ICU(ures_close)(bundle);
+    return U_SUCCESS(call->error) && *current ? locale_tag_of(call, current)
+                                              : zx_void();
+  }
+  int count = service == 1 ? ICU(ucol_countAvailable)() : ICU(uloc_countAvailable)();
   while (U_SUCCESS(call->error) && *current) {
     /* A region can imply a script, as zh-TW does. Its data is under both. */
     ICU(uloc_addLikelySubtags)(current, likely, sizeof likely, &call->error);
     for (int i = 0; i < count; i++) {
-      const char *known = ICU(uloc_getAvailable)(i);
+      const char *known =
+          service == 1 ? ICU(ucol_getAvailable)(i) : ICU(uloc_getAvailable)(i);
       if (!strcmp(current, known) || (strchr(current, '_') && !strcmp(likely, known))) {
         return locale_tag_of(call, current);
       }
