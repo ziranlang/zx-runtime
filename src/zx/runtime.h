@@ -362,7 +362,8 @@ typedef struct {
 
 struct ZxProgram {
   uint32_t string_count, module_count, function_count, root;
-  uint32_t resource_count;
+  /* Only the initial image resources can borrow payloads. Appends own theirs. */
+  uint32_t resource_count, borrowed_resources;
   ZxResource *resources;
   int32_t entry, view;
   ZxValue *strings;

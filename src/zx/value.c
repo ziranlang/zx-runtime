@@ -4862,10 +4862,9 @@ void zx_dispose(ZxRuntime *r) {
   free(r->program.parents);
   free(r->program.parent_index);
   free(r->program.strings);
-  int mapped = r->program.mapped != NULL;
   for (uint32_t i = 0; i < r->program.resource_count; i++) {
     free(r->program.resources[i].mime);
-    if (!mapped) {
+    if (i >= r->program.borrowed_resources) {
       free(r->program.resources[i].bytes);
     }
   }

@@ -1,5 +1,6 @@
 #include "zx/image.h"
 #include "zx/launch.h"
+#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,7 +34,31 @@ int main(int argc, char **argv) {
     return 2;
   }
   ZxRuntime runtime = {0};
-  if (argc == 3 && !strcmp(argv[2], "--borrowed")) {
+  if (argc == 3 && !strcmp(argv[2], "--static")) {
+    zx_load_static(&runtime, bytes, size);
+    assert(runtime.program.mapped == bytes && !runtime.program.reader);
+    ZxRuntime owned = {0};
+    ZxImageLayout layout;
+    zx_load_with_layout(&owned, bytes, size, &layout);
+    assert(!owned.program.mapped);
+    assert(runtime.program.resource_count == owned.program.resource_count);
+    for (uint32_t i = 0; i < runtime.program.resource_count; i++) {
+      const ZxResource *view = &runtime.program.resources[i];
+      const ZxResource *copy = &owned.program.resources[i];
+      assert(view->bytes == bytes + layout.resource_payloads[i]);
+      assert(view->bytes != copy->bytes && view->length == copy->length);
+      assert(!memcmp(view->bytes, copy->bytes, view->length));
+    }
+    unsigned char *added = malloc(1);
+    assert(added);
+    uint32_t index = zx_resource_append(&runtime, "text/plain", added, 1);
+    assert(index == runtime.program.borrowed_resources);
+    assert(!owned.program.borrowed_resources);
+    free(layout.module_offsets);
+    free(layout.function_offsets);
+    free(layout.resource_payloads);
+    zx_dispose(&owned);
+  } else if (argc == 3 && !strcmp(argv[2], "--borrowed")) {
     char message[512];
     if (!zx_protected_load_borrowed(&runtime, bytes, size, message, sizeof message)) {
       fprintf(stderr, "%s\n", message);

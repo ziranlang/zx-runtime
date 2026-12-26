@@ -1980,12 +1980,6 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
                  "ZX01 unsupported features at byte 12");
   }
   ZxProgram *p = &r->program;
-  if (lazy) {
-    /* A resident image: lazy decode reads the wire bodies in place and
-       resource payloads alias the bytes for the runtime's lifetime. */
-    p->mapped = in->data;
-    p->mapped_size = in->length;
-  }
   uint32_t text = vector01(in, 4);
   ZxWireText *wire_texts = alloc(text, sizeof *wire_texts);
   Blob01 *blobs = NULL;
@@ -2296,6 +2290,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     layout->resources = in->at;
   }
   p->resource_count = vector01(in, 8);
+  p->borrowed_resources = p->mapped ? p->resource_count : 0;
   p->resources = alloc(p->resource_count, sizeof *p->resources);
   if (layout) {
     layout->resource_payloads = alloc(p->resource_count, sizeof(size_t));

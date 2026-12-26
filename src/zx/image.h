@@ -31,6 +31,10 @@ void zx_load_image(struct ZxRuntime *, const unsigned char *, size_t, ZxImageLay
 void zx_load_with_layout(struct ZxRuntime *, const unsigned char *, size_t,
                          ZxImageLayout *);
 
+/* Same eager validation and decoding as zx_load. Resource payloads borrow
+   immutable image storage that the caller keeps alive through disposal. */
+void zx_load_static(struct ZxRuntime *, const unsigned char *, size_t);
+
 /* Loads a resident image: BYTES must stay valid for the runtime's lifetime,
  * typically a file mapping the caller hands over. Function bodies decode on
  * their first call and resource payloads read the image in place, so the

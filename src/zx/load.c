@@ -98,28 +98,34 @@ void zx_load_image(ZxRuntime *r, const unsigned char *bytes, size_t size,
 }
 
 static void load_resident(ZxRuntime *r, const unsigned char *bytes, size_t size,
-                          const ZxImageBindings *bindings, int trusted) {
+                          const ZxImageBindings *bindings, int trusted, int lazy) {
   if (r->heap_count || r->program.modules) {
     zx_error("runtime already has a program");
   }
   check_magic(bytes, size);
   Reader in = {bytes, size, 0};
+  r->program.mapped = bytes;
+  r->program.mapped_size = size;
   trusted01 = trusted;
-  load01(r, &in, NULL, bindings, 1);
+  load01(r, &in, NULL, bindings, lazy);
   /* Trust covers only the eager header pass. A body decodes on its first
      call, and a launch record may vouch for an image whose unused bodies
      were never decoded, so every body decode runs its checks. */
   trusted01 = 0;
 }
 
+void zx_load_static(ZxRuntime *r, const unsigned char *bytes, size_t size) {
+  load_resident(r, bytes, size, NULL, 0, 0);
+}
+
 void zx_load_resident(ZxRuntime *r, const unsigned char *bytes, size_t size,
                       const ZxImageBindings *bindings) {
-  load_resident(r, bytes, size, bindings, 0);
+  load_resident(r, bytes, size, bindings, 0, 1);
 }
 
 void zx_load_resident_trusted(ZxRuntime *r, const unsigned char *bytes, size_t size,
                               const ZxImageBindings *bindings) {
-  load_resident(r, bytes, size, bindings, 1);
+  load_resident(r, bytes, size, bindings, 1, 1);
 }
 
 #ifndef ZX_PORTABLE
