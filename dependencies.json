@@ -12,9 +12,11 @@
     }
   },
   "json": {
-    "commit": "12f293fe81eee7357c384f87f4fb953eb97e6230",
+    "commit": "49983f0e0b4e1269c8f1939cbacc6f9d3b9d1463",
     "files": {
-      "lex.h": "57bc71a1a80f1d93467f2a5fce77d0b2c0c4725043aea5b33c45188dcfb9aca4"
+      "lex.h": "57bc71a1a80f1d93467f2a5fce77d0b2c0c4725043aea5b33c45188dcfb9aca4",
+      "host.h": "6b60eae6b3671b35d8625cdf96a36349b6077c2abdb2077bb1bafd677d179710",
+      "host.c": "9d768e2d3beb62baae1088bc7c1988fcc66f73ffa9a4b70e2e363ea2b6914102"
     }
   },
   "math": {

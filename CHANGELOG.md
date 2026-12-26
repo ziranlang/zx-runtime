@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+- Native hosts share JSON argument validation and result encoding for ZX libraries.
+
+- Listing the fields of plain records allocates less memory during repeated renders.
 
 - Native fibers use Mach-O symbols on Apple silicon and Intel Macs.
 
