@@ -4535,6 +4535,34 @@ static void mark_values(ZxHeap **head, const ZxValue *values, size_t count) {
   }
 }
 
+static void mark_names(ZxRuntime *r, ZxHeap **head, ZxNames *names) {
+  if (names->round != r->names_round) {
+    names->round = r->names_round;
+    mark_values(head, names->keys, names->count);
+  }
+}
+
+/* Scan flat records while their headers are hot instead of linking every
+   row into the pending list and walking the array again in reverse. Mark
+   children normally so cycles and nested arrays never recurse here. */
+static void mark_array(ZxRuntime *r, ZxHeap **head, const ZxHeap *array) {
+  for (size_t i = 0; i < array->length; i++) {
+    ZxValue item = array->items[i];
+    if (item.type == ZX_OBJECT && item.heap && !item.heap->mark &&
+        item.heap->type == ZX_OBJECT && !item.heap->data) {
+      ZxHeap *row = item.heap;
+      ZxNames *names = shared_names(row);
+      if (names) {
+        zx_heap_mark(row, row);
+        mark_names(r, head, names);
+        mark_values(head, row->items, row->length);
+        continue;
+      }
+    }
+    mark_into(head, item);
+  }
+}
+
 static void trace_pending(ZxRuntime *r, ZxValue *cleanup) {
   Collection *weak_collections = NULL;
   do {
@@ -4551,14 +4579,19 @@ static void trace_pending(ZxRuntime *r, ZxValue *cleanup) {
           }
         }
       }
-      mark_values(&pending, heap->items, heap->length);
+      /* Keep the ordinary tight loop for short and numeric arrays. */
+      if (heap->type == ZX_ARRAY && heap->length >= 64 &&
+          heap->items[0].type == ZX_OBJECT) {
+        mark_array(r, &pending, heap);
+      } else {
+        mark_values(&pending, heap->items, heap->length);
+      }
       if (heap->type == ZX_OBJECT) {
         ZxNames *names = shared_names(heap);
         if (!names) {
           mark_values(&pending, heap->keys, heap->length);
-        } else if (names->round != r->names_round) {
-          names->round = r->names_round;
-          mark_values(&pending, names->keys, names->count);
+        } else {
+          mark_names(r, &pending, names);
         }
         ObjectIndex *info = heap->data;
         if (info) {
