@@ -53,6 +53,40 @@ int main(void) {
       assert(row->keys[1].heap == keys[1].heap);
     }
   }
+  /* Retain two edited snapshots. Shared rows have the same addresses but
+     edits, an appended row and a reordered range must be traced independently. */
+  ZxValue versions[] = {rows, zx_array(&r, rows.heap->items, ROWS),
+                        zx_array(&r, rows.heap->items, ROWS)};
+  roots.values = versions;
+  roots.count = 3;
+  for (int i = 1; i <= 2; i++) {
+    values[1] = zx_number(-i);
+    zx_set(&r, versions[i], zx_number(ROWS / 2), zx_object(&r, keys, values, FIELDS));
+  }
+  zx_set(&r, versions[1], zx_number(ROWS), zx_utf8(&r, "append"));
+  for (int i = 0; i < 512; i++) {
+    zx_set(&r, versions[2], zx_number(i), rows.heap->items[511 - i]);
+  }
+  zx_collect(&r);
+  size_t snapshots = r.heap_count;
+  assert(snapshots == live + 5);
+  for (int round = 0; round < 7; round++) {
+    clock_t start = clock();
+    for (int pass = 0; pass < PASSES; pass++) {
+      zx_collect(&r);
+      assert(r.heap_count == snapshots);
+    }
+    printf("%d snapshot collections in %.3f CPU ms\n", PASSES,
+           (clock() - start) * 1000.0 / CLOCKS_PER_SEC);
+    for (int i = 1; i <= 2; i++) {
+      assert(versions[i].heap->items[ROWS / 2].heap->items[1].number == -i);
+    }
+    assert(versions[1].heap->items[ROWS].heap->length == 6);
+    assert(versions[2].heap->items[0].heap == rows.heap->items[511].heap);
+  }
+  roots.count = 1;
+  zx_collect(&r);
+  assert(r.heap_count == live);
   /* A weak key may have only a page mark. Its value must stay alive until
      the last strong reference disappears, even after repeated collections. */
   ZxValue map = zx_collection_new(&r, ZX_BUILTIN_WEAK_MAP);

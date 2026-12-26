@@ -4546,17 +4546,29 @@ static void mark_names(ZxRuntime *r, ZxHeap **head, ZxNames *names) {
    row into the pending list and walking the array again in reverse. Mark
    children normally so cycles and nested arrays never recurse here. */
 static void mark_array(ZxRuntime *r, ZxHeap **head, const ZxHeap *array) {
+  ZxHeapPage *page = NULL;
   for (size_t i = 0; i < array->length; i++) {
     ZxValue item = array->items[i];
-    if (item.type == ZX_OBJECT && item.heap && !item.heap->mark &&
-        item.heap->type == ZX_OBJECT && !item.heap->data) {
+    if (item.type == ZX_OBJECT && item.heap) {
       ZxHeap *row = item.heap;
-      ZxHeapPage *page = ((ZxSlotHeader *)row - 1)->page;
+      /* Adjacent records often share a page across several snapshots. Read
+         its mark bitmap before touching another cold record header. The page
+         stays allocated throughout tracing, even when the array is sparse. */
+      if (!page || (uintptr_t)row - (uintptr_t)page >= ZX_PAGE_BYTES) {
+        if (row->mark) {
+          continue;
+        }
+        page = ((ZxSlotHeader *)row - 1)->page;
+      }
       if (page && zx_page_has(page->marked, zx_page_bit(page, row))) {
         continue;
       }
+      if (!page || row->type != ZX_OBJECT || row->data) {
+        mark_into(head, item);
+        continue;
+      }
       ZxNames *names = shared_names(row);
-      if (page && names) {
+      if (names) {
         zx_page_mark(page, row);
         page->traced++;
         page->fields += row->length;
