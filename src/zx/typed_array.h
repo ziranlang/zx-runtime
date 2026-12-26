@@ -885,7 +885,7 @@ static ZxValue construct_storage(ZxRuntime *r, int kind, const ZxValue *args,
 static ZxValue numeric_constructor(ZxRuntime *r, const ZxValue *args, size_t count) {
   if (count < 2 || args[0].type != ZX_NUMBER || args[1].type != ZX_NUMBER ||
       !(args[0].number >= ZX_TA_BUFFER && args[0].number < ZX_TA_COUNT) ||
-      !(args[1].number >= ZX_TA_NEW && args[1].number <= ZX_TA_TRACKS) ||
+      !(args[1].number >= ZX_TA_NEW && args[1].number <= ZX_TA_INITIAL_OFFSET) ||
       trunc(args[0].number) != args[0].number ||
       trunc(args[1].number) != args[1].number) {
     zx_error("invalid numeric constructor");
@@ -897,6 +897,9 @@ static ZxValue numeric_constructor(ZxRuntime *r, const ZxValue *args, size_t cou
     NumericView *view = count ? as_view(args[0]) : NULL;
     if (op != ZX_TA_KIND && !view) {
       zx_error("expected a typed array");
+    }
+    if (op == ZX_TA_INITIAL_OFFSET) {
+      return zx_number(view->initial_offset);
     }
     return op == ZX_TA_KIND ? zx_number(view ? view->kind : 0)
            : op == ZX_TA_LENGTH

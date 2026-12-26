@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Numeric views expose their original offset and list iteration preserves values across conversions.
 - Desktop builds can fetch only the required files from large source repositories.
 - Native hosts share JSON argument validation and result encoding for ZX libraries.
 

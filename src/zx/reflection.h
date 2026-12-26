@@ -600,6 +600,14 @@ static ZxValue constructor_realm_target(ZxRuntime *r, ZxValue constructor) {
   }
 }
 
+/* Read the private table captured by a function without consulting visible fields. */
+static ZxValue captured_parent_table(ZxRuntime *r, ZxValue fn) {
+  fn = constructor_realm_target(r, fn);
+  return native_function_is(r, fn, empty_function)
+             ? fn.heap->items[1].heap->items[PARENT_OTHERS]
+             : zx_void();
+}
+
 /* [[Construct]] is independent of public name, prototype and proxy traps. */
 static int is_constructor(ZxRuntime *r, ZxValue fn) {
   while (native_function_is(r, fn, call_bound_function) ||

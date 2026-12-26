@@ -1224,8 +1224,7 @@ static ZxValue typed_create(ZxRuntime *r, int kind, int op, ZxValue ctor,
       property_error(r, "TypedArray.from needs a source");
     }
     ZxValue method = well_known_get(r, source, "iterator");
-    int own = method.type == ZX_VOID && source.type != ZX_ARRAY &&
-              parentless_items(r, &source);
+    int own = method.type == ZX_VOID && parentless_items(r, &source);
     if (own || (method.type != ZX_VOID && method.type != ZX_NULL)) {
       live[0] = source;
       live[0] = iterator_direct(r, own ? source : iterator_invoke(r, source, method));

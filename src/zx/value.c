@@ -2039,6 +2039,8 @@ static ZxValue intrinsic_prototype(ZxRuntime *r, int kind) {
   return image_parent(r, kind) ? parent_make(r, kind) : zx_null();
 }
 
+static ZxValue captured_parent_table(ZxRuntime *, ZxValue);
+
 /* The parent with this name. Names other than those of the kinds have an empty one. */
 static ZxValue named_prototype(ZxRuntime *r, ZxValue name) {
   ZxValue *others = parent_slot(r, PARENT_OTHERS);
@@ -3168,6 +3170,12 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       property_error(r, "class extends value has an invalid prototype");
     }
     return prototype;
+  }
+  if (id == ZX_BUILTIN_PROTOTYPE && n == 2 && args[0].type == ZX_STRING &&
+      args[1].type == ZX_FUNCTION) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_PROTOTYPE);
+    ZxValue table = captured_parent_table(r, args[1]);
+    return table.type == ZX_OBJECT ? raw_field(r, table, args[0]) : zx_void();
   }
   if (id == ZX_BUILTIN_PROTOTYPE && n == 1 && args[0].type == ZX_STRING) {
     ZX_ONLY_BUILTIN(ZX_BUILTIN_PROTOTYPE);

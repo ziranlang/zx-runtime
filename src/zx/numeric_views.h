@@ -33,7 +33,8 @@ enum {
    * length, -1 out of bounds, and whether that follows its buffer's. */
   ZX_TA_KIND,
   ZX_TA_LENGTH,
-  ZX_TA_TRACKS
+  ZX_TA_TRACKS,
+  ZX_TA_INITIAL_OFFSET
 };
 
 static const char *const zx_view_names[ZX_TA_COUNT] = {0,
