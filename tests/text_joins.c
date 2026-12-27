@@ -89,6 +89,42 @@ static void growth(ZxRuntime *r, int front) {
   assert(r->heap_count < 200);
 }
 
+/* The two pieces can be separate allocations. A different byte between
+ * sampled positions must never compare equal, even at a shared boundary. */
+static void byte_joins(ZxRuntime *r) {
+  enum { LENGTH = 33513, SPLIT = 12037 };
+
+  unsigned char data[LENGTH];
+  for (size_t i = 0; i < LENGTH; i++) {
+    data[i] = (unsigned char)(i * 13 + i / 17);
+  }
+  held[0] = zx_byte_string(r, (const char *)data, SPLIT);
+  held[1] = zx_byte_string(r, (const char *)data + SPLIT, LENGTH - SPLIT);
+  held[2] = zx_byte_string(r, (const char *)data, LENGTH);
+  for (int round = 0; round < 2; round++) {
+    ZxValue combined = zx_join_strings(r, held[0], held[1]);
+    assert(combined.heap == held[2].heap);
+    assert(combined.heap->builtin == ZX_HEAP_BYTES);
+    for (size_t i = SPLIT - 1; i <= SPLIT; i++) {
+      data[i] ^= 1;
+      ZxValue a = zx_byte_string(r, (const char *)data, SPLIT);
+      ZxValue b = zx_byte_string(r, (const char *)data + SPLIT, LENGTH - SPLIT);
+      ZxValue different = zx_join_strings(r, a, b);
+      assert(!zx_same_value(different, held[2]));
+      assert(!memcmp(zx_byte_view(r, different), data, LENGTH));
+      data[i] ^= 1;
+    }
+    zx_collect(r);
+  }
+  ZxValue text = zx_string(r, held[0].heap->text, SPLIT);
+  ZxValue mixed = zx_join_strings(r, text, held[1]);
+  assert(mixed.heap->builtin != ZX_HEAP_BYTES && zx_same_value(mixed, held[2]));
+  held[2] = zx_void();
+  zx_collect(r);
+  ZxValue fresh = zx_join_strings(r, held[0], held[1]);
+  assert(!memcmp(zx_byte_view(r, fresh), data, LENGTH));
+}
+
 int main(void) {
   ZxRuntime r = {0};
   zx_initialize(&r);
@@ -100,6 +136,7 @@ int main(void) {
   random_joins(&r);
   growth(&r, 0);
   growth(&r, 1);
+  byte_joins(&r);
   r.roots = roots.parent;
   zx_dispose(&r);
   for (int i = 0; i < HELD; i++) {

@@ -131,17 +131,23 @@ static ZxValue heap(ZxRuntime *r, int type, size_t n) {
 
 /* A bounded, weak index of large immutable byte strings. A sample selects
  * a candidate only. Check every byte before sharing an existing allocation.
- * Rebuild on collection so transient data neither displaces long-lived strings
- * nor keeps any object alive. */
+ * Keep recent byte imports separate from survivors so short-lived values
+ * never displace long-lived strings. Collection clears both weak pointers
+ * before sweeping and indexes the survivors again. */
 static bool intern_length(size_t n) {
   return n >= 4096 && n <= 4 * 1024 * 1024;
 }
 
-static unsigned byte_slot(const char *bytes, const uint16_t *text, size_t length) {
+/* Hash the same positions in raw bytes, contiguous units or a pair of spans. */
+static unsigned byte_slot(const char *bytes, const uint16_t *text, size_t first,
+                          const uint16_t *tail, size_t second) {
+  size_t length = first + second;
   uint32_t hash = (uint32_t)length;
   for (size_t i = 0; i < 8; i++) {
     size_t at = (length - 1) * i / 7;
-    unsigned c = bytes ? (unsigned char)bytes[at] : text[at];
+    unsigned c = bytes        ? (unsigned char)bytes[at]
+                 : at < first ? text[at]
+                              : tail[at - first];
     hash = (hash ^ c) * 16777619u;
   }
   return hash >> 26;
@@ -170,11 +176,14 @@ ZxValue zx_byte_string(ZxRuntime *r, const char *bytes, size_t length) {
       return (ZxValue){ZX_STRING, .heap = known};
     }
   } else if (intern_length(length)) {
-    ZxHeap *known = r->interned_bytes[byte_slot(bytes, NULL, length)];
+    unsigned index = byte_slot(bytes, NULL, length, NULL, 0);
+    slot = &r->interned_bytes[index].recent;
+    ZxHeap *known = r->interned_bytes[index].survivor;
     if (known && known->length == length) {
       ZxValue value = {ZX_STRING, .heap = known};
       const char *view = zx_byte_view(r, value);
       if (view && !memcmp(view, bytes, length)) {
+        *slot = known;
         return value;
       }
     }
@@ -1120,6 +1129,22 @@ ZxValue zx_join_strings(ZxRuntime *r, ZxValue left, ZxValue right) {
   }
   if (second > SIZE_MAX / sizeof(uint16_t) - first) {
     zx_error("string length overflow");
+  }
+  /* Rejoining chunks of an imported buffer can reuse its immutable storage.
+   * Ignore small appends and prepends so repeated growth remains linear.
+   * A matching sample is only a hint. Verify both spans in full. */
+  size_t length = first + second;
+  if (bytes && intern_length(length) && first >= length / 8 && second >= length / 8) {
+    unsigned index = byte_slot(NULL, left.heap->text, first, right.heap->text, second);
+    ZxHeap *known = r->interned_bytes[index].recent;
+    if (!known || known->length != length) {
+      known = r->interned_bytes[index].survivor;
+    }
+    if (known && known->length == length &&
+        !memcmp(known->text, left.heap->text, first * sizeof *known->text) &&
+        !memcmp(known->text + first, right.heap->text, second * sizeof *known->text)) {
+      return (ZxValue){ZX_STRING, .heap = known};
+    }
   }
   ZxValue joined;
   if (!joined_before(left.heap) && joined_before(right.heap)) {
@@ -4667,7 +4692,8 @@ static size_t survive(ZxRuntime *r, ZxHeap *h, size_t allowance) {
     allowance += extra < ZX_ALLOWANCE - allowance ? extra : ZX_ALLOWANCE - allowance;
   }
   if (h->type == ZX_STRING && h->builtin == ZX_HEAP_BYTES && intern_length(h->length)) {
-    r->interned_bytes[byte_slot(NULL, h->text, h->length)] = h;
+    unsigned index = byte_slot(NULL, h->text, h->length, NULL, 0);
+    r->interned_bytes[index].survivor = h;
   }
   h->mark = NULL;
   return allowance;

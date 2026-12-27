@@ -545,7 +545,10 @@ struct ZxRuntime {
   ZxHeap *heap;
   ZxHeap *spare_string;
   struct ZxHeapPool *heap_pool;
-  ZxHeap *interned_bytes[64];
+
+  struct {
+    ZxHeap *survivor, *recent;
+  } interned_bytes[64];
   ZxHeap *short_ascii[128];
   ZxTexts texts;
   ZxValue empty_pack;
