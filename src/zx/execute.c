@@ -922,7 +922,68 @@ static inline void zx_move_register(ZxValue *to, const ZxValue *from) {
           : "d0", "d1");
 #endif
 }
+
+/* Only arithmetic steps can stay in this loop. Return to the shared dispatcher
+   before a branch, source event, call or safepoint. The low opcode bit means
+   the right operand was folded and its register must still be written. */
+static inline ZxStep *zx_arm_float_steps(ZxStep *s, ZxValue *regs) {
+  _Static_assert(STEP_F64_SUB == STEP_F64_ADD + 2 && STEP_F64_MUL == STEP_F64_ADD + 4 &&
+                     STEP_F64_DIV == STEP_F64_ADD + 6 &&
+                     STEP_F64_DIV_K == STEP_F64_ADD + 7,
+                 "expected paired floating point steps");
+  for (unsigned op = s->op - STEP_F64_ADD; op < 8; op = (++s)->op - STEP_F64_ADD) {
+    double x = regs[s->b].number, y, result;
+    if (op & 1) {
+      y = s->number;
+      regs[s->d].number = y;
+      regs[s->d].type = ZX_NUMBER;
+    } else {
+      y = regs[s->d].number;
+    }
+    /* Use scalar FP even on ARMv7: NEON single precision would lose bits.
+       Keep each instruction distinct, including multiply followed by add. */
+#ifdef __aarch64__
+    __asm__("tbnz %w[op], #2, 2f\n\t"
+            "tbnz %w[op], #1, 1f\n\t"
+            "fadd %d[out], %d[x], %d[y]\n\tb 4f\n"
+            "1: fsub %d[out], %d[x], %d[y]\n\tb 4f\n"
+            "2: tbnz %w[op], #1, 3f\n\t"
+            "fmul %d[out], %d[x], %d[y]\n\tb 4f\n"
+            "3: fdiv %d[out], %d[x], %d[y]\n4:"
+            : [out] "=w"(result)
+            : [op] "r"(op), [x] "w"(x), [y] "w"(y));
+#else
+    __asm__("tst %[op], #4\n\tbne 2f\n\t"
+            "tst %[op], #2\n\tbne 1f\n\t"
+            "vadd.f64 %P[out], %P[x], %P[y]\n\tb 4f\n"
+            "1: vsub.f64 %P[out], %P[x], %P[y]\n\tb 4f\n"
+            "2: tst %[op], #2\n\tbne 3f\n\t"
+            "vmul.f64 %P[out], %P[x], %P[y]\n\tb 4f\n"
+            "3: vdiv.f64 %P[out], %P[x], %P[y]\n4:"
+            : [out] "=w"(result)
+            : [op] "r"(op), [x] "w"(x), [y] "w"(y)
+            : "cc");
 #endif
+    regs[s->a].number = result;
+    regs[s->a].type = ZX_NUMBER;
+  }
+  return s;
+}
+#endif
+
+/* The callee's slots are disjoint from the caller's registers. Source
+   indices may repeat and the receiver may already occupy the first slot. */
+static inline void zx_step_arguments(ZxValue *to, const ZxValue *regs,
+                                     const uint32_t *from, uint32_t start,
+                                     uint32_t count) {
+  for (uint32_t i = start; i < count; i++) {
+#if defined(__ANDROID__) && defined(__ARM_NEON)
+    zx_move_register(to + i, regs + from[i]);
+#else
+    zx_step_copy(to + i, regs + from[i]);
+#endif
+  }
+}
 
 static inline int zx_step_same(const ZxValue *a, const ZxValue *b) {
   if (a->type != b->type) {
@@ -1131,9 +1192,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       if (callee && s->c == callee->arity && !callee->own_arguments &&
           (next = zx_step_enter(r, callee, zx_direct_closure(r, s->b), 0))) {
         ZxValue *registers = next->frame.registers, *locals = next->frame.locals;
-        for (uint32_t i = 0; i < callee->arity; i++) {
-          zx_step_copy(locals + i, regs + from[i]);
-        }
+        zx_step_arguments(locals, regs, from, 0, callee->arity);
         for (uint32_t i = 0; i < callee->arguments; i++) {
           zx_step_copy(registers + callee->steps[i].code->args[0], regs + from[i]);
         }
@@ -1150,9 +1209,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       }
       ZxValue values[8];
       if (s->c <= 8) {
-        for (uint32_t i = 0; i < s->c; i++) {
-          zx_step_copy(values + i, regs + from[i]);
-        }
+        zx_step_arguments(values, regs, from, 0, s->c);
         regs[s->a] = zx_call_direct(LAST(), s->b, values, s->c);
       } else {
         zx_step_any(LAST(), frame, s->code, plan->code, args, argc);
@@ -1215,12 +1272,8 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
           if (self) {
             zx_step_copy(locals, regs + s->b);
           }
-          for (uint32_t i = self; i < callee->arity; i++) {
-            zx_step_copy(locals + i, regs + from[i]);
-          }
-          for (uint32_t i = 0; i < extra; i++) {
-            zx_step_copy(own + i, regs + from[i]);
-          }
+          zx_step_arguments(locals, regs, from, self, callee->arity);
+          zx_step_arguments(own, regs, from, 0, extra);
           for (uint32_t i = 0; i < callee->plain; i++) {
             zx_step_copy(next->frame.registers + callee->steps[i].code->args[0],
                          self && !i ? regs + s->b : regs + from[i]);
@@ -1239,9 +1292,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       }
       ZxValue values[8];
       if (count <= 8 && !self) {
-        for (uint32_t i = 0; i < count; i++) {
-          zx_step_copy(values + i, regs + from[i]);
-        }
+        zx_step_arguments(values, regs, from, 0, count);
         regs[s->a] = zx_call_values(LAST(), fn, values, count);
       } else {
         zx_step_any(LAST(), frame, s->code, plan->code, args, argc);
@@ -1260,9 +1311,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       zx_heap_safepoint(r);
       const uint32_t *from = s->code->args + 2;
       ZxValue values[8];
-      for (uint32_t i = 0; i < s->c; i++) {
-        zx_step_copy(values + i, regs + from[i]);
-      }
+      zx_step_arguments(values, regs, from, 0, s->c);
       ZxValue builtin = (zx_builtin)(r, s->b);
       regs[s->a] = zx_call_values(LAST(), builtin, values, s->c);
       NEXT()
@@ -1389,6 +1438,15 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
   }
       ZX_I32_STEPS(X)
 #undef X
+#if defined(__ANDROID__) && defined(__ARM_NEON)
+#define X(name, value)                                                                 \
+  case STEP_F64_##name:                                                                \
+  case STEP_F64_##name##_K:
+      ZX_FLOAT_STEPS(X)
+#undef X
+      s = zx_arm_float_steps(s, regs);
+      continue;
+#else
 #define X(name, value)                                                                 \
   case STEP_F64_##name: {                                                              \
     OPERANDS                                                                           \
@@ -1402,6 +1460,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
   }
       ZX_FLOAT_STEPS(X)
 #undef X
+#endif
 #define X(name, value)                                                                 \
   case STEP_COMPARE_##name: {                                                          \
     OPERANDS                                                                           \

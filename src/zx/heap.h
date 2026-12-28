@@ -243,9 +243,34 @@ static inline ZxValue zx_read_value(const ZxValue *value) {
 
 /* Four slots at a time keep each clear a fixed size the compiler can inline. */
 static inline void zx_clear_values(ZxValue *values, size_t count) {
+#if defined(__ANDROID__) && defined(__ARM_NEON)
+  _Static_assert(sizeof(ZxValue) == 16 && ZX_VOID == 0, "zeroed register layout");
+  if (count >= 4) {
+    size_t blocks = count / 4;
+    count %= 4;
+#ifdef __aarch64__
+    __asm__ volatile("movi v0.16b, #0\n"
+                     "1: stp q0, q0, [%0], #32\n\t"
+                     "stp q0, q0, [%0], #32\n\t"
+                     "subs %1, %1, #1\n\tb.ne 1b"
+                     : "+&r"(values), "+&r"(blocks)
+                     :
+                     : "v0", "cc", "memory");
+#else
+    __asm__ volatile("veor q0, q0, q0\n\tveor q1, q1, q1\n"
+                     "1: vst1.8 {d0-d3}, [%0]!\n\t"
+                     "vst1.8 {d0-d3}, [%0]!\n\t"
+                     "subs %1, %1, #1\n\tbne 1b"
+                     : "+&r"(values), "+&r"(blocks)
+                     :
+                     : "q0", "q1", "cc", "memory");
+#endif
+  }
+#else
   for (; count >= 4; count -= 4, values += 4) {
     memset(values, 0, 4 * sizeof *values);
   }
+#endif
   for (; count; count--, values++) {
     memset(values, 0, sizeof *values);
   }
