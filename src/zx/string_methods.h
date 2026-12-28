@@ -37,11 +37,64 @@ static inline ZxSearchWords search_broadcast(unsigned unit) {
   return words;
 }
 
+static inline size_t search_candidates(const uint16_t *block, const uint16_t *needle,
+                                       size_t width, unsigned mask, int reverse,
+                                       unsigned bits_per_word) {
+  while (mask) {
+    unsigned bit = reverse ? 31u - __builtin_clz(mask) : (unsigned)__builtin_ctz(mask);
+    size_t lane = bit / bits_per_word;
+    if (width <= 2 ||
+        !memcmp(block + lane + 1, needle + 1, (width - 2) * sizeof *block)) {
+      return lane;
+    }
+    mask &= ~(1u << bit);
+  }
+  return SIZE_MAX;
+}
+
+/* AVX-512BW compares 32 possible starts directly into a bit mask. Check
+   the CPU and OS vector support before entering this function. */
+#include <immintrin.h>
+
+__attribute__((target("avx512bw"))) static size_t
+search_wide(const uint16_t *text, const uint16_t *needle, size_t width, size_t begin,
+            size_t count, int reverse) {
+  const __m512i first = _mm512_set1_epi16(needle[0]);
+  const __m512i last = _mm512_set1_epi16(needle[width - 1]);
+  while (count >= 32) {
+    size_t base = reverse ? begin + count - 32 : begin;
+    const uint16_t *block = text + base;
+    unsigned mask = _mm512_cmpeq_epi16_mask(_mm512_loadu_si512(block), first);
+    mask &= _mm512_cmpeq_epi16_mask(_mm512_loadu_si512(block + width - 1), last);
+    if (mask) {
+      size_t lane = search_candidates(block, needle, width, mask, reverse, 1);
+      if (lane != SIZE_MAX) {
+        return base + lane;
+      }
+    }
+    count -= 32;
+    if (!reverse) {
+      begin += 32;
+    }
+  }
+  return SIZE_MAX;
+}
+
 /* Each lane represents one legal starting position, including the last one.
    The endpoint load therefore ends at or before the final code unit. */
 static inline size_t search_blocks(const uint16_t *text, const uint16_t *needle,
                                    size_t width, size_t begin, size_t count,
                                    int reverse) {
+  if (count >= 32 && __builtin_cpu_supports("avx512bw")) {
+    size_t found = search_wide(text, needle, width, begin, count, reverse);
+    if (found != SIZE_MAX) {
+      return found;
+    }
+    if (!reverse) {
+      begin += count - count % 32;
+    }
+    count %= 32;
+  }
   ZxSearchWords first = search_broadcast(needle[0]);
   ZxSearchWords last = search_broadcast(needle[width - 1]);
   while (count >= 8) {
@@ -60,15 +113,11 @@ static inline size_t search_blocks(const uint16_t *text, const uint16_t *needle,
             : "xmm0", "xmm1");
     /* Each matching word sets two bits. Keep one and visit in search order. */
     mask &= 0x5555;
-    while (mask) {
-      unsigned bit =
-          reverse ? 31u - __builtin_clz(mask) : (unsigned)__builtin_ctz(mask);
-      size_t at = base + bit / 2;
-      if (width <= 2 ||
-          !memcmp(text + at + 1, needle + 1, (width - 2) * sizeof *text)) {
-        return at;
+    if (mask) {
+      size_t lane = search_candidates(block, needle, width, mask, reverse, 2);
+      if (lane != SIZE_MAX) {
+        return base + lane;
       }
-      mask &= ~(1u << bit);
     }
     count -= 8;
     if (!reverse) {

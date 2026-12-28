@@ -157,10 +157,10 @@ static void conversion_blocks(ZxRuntime *r) {
 static void search_positions(ZxRuntime *r) {
   unsigned saved = r->texts.searches;
   r->texts.searches |= (1u << ZX_SEARCH_INDEX) | (1u << ZX_SEARCH_LAST_INDEX);
-  uint16_t units[64], pattern[18];
+  uint16_t units[160], pattern[18];
   const uint16_t alphabet[] = {0, 'a', 'a', 'a', 0x20ac, 0xd800, 0xdc00};
   for (size_t trial = 0; trial < 2048; trial++) {
-    size_t length = trial % 65, width = draw(19);
+    size_t length = trial % 161, width = draw(19);
     for (size_t i = 0; i < length; i++) {
       units[i] = alphabet[draw(7)];
     }
