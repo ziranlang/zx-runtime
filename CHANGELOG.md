@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Linux runs independent unsigned arithmetic in batches and preserves the order of floating-point sums.
 - Hosts with isolated memory can park for positive atomic wait timeouts and enforce blocking restrictions.
 - Hosts can distinguish fixed private buffers from shared or resizable storage even after detachment.
 - Android ARM hosts batch register moves and arithmetic, select branch targets and use vector instructions to pass arguments and clear stack slots.

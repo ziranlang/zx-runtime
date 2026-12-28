@@ -170,6 +170,168 @@ static int zx_reduce_tail(const ZxScalarTrace *t, unsigned counter, unsigned fir
   return 1;
 }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+static int zx_reduce_word(double x) {
+  return x >= 0 && x <= UINT32_MAX && x == (uint32_t)x;
+}
+
+static int zx_reduce_scalar(const ZxScalarTrace *t, const double *v, unsigned id,
+                            double *value) {
+  if (id >= ZX_TRACE_REGS) {
+    return zx_trace_sample(t, id, NULL, 0, value);
+  }
+  if (t->alias[id] != id || t->type[id] != ZX_NUMBER) {
+    return 0;
+  }
+  *value = v[id];
+  return 1;
+}
+
+/* Prove a unit-stride unsigned range and a single chain of independent
+   operations. Dispatch each operation once per column. Only the final
+   accumulation can depend on the preceding lane. */
+static int zx_reduce_words(const ZxScalarTrace *t, ZxFrame *frame, const double *v) {
+  unsigned k = t->invariant, count = t->count;
+  if (count < k + 4 || count > ZX_REDUCE_STEPS || t->carried != 2 || t->unrolled ||
+      t->store || t->append || t->reads_array || t->memory || t->memory_store ||
+      t->field_count || t->cells || t->method_count || t->map_method_count ||
+      t->callee_count || t->binding_count) {
+    return 0;
+  }
+  for (unsigned i = 0; i < k; ++i) {
+    if (t->steps[i].op != ZX_TRACE_CONSTANT) {
+      return 0;
+    }
+  }
+  const ZxTraceStep *test = t->steps + k, *inc = t->steps + count - 1;
+  unsigned counter = test->left;
+  unsigned sum = t->carry[t->carry[0] == counter];
+  double end, stride;
+  const unsigned add = ZX01_I32 | (ZX01_ADD << 8);
+  if (test->bits != (ZX01_I32 | (ZX01_COMPARE << 8) | (6 << 16)) ||
+      test[1].op != ZX_TRACE_TRUE || test[1].left != ZX_TRACE_REGS + k ||
+      counter >= ZX_TRACE_REGS || counter >= frame->nregisters ||
+      (t->carry[0] != counter && t->carry[1] != counter) || sum >= frame->nregisters ||
+      t->type[counter] != ZX_NUMBER || t->type[sum] != ZX_NUMBER ||
+      t->alias[counter] != ZX_TRACE_REGS + count - 1 ||
+      t->alias[sum] != ZX_TRACE_REGS + count - 2 || inc->op != ZX_TRACE_I32 ||
+      inc->bits != add || inc->left != counter ||
+      !zx_reduce_scalar(t, v, inc->right, &stride) || stride != 1 ||
+      !zx_reduce_scalar(t, v, test->right, &end) || !zx_reduce_word(end) ||
+      !zx_reduce_word(v[counter]) || v[counter] >= end) {
+    return 0;
+  }
+  uint32_t start = v[counter], n = (uint32_t)end - start;
+  if (n > zx_trace_limit(t)) {
+    n = zx_trace_limit(t);
+  }
+  /* Replay the last iteration when other registers are live at exit. */
+  n = (n - !t->commit) / ZX_REDUCE_WIDTH * ZX_REDUCE_WIDTH;
+  if (!n) {
+    return 0;
+  }
+  unsigned last = count - 2;
+  uint32_t mask = UINT32_MAX;
+  const ZxTraceStep *update = t->steps + last;
+  if (update->op == ZX_TRACE_I32 && update->bits == (ZX01_I32 | (ZX01_BAND << 8))) {
+    double value;
+    if (last == k + 2 || update->left != ZX_TRACE_REGS + last - 1 ||
+        !zx_reduce_scalar(t, v, update->right, &value) || !zx_reduce_word(value)) {
+      return 0;
+    }
+    mask = value;
+    --last;
+    --update;
+  }
+  unsigned op[ZX_REDUCE_STEPS], input = counter;
+  double rhs[ZX_REDUCE_STEPS];
+  int real = 0;
+  for (unsigned i = k + 2; i < last; ++i) {
+    const ZxTraceStep *s = t->steps + i;
+    if (s->left != input) {
+      return 0;
+    }
+    input = ZX_TRACE_REGS + i;
+    if (!real && s->op == ZX_TRACE_TYPED_CONV &&
+        s->bits == (4 | (ZX01_I32 << 8) | (ZX01_F64 << 16))) {
+      real = 1;
+      op[i] = ZX_TRACE_TYPED_CONV;
+      continue;
+    }
+    if (!zx_reduce_scalar(t, v, s->right, rhs + i)) {
+      return 0;
+    }
+    if (real) {
+      if (s->op < ZX_TRACE_PLAIN || s->op > ZX_TRACE_PLAIN + 2) {
+        return 0;
+      }
+      op[i] = s->op;
+    } else {
+      if (s->op != ZX_TRACE_I32 || (s->bits & ~0xff00ULL) != ZX01_I32 ||
+          !zx_reduce_word(rhs[i])) {
+        return 0;
+      }
+      op[i] = s->bits >> 8;
+      if (op[i] == ZX01_UREM && rhs[i] &&
+          !((uint32_t)rhs[i] & ((uint32_t)rhs[i] - 1))) {
+        op[i] = ZX01_BAND;
+        --rhs[i];
+      }
+      if (op[i] != ZX01_ADD && op[i] != ZX01_SUB && op[i] != ZX01_MUL &&
+          op[i] != ZX01_BAND && op[i] != ZX01_BOR && op[i] != ZX01_XOR) {
+        return 0;
+      }
+    }
+  }
+  if (update->left != sum || update->right != input ||
+      (real ? update->op != ZX_TRACE_PLAIN || last != count - 2
+            : update->op != ZX_TRACE_I32 || update->bits != add ||
+                  !zx_reduce_word(v[sum]))) {
+    return 0;
+  }
+  double total = v[sum];
+  uint32_t bits = real ? 0 : (uint32_t)total;
+  for (unsigned base = 0; base < n; base += ZX_REDUCE_WIDTH) {
+    uint32_t words[ZX_REDUCE_WIDTH];
+    double numbers[ZX_REDUCE_WIDTH];
+    for (unsigned j = 0; j < ZX_REDUCE_WIDTH; ++j) {
+      words[j] = start + base + j;
+    }
+    for (unsigned i = k + 2; i < last; ++i) {
+#define ZX_LANES(code, expression)                                                     \
+  case code:                                                                           \
+    for (unsigned j = 0; j < ZX_REDUCE_WIDTH; ++j) {                                   \
+      expression;                                                                      \
+    }                                                                                  \
+    break
+      switch (op[i]) {
+        ZX_LANES(ZX01_ADD, words[j] += (uint32_t)rhs[i]);
+        ZX_LANES(ZX01_SUB, words[j] -= (uint32_t)rhs[i]);
+        ZX_LANES(ZX01_MUL, words[j] *= (uint32_t)rhs[i]);
+        ZX_LANES(ZX01_BAND, words[j] &= (uint32_t)rhs[i]);
+        ZX_LANES(ZX01_BOR, words[j] |= (uint32_t)rhs[i]);
+        ZX_LANES(ZX01_XOR, words[j] ^= (uint32_t)rhs[i]);
+        ZX_LANES(ZX_TRACE_TYPED_CONV, numbers[j] = words[j]);
+        ZX_LANES(ZX_TRACE_PLAIN, numbers[j] += rhs[i]);
+        ZX_LANES(ZX_TRACE_PLAIN + 1, numbers[j] -= rhs[i]);
+        ZX_LANES(ZX_TRACE_PLAIN + 2, numbers[j] *= rhs[i]);
+      }
+#undef ZX_LANES
+    }
+    for (unsigned j = 0; j < ZX_REDUCE_WIDTH; ++j) {
+      if (real) {
+        total += numbers[j];
+      } else {
+        bits = (bits + words[j]) & mask;
+      }
+    }
+  }
+  frame->registers[counter].number = start + n;
+  frame->registers[sum].number = real ? total : bits;
+  return t->commit ? ZX_TRACE_COMMITTED : ZX_TRACE_REPLAY;
+}
+#endif
+
 /* Only the counter and a copy of the current item can change alongside
    a single sum or a write-only list. Preserve the final append for replay
    even when a filter skipped the write or the list just reached capacity. */
@@ -188,6 +350,11 @@ static int zx_trace_columns(const ZxScalarTrace *primary, const ZxScalarTrace *o
     return 0;
   }
   const ZxTraceStep *test = primary->steps + k;
+#if defined(__linux__) && !defined(__ANDROID__)
+  if (!state && !destination && fork == ZX_TRACE_STEPS && test->op == ZX_TRACE_I32) {
+    return zx_reduce_words(primary, frame, v);
+  }
+#endif
   unsigned counter = state ? ZX_TRACE_REGS + k : test->left;
   unsigned bound = state ? 255 : test->right;
   double end = 0;
