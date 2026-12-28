@@ -196,6 +196,27 @@ static void search_positions(ZxRuntime *r) {
   r->texts.searches = saved;
 }
 
+static void short_translations(ZxRuntime *r) {
+  const char sample[] = "a\0\xc3\xa9\xf0\x9f\x8c\xb1";
+  ZxValue first = zx_utf8_bytes(r, sample, sizeof sample - 1);
+  size_t before = r->heap_count;
+  for (int i = 0; i < 1000; ++i) {
+    assert(zx_utf8_bytes(r, sample, sizeof sample - 1).heap == first.heap);
+  }
+  assert(r->heap_count == before);
+  const uint16_t expected[] = {'a', 0, 0xe9, 0xd83c, 0xdf31};
+  assert(first.heap->length == 5 &&
+         !memcmp(first.heap->text, expected, sizeof expected));
+  zx_collect(r);
+  char invalid[ZX_SHORT_TEXT_LIMIT];
+  memset(invalid, 0xff, sizeof invalid);
+  ZxValue replacement = zx_utf8_bytes(r, invalid, sizeof invalid);
+  assert(replacement.heap->length == sizeof invalid);
+  for (size_t i = 0; i < sizeof invalid; i++) {
+    assert(replacement.heap->text[i] == 0xfffd);
+  }
+}
+
 int main(void) {
   ZxRuntime r = {0};
   zx_initialize(&r);
@@ -204,6 +225,7 @@ int main(void) {
     keep(i, zx_utf8(&r, ""), calloc(1, 2), 0);
   }
   r.roots = &roots;
+  short_translations(&r);
   conversion_blocks(&r);
   random_joins(&r);
   growth(&r, 0);

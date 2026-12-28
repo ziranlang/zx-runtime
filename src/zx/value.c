@@ -413,8 +413,12 @@ ZxValue zx_string(ZxRuntime *r, const uint16_t *p, size_t n) {
 #if defined(__linux__) && defined(__x86_64__) && defined(__SSE2__) &&                  \
     !defined(__ANDROID__) && defined(__GNUC__)
 #define ZX_LINUX_TEXT_SSE2 1
-#elif defined(__ANDROID__) && defined(__ARM_NEON)
-#define ZX_ANDROID_TEXT_NEON 1
+#endif
+#if defined(__GNUC__) && defined(__SSE2__) && (defined(__i386__) || defined(__x86_64__))
+#define ZX_TEXT_SSE2 1
+#elif defined(__GNUC__) && defined(__ARM_NEON) &&                                      \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define ZX_TEXT_NEON 1
 
 /* The prefix has already been checked while counting UTF-16 units. */
 static inline size_t widen_ascii_blocks(const char *s, size_t length, uint16_t *out) {
@@ -483,7 +487,7 @@ static inline bool pack_ascii(const uint16_t *text, char *out) {
 /* The ASCII bytes S starts with, but for up to seven, widened to P if given. */
 static inline size_t widen_ascii(const char *s, size_t n, uint16_t *p) {
   size_t at = 0;
-#ifdef ZX_LINUX_TEXT_SSE2
+#ifdef ZX_TEXT_SSE2
   for (; n - at >= 16; at += 16) {
     unsigned mask;
     __asm__("movdqu (%1), %%xmm0\n\t"
@@ -592,8 +596,33 @@ static ZxValue string_span(ZxRuntime *r, const uint16_t *text, size_t length) {
 }
 
 static inline void copy_ascii_prefix(const char *src, size_t n, uint16_t *dst) {
-#ifdef ZX_ANDROID_TEXT_NEON
+#ifdef ZX_TEXT_NEON
   size_t i = n >= 8 ? widen_ascii_blocks(src, n, dst) : 0;
+#elif defined(ZX_TEXT_SSE2)
+  /* Prefix bytes were checked during the sizing pass. Widen each only once. */
+  size_t i = 0;
+  for (; n - i >= 16; i += 16) {
+    __asm__ volatile("movdqu (%0), %%xmm0\n\t"
+                     "pxor %%xmm1, %%xmm1\n\t"
+                     "movdqa %%xmm0, %%xmm2\n\t"
+                     "punpcklbw %%xmm1, %%xmm0\n\t"
+                     "punpckhbw %%xmm1, %%xmm2\n\t"
+                     "movdqu %%xmm0, (%1)\n\t"
+                     "movdqu %%xmm2, 16(%1)"
+                     :
+                     : "r"(src + i), "r"(dst + i)
+                     : "xmm0", "xmm1", "xmm2", "memory");
+  }
+  if (n - i >= 8) {
+    __asm__ volatile("movq (%0), %%xmm0\n\t"
+                     "pxor %%xmm1, %%xmm1\n\t"
+                     "punpcklbw %%xmm1, %%xmm0\n\t"
+                     "movdqu %%xmm0, (%1)"
+                     :
+                     : "r"(src + i), "r"(dst + i)
+                     : "xmm0", "xmm1", "memory");
+    i += 8;
+  }
 #else
   size_t i = widen_ascii(src, n, dst);
 #endif
@@ -617,6 +646,14 @@ ZxValue zx_utf8_bytes(ZxRuntime *r, const char *s, size_t n) {
     if (short_bytes_equal(known, 0, s, n)) {
       return (ZxValue){ZX_STRING, .heap = known};
     }
+  }
+  /* Each input byte yields at most one UTF-16 unit, even on invalid input.
+     Short translations can use the same weak cache as immutable spans. */
+  if (prefix < n && n <= ZX_SHORT_TEXT_LIMIT) {
+    uint16_t units[ZX_SHORT_TEXT_LIMIT];
+    copy_ascii_prefix(s, prefix, units);
+    size_t used = decode_utf8(s + prefix, n - prefix, units + prefix);
+    return string_span(r, units, prefix + used);
   }
   size_t length = prefix;
   if (prefix < n) {
@@ -747,7 +784,7 @@ size_t zx_encode_utf8(const ZxHeap *string, char *s) {
   }
   size_t at = 0;
   size_t i = 0;
-#ifdef ZX_ANDROID_TEXT_NEON
+#ifdef ZX_TEXT_NEON
   /* Most property names fit in a partial block. Finish the prefix without
      returning to the Unicode loop for each byte or probing mixed blocks again. */
   const uint16_t *text = string->text;
@@ -764,11 +801,11 @@ size_t zx_encode_utf8(const ZxHeap *string, char *s) {
     return i;
   }
   at = i;
-#elif defined(ZX_LINUX_TEXT_SSE2)
+#elif defined(ZX_TEXT_SSE2)
   size_t next_block = 0;
 #endif
   while (i < string->length) {
-#ifdef ZX_LINUX_TEXT_SSE2
+#ifdef ZX_TEXT_SSE2
     if (i >= next_block && string->length - i >= 16) {
       /* Check all nine upper bits of both halves before packing. Saturation
          alone would silently turn surrogates into NULs. Never store on failure. */
