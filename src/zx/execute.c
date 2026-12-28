@@ -92,63 +92,72 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
 
 #define ZX_FLOAT_STEPS(X) X(ADD, x + y) X(SUB, x - y) X(MUL, x *y) X(DIV, x / y)
 
-enum {
-  STEP_ANY,
-  STEP_LINE,
-  STEP_NUMBER,
-  STEP_MOVE,
-  STEP_MOVE2,
-  STEP_MOVE3,
-  STEP_CLEAR,
-  STEP_GLOBAL_GET,
-  STEP_GLOBAL_SET,
-  STEP_STRING,
-  STEP_UNDEFINED,
-  STEP_SELECT,
-  STEP_CONVERT,
-  STEP_UNBOX,
-  STEP_GET,
-  STEP_LOOP,
-  STEP_REPEAT,
-  STEP_JUMP,
 #ifdef ZX_LIVE_CODE
-  STEP_TURN,
+#define ZX_TURN_STEP(X) X(STEP_TURN)
+#else
+#define ZX_TURN_STEP(X)
 #endif
-  STEP_BRANCH,
-  STEP_RETURN,
-  STEP_DIRECT,
-  STEP_CALL,
-  STEP_METHOD,
-  STEP_BUILTIN,
-  STEP_INTRINSIC,
-  STEP_TYPE,
-  STEP_LENGTH,
-  STEP_SAME,
-  STEP_TEST_SAME,
-  STEP_ELEMENT,
-  STEP_ARITHMETIC,
-  STEP_NUMERIC,
-  STEP_WHOLE,
-  STEP_LOAD_U8,
-  STEP_LOAD_WORD,
-  STEP_LOAD,
-  STEP_STORE_I8,
-  STEP_STORE_WORD,
-  STEP_STORE,
+#define ZX_BASE_STEPS(X)                                                               \
+  X(STEP_ANY)                                                                          \
+  X(STEP_LINE)                                                                         \
+  X(STEP_NUMBER)                                                                       \
+  X(STEP_MOVE)                                                                         \
+  X(STEP_MOVE2)                                                                        \
+  X(STEP_MOVE3)                                                                        \
+  X(STEP_CLEAR)                                                                        \
+  X(STEP_GLOBAL_GET)                                                                   \
+  X(STEP_GLOBAL_SET)                                                                   \
+  X(STEP_STRING)                                                                       \
+  X(STEP_UNDEFINED)                                                                    \
+  X(STEP_SELECT)                                                                       \
+  X(STEP_CONVERT)                                                                      \
+  X(STEP_UNBOX)                                                                        \
+  X(STEP_GET)                                                                          \
+  X(STEP_LOOP)                                                                         \
+  X(STEP_REPEAT)                                                                       \
+  X(STEP_JUMP)                                                                         \
+  ZX_TURN_STEP(X)                                                                      \
+  X(STEP_BRANCH)                                                                       \
+  X(STEP_RETURN)                                                                       \
+  X(STEP_DIRECT)                                                                       \
+  X(STEP_CALL)                                                                         \
+  X(STEP_METHOD)                                                                       \
+  X(STEP_BUILTIN)                                                                      \
+  X(STEP_INTRINSIC)                                                                    \
+  X(STEP_TYPE)                                                                         \
+  X(STEP_LENGTH)                                                                       \
+  X(STEP_SAME)                                                                         \
+  X(STEP_TEST_SAME)                                                                    \
+  X(STEP_ELEMENT)                                                                      \
+  X(STEP_ARITHMETIC)                                                                   \
+  X(STEP_NUMERIC)                                                                      \
+  X(STEP_WHOLE)                                                                        \
+  X(STEP_LOAD_U8)                                                                      \
+  X(STEP_LOAD_WORD)                                                                    \
+  X(STEP_LOAD)                                                                         \
+  X(STEP_STORE_I8)                                                                     \
+  X(STEP_STORE_WORD)                                                                   \
+  X(STEP_STORE)
 
-#define X(name, value) STEP_I32_##name, STEP_I32_##name##_K,
-  ZX_I32_STEPS(X)
+#define ZX_ENTRY(id) id,
+
+enum {
+  ZX_BASE_STEPS(ZX_ENTRY)
+
+#define X(name, value) ZX_ENTRY(STEP_I32_##name) ZX_ENTRY(STEP_I32_##name##_K)
+      ZX_I32_STEPS(X)
 #undef X
-#define X(name, value) STEP_COMPARE_##name, STEP_COMPARE_##name##_K,
-      ZX_COMPARE_STEPS(X)
-#undef X
-#define X(name, value) STEP_TEST_##name, STEP_TEST_##name##_K,
+#define X(name, value) ZX_ENTRY(STEP_COMPARE_##name) ZX_ENTRY(STEP_COMPARE_##name##_K)
           ZX_COMPARE_STEPS(X)
 #undef X
-#define X(name, value) STEP_F64_##name, STEP_F64_##name##_K,
-              ZX_FLOAT_STEPS(X)
+#define X(name, value) ZX_ENTRY(STEP_TEST_##name) ZX_ENTRY(STEP_TEST_##name##_K)
+              ZX_COMPARE_STEPS(X)
+#undef X
+#define X(name, value) ZX_ENTRY(STEP_F64_##name) ZX_ENTRY(STEP_F64_##name##_K)
+                  ZX_FLOAT_STEPS(X)
 #undef X
 };
+#undef ZX_ENTRY
 
 typedef struct {
   uint32_t op;
@@ -774,6 +783,43 @@ static ZxSteps *zx_steps_earned(ZxRuntime *r, uint32_t index, uint32_t entries) 
   return site->steps;
 }
 
+/* Keep the jump tables in read-only storage without one dynamic relocation
+   per handler. A zero displacement (including any reserved opcode) selects
+   the error path. Leave the indirect branch visible to Clang for Thumb and
+   AArch64 branch target protection. */
+#if defined(__ANDROID__) && defined(__ARM_NEON)
+#define ZX_ARM_DISPATCH
+
+static inline intptr_t zx_dispatch_offset(const int32_t *table, unsigned op) {
+  intptr_t offset;
+#if defined(__aarch64__)
+  __asm__("ldrsw %0, [%1, %w2, uxtw #2]"
+          : "=r"(offset)
+          : "r"(table), "r"(op), "m"(table[op]));
+#else
+  __asm__("ldr %0, [%1, %2, lsl #2]"
+          : "=r"(offset)
+          : "r"(table), "r"(op), "m"(table[op]));
+#endif
+  return offset;
+}
+
+#define ZX_DISPATCH(opcode)                                                            \
+  do {                                                                                 \
+    unsigned id = (opcode);                                                            \
+    if (id >= sizeof offsets / sizeof offsets[0])                                      \
+      goto bad_opcode;                                                                 \
+    goto *((char *) && bad_opcode + zx_dispatch_offset(offsets, id));                  \
+  bad_opcode:                                                                          \
+    zx_error("unknown instruction");                                                   \
+  } while (0)
+#define ZX_HANDLER(name, number) op_##name:
+#define ZX_END_HANDLER goto handled
+#else
+#define ZX_HANDLER(name, number) case number:
+#define ZX_END_HANDLER break
+#endif
+
 /* The instructions without a step of their own, with the ordinary checks. */
 static __attribute__((noinline)) void zx_step_any(ZxRuntime *r, ZxFrame *active,
                                                   const ZxInstruction *instruction,
@@ -785,16 +831,29 @@ static __attribute__((noinline)) void zx_step_any(ZxRuntime *r, ZxFrame *active,
   size_t count = instruction->count;
   uint32_t pc = (uint32_t)(instruction - code);
 #define ZX_STRAIGHT_OPS
-  switch (instruction->op) {
-#define ZX_INSTRUCTION(name, number, operands, ...)                                    \
-  case number:                                                                         \
-    ZX_ONLY_OPERATION(number);                                                         \
-    __VA_ARGS__ break;
+#ifdef ZX_ARM_DISPATCH
+  static const int32_t offsets[] = {
+#define ZX_INSTRUCTION(name, number, ...) [number] = &&op_handler_##name - &&bad_opcode,
 #include "instructions.def"
 #undef ZX_INSTRUCTION
+  };
+  ZX_DISPATCH(instruction->op);
+#else
+  switch (instruction->op) {
+#endif
+#define ZX_INSTRUCTION(name, number, operands, ...)                                    \
+  ZX_HANDLER(handler_##name, number)                                                   \
+  ZX_ONLY_OPERATION(number);                                                           \
+  __VA_ARGS__ ZX_END_HANDLER;
+#include "instructions.def"
+#undef ZX_INSTRUCTION
+#ifdef ZX_ARM_DISPATCH
+handled:;
+#else
   default:
     zx_error("unknown instruction");
   }
+#endif
 #undef ZX_STRAIGHT_OPS
 #undef frame
 }
@@ -1137,70 +1196,92 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     continue;                                                                          \
   }
   for (;;) {
-    switch (s->op) {
-    case STEP_LINE:
-      SEEN()
-      NEXT()
-    case STEP_NUMBER:
-      NUMBER(s->a, s->number);
-      NEXT()
-#if defined(__ANDROID__) && defined(__ARM_NEON)
-    case STEP_MOVE2:
-    case STEP_MOVE3:
-      /* Dispatch adjacent triples directly, without re-entering the full switch. */
-      do {
-        zx_move_register(regs + s->a, regs + s->b);
-        zx_move_register(regs + s->c, regs + s->d);
-        if (s->op == STEP_MOVE3) {
-          zx_move_register(regs + s->words[0], regs + s->words[1]);
-        }
-        ++s;
-      } while (s->op == STEP_MOVE3);
-      continue;
+#ifdef ZX_ARM_DISPATCH
+#define ZX_STEP_CASE(id) op_##id:
+#define ZX_ENTRY(id) [id] = &&op_##id - &&bad_opcode,
+    static const int32_t offsets[] = {ZX_BASE_STEPS(ZX_ENTRY)
+#define X(name, value) ZX_ENTRY(STEP_I32_##name) ZX_ENTRY(STEP_I32_##name##_K)
+                                          ZX_I32_STEPS(X)
+#undef X
+#define X(name, value) ZX_ENTRY(STEP_COMPARE_##name) ZX_ENTRY(STEP_COMPARE_##name##_K)
+                                              ZX_COMPARE_STEPS(X)
+#undef X
+#define X(name, value) ZX_ENTRY(STEP_TEST_##name) ZX_ENTRY(STEP_TEST_##name##_K)
+                                                  ZX_COMPARE_STEPS(X)
+#undef X
+#define X(name, value) ZX_ENTRY(STEP_F64_##name) ZX_ENTRY(STEP_F64_##name##_K)
+                                                      ZX_FLOAT_STEPS(X)
+#undef X
+    };
+#undef ZX_ENTRY
+    ZX_DISPATCH(s->op);
 #else
-    case STEP_MOVE3:
+#define ZX_STEP_CASE(id) case id:
+    switch (s->op) {
+#endif
+    ZX_STEP_CASE(STEP_LINE)
+    SEEN()
+    NEXT()
+    ZX_STEP_CASE(STEP_NUMBER)
+    NUMBER(s->a, s->number);
+    NEXT()
+#if defined(__ANDROID__) && defined(__ARM_NEON)
+    ZX_STEP_CASE(STEP_MOVE2)
+    ZX_STEP_CASE(STEP_MOVE3)
+    /* Dispatch adjacent triples directly, without re-entering the full switch. */
+    do {
+      zx_move_register(regs + s->a, regs + s->b);
+      zx_move_register(regs + s->c, regs + s->d);
+      if (s->op == STEP_MOVE3) {
+        zx_move_register(regs + s->words[0], regs + s->words[1]);
+      }
+      ++s;
+    } while (s->op == STEP_MOVE3);
+    continue;
+#else
+      ZX_STEP_CASE(STEP_MOVE3)
       zx_step_copy(regs + s->a, regs + s->b);
       zx_step_copy(regs + s->c, regs + s->d);
       zx_step_copy(regs + s->words[0], regs + s->words[1]);
       NEXT()
-    case STEP_MOVE2:
+      ZX_STEP_CASE(STEP_MOVE2)
       zx_step_copy(regs + s->a, regs + s->b);
       zx_step_copy(regs + s->c, regs + s->d);
       NEXT()
 #endif
-    case STEP_MOVE:
-      zx_step_copy(regs + s->a, regs + s->b);
-      NEXT()
-    case STEP_CLEAR:
-      zx_clear_values(regs + s->a, s->b);
-      NEXT()
-    case STEP_GLOBAL_GET:
-      zx_step_copy(regs + s->a, &r->program.modules[s->b].globals[s->c]);
-      NEXT()
-    case STEP_GLOBAL_SET:
-      zx_step_copy(&r->program.modules[s->b].globals[s->c], regs + s->a);
-      NEXT()
-    case STEP_STRING:
-      zx_step_copy(regs + s->a, r->program.strings + s->b);
-      NEXT()
-    case STEP_UNDEFINED:
-      zx_clear_values(regs + s->a, 1);
-      NEXT()
-    case STEP_SELECT:
-      zx_step_copy(regs + s->a, regs + (zx_condition(regs[s->b]) ? s->c : s->d));
-      NEXT()
-    case STEP_CONVERT:
-      SEEN()
-      regs[s->a] = zx_typed_convert(s->b, s->c, s->words[0], regs[s->d]);
-      NEXT()
-    case STEP_UNBOX:
-      SEEN()
-      if (!zx_unbox_matches(s->c, regs[s->b])) {
-        zx_step_unboxed(r, frame, s->code, plan);
-      }
-      zx_step_copy(regs + s->a, regs + s->b);
-      NEXT()
-    case STEP_GET: {
+    ZX_STEP_CASE(STEP_MOVE)
+    zx_step_copy(regs + s->a, regs + s->b);
+    NEXT()
+    ZX_STEP_CASE(STEP_CLEAR)
+    zx_clear_values(regs + s->a, s->b);
+    NEXT()
+    ZX_STEP_CASE(STEP_GLOBAL_GET)
+    zx_step_copy(regs + s->a, &r->program.modules[s->b].globals[s->c]);
+    NEXT()
+    ZX_STEP_CASE(STEP_GLOBAL_SET)
+    zx_step_copy(&r->program.modules[s->b].globals[s->c], regs + s->a);
+    NEXT()
+    ZX_STEP_CASE(STEP_STRING)
+    zx_step_copy(regs + s->a, r->program.strings + s->b);
+    NEXT()
+    ZX_STEP_CASE(STEP_UNDEFINED)
+    zx_clear_values(regs + s->a, 1);
+    NEXT()
+    ZX_STEP_CASE(STEP_SELECT)
+    zx_step_copy(regs + s->a, regs + (zx_condition(regs[s->b]) ? s->c : s->d));
+    NEXT()
+    ZX_STEP_CASE(STEP_CONVERT)
+    SEEN()
+    regs[s->a] = zx_typed_convert(s->b, s->c, s->words[0], regs[s->d]);
+    NEXT()
+    ZX_STEP_CASE(STEP_UNBOX)
+    SEEN()
+    if (!zx_unbox_matches(s->c, regs[s->b])) {
+      zx_step_unboxed(r, frame, s->code, plan);
+    }
+    zx_step_copy(regs + s->a, regs + s->b);
+    NEXT()
+    ZX_STEP_CASE(STEP_GET) {
       SEEN()
       zx_heap_safepoint(r);
       ZxValue object = zx_read_value(regs + s->b), key = zx_read_value(regs + s->c);
@@ -1212,14 +1293,14 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       }
       NEXT()
     }
-    case STEP_LOOP:
-      /* Enter the last committed trace of this loop on its first trip. */
-      if (ZX_STEP_TRACE && s->d != ZX_STEP_COLD &&
-          !zx_trace_enter(r, frame, plan->function, s->b, s->d)) {
-        s->d = ZX_STEP_COLD;
-      }
-      NEXT()
-    case STEP_REPEAT: {
+    ZX_STEP_CASE(STEP_LOOP)
+    /* Enter the last committed trace of this loop on its first trip. */
+    if (ZX_STEP_TRACE && s->d != ZX_STEP_COLD &&
+        !zx_trace_enter(r, frame, plan->function, s->b, s->d)) {
+      s->d = ZX_STEP_COLD;
+    }
+    NEXT()
+    ZX_STEP_CASE(STEP_REPEAT) {
       SEEN()
       TURN()
       ZxStep *top = plan->steps + s->a;
@@ -1247,22 +1328,22 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       continue;
     }
 #ifdef ZX_LIVE_CODE
-    case STEP_TURN:
-      SEEN()
-      TURN()
-      s = plan->steps + s->a;
-      continue;
+    ZX_STEP_CASE(STEP_TURN)
+    SEEN()
+    TURN()
+    s = plan->steps + s->a;
+    continue;
 #endif
-    case STEP_JUMP:
-      SEEN()
-      s = plan->steps + s->a;
-      continue;
-    case STEP_BRANCH: {
+    ZX_STEP_CASE(STEP_JUMP)
+    SEEN()
+    s = plan->steps + s->a;
+    continue;
+    ZX_STEP_CASE(STEP_BRANCH) {
       SEEN()
       s = zx_step_branch(zx_condition(regs[s->a]), s, plan->steps);
       continue;
     }
-    case STEP_RETURN: {
+    ZX_STEP_CASE(STEP_RETURN) {
       SEEN()
       ZxValue value = zx_read_value(regs + s->a);
       if (frame == base) {
@@ -1278,16 +1359,16 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       args = frame->args;
       argc = frame->argc;
 #else
-      plan = done->plan;
-      s = done->call;
-      args = done->args;
-      argc = done->argc;
+        plan = done->plan;
+        s = done->call;
+        args = done->args;
+        argc = done->argc;
 #endif
       regs[s->a].type = value.type;
       regs[s->a].word = value.word;
       NEXT()
     }
-    case STEP_DIRECT: {
+    ZX_STEP_CASE(STEP_DIRECT) {
       SEEN()
       zx_heap_safepoint(r);
       const uint32_t *from = s->code->args + 2;
@@ -1320,8 +1401,8 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       }
       NEXT()
     }
-    case STEP_METHOD:
-    case STEP_CALL: {
+    ZX_STEP_CASE(STEP_METHOD)
+    ZX_STEP_CASE(STEP_CALL) {
       SEEN()
       zx_heap_safepoint(r);
       const uint32_t *from = s->code->args + 2;
@@ -1403,14 +1484,14 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       }
       NEXT()
     }
-    case STEP_BUILTIN:
-      SEEN()
-      if (r->builtins[s->b].type != ZX_FUNCTION) {
-        (zx_builtin)(r, s->b);
-      }
-      zx_step_copy(regs + s->a, r->builtins + s->b);
-      NEXT()
-    case STEP_INTRINSIC: {
+    ZX_STEP_CASE(STEP_BUILTIN)
+    SEEN()
+    if (r->builtins[s->b].type != ZX_FUNCTION) {
+      (zx_builtin)(r, s->b);
+    }
+    zx_step_copy(regs + s->a, r->builtins + s->b);
+    NEXT()
+    ZX_STEP_CASE(STEP_INTRINSIC) {
       SEEN()
       zx_heap_safepoint(r);
       const uint32_t *from = s->code->args + 2;
@@ -1420,10 +1501,10 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       regs[s->a] = zx_call_values(LAST(), builtin, values, s->c);
       NEXT()
     }
-    case STEP_TYPE:
-      NUMBER(s->a, regs[s->b].type);
-      NEXT()
-    case STEP_LENGTH: {
+    ZX_STEP_CASE(STEP_TYPE)
+    NUMBER(s->a, regs[s->b].type);
+    NEXT()
+    ZX_STEP_CASE(STEP_LENGTH) {
       SEEN()
       const ZxValue *value = regs + s->b;
       if (value->type == ZX_STRING || (value->type == ZX_ARRAY && !value->heap->data)) {
@@ -1434,17 +1515,17 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       }
       NEXT()
     }
-    case STEP_SAME:
-      NUMBER(s->a, zx_step_same(regs + s->b, regs + s->d));
-      NEXT()
-    case STEP_TEST_SAME: {
+    ZX_STEP_CASE(STEP_SAME)
+    NUMBER(s->a, zx_step_same(regs + s->b, regs + s->d));
+    NEXT()
+    ZX_STEP_CASE(STEP_TEST_SAME) {
       SEEN()
       int same = zx_step_same(regs + s->b, regs + s->d);
       NUMBER(s->a, same);
       s = zx_step_branch(same, s, plan->steps);
       continue;
     }
-    case STEP_ELEMENT: {
+    ZX_STEP_CASE(STEP_ELEMENT) {
       SEEN()
       zx_heap_safepoint(r);
       const ZxValue *object = regs + s->b;
@@ -1457,28 +1538,28 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       }
       NEXT()
     }
-    case STEP_ARITHMETIC:
-      SEEN()
+    ZX_STEP_CASE(STEP_ARITHMETIC)
+    SEEN()
+    zx_heap_safepoint(r);
+    if (s->code && !zx_arith_direct(s->c, regs[s->b], regs[s->d])) {
+      zx_step_any(r, frame, s->code, plan->code, args, argc);
+    } else {
+      regs[s->a] = zx_eval_binary(r, s->c, regs[s->b], regs[s->d]);
+    }
+    NEXT()
+    ZX_STEP_CASE(STEP_NUMERIC)
+    SEEN()
+    if (regs[s->b].type == ZX_NUMBER) {
+      zx_step_copy(regs + s->a, regs + s->b);
+    } else if (s->code) {
       zx_heap_safepoint(r);
-      if (s->code && !zx_arith_direct(s->c, regs[s->b], regs[s->d])) {
-        zx_step_any(r, frame, s->code, plan->code, args, argc);
-      } else {
-        regs[s->a] = zx_eval_binary(r, s->c, regs[s->b], regs[s->d]);
-      }
-      NEXT()
-    case STEP_NUMERIC:
-      SEEN()
-      if (regs[s->b].type == ZX_NUMBER) {
-        zx_step_copy(regs + s->a, regs + s->b);
-      } else if (s->code) {
-        zx_heap_safepoint(r);
-        zx_step_any(r, frame, s->code, plan->code, args, argc);
-      } else {
-        zx_heap_safepoint(r);
-        regs[s->a] = zx_unary(r, 2, regs[s->b]);
-      }
-      NEXT()
-    case STEP_WHOLE: {
+      zx_step_any(r, frame, s->code, plan->code, args, argc);
+    } else {
+      zx_heap_safepoint(r);
+      regs[s->a] = zx_unary(r, 2, regs[s->b]);
+    }
+    NEXT()
+    ZX_STEP_CASE(STEP_WHOLE) {
       SEEN()
       const ZxValue *value = regs + s->d;
       if (value->number >= 0 && value->number <= INT32_MAX) {
@@ -1488,39 +1569,39 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       }
       NEXT()
     }
-    case STEP_LOAD_U8: {
+    ZX_STEP_CASE(STEP_LOAD_U8) {
       SEEN()
       uint32_t address = (uint32_t)regs[s->b].number;
       zx_memory_check(&r->memory, address, 1);
       NUMBER(s->a, r->memory.base[address]);
       NEXT()
     }
-    case STEP_LOAD_WORD: {
+    ZX_STEP_CASE(STEP_LOAD_WORD) {
       SEEN()
       NUMBER(s->a, zx_memory_word(&r->memory, (uint32_t)regs[s->b].number));
       NEXT()
     }
-    case STEP_LOAD:
-      SEEN()
-      regs[s->a] = zx_typed_load(r, s->c, regs[s->b]);
-      NEXT()
-    case STEP_STORE_I8: {
+    ZX_STEP_CASE(STEP_LOAD)
+    SEEN()
+    regs[s->a] = zx_typed_load(r, s->c, regs[s->b]);
+    NEXT()
+    ZX_STEP_CASE(STEP_STORE_I8) {
       SEEN()
       uint32_t address = (uint32_t)regs[s->a].number;
       zx_memory_check(&r->memory, address, 1);
       r->memory.base[address] = (unsigned char)(uint32_t)regs[s->b].number;
       NEXT()
     }
-    case STEP_STORE_WORD:
-      SEEN()
-      zx_memory_set_word(&r->memory, (uint32_t)regs[s->a].number,
-                         (uint32_t)regs[s->b].number);
-      NEXT()
-    case STEP_STORE:
-      SEEN()
-      zx_heap_safepoint(r);
-      zx_typed_store(r, s->c, regs[s->a], regs[s->b]);
-      NEXT()
+    ZX_STEP_CASE(STEP_STORE_WORD)
+    SEEN()
+    zx_memory_set_word(&r->memory, (uint32_t)regs[s->a].number,
+                       (uint32_t)regs[s->b].number);
+    NEXT()
+    ZX_STEP_CASE(STEP_STORE)
+    SEEN()
+    zx_heap_safepoint(r);
+    zx_typed_store(r, s->c, regs[s->a], regs[s->b]);
+    NEXT()
 #define OPERANDS                                                                       \
   double x = regs[s->b].number, y = regs[s->d].number;                                 \
   (void)x;                                                                             \
@@ -1531,27 +1612,27 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
   NUMBER(s->d, y);
 #if defined(__ANDROID__) && defined(__ARM_NEON)
 #define X(name, value)                                                                 \
-  case STEP_I32_##name:                                                                \
-  case STEP_I32_##name##_K:
-      ZX_I32_STEPS(X)
+  ZX_STEP_CASE(STEP_I32_##name)                                                        \
+  ZX_STEP_CASE(STEP_I32_##name##_K)
+    ZX_I32_STEPS(X)
 #undef X
-      s = zx_arm_word_steps(s, regs);
-      continue;
+    s = zx_arm_word_steps(s, regs);
+    continue;
 #define X(name, value)                                                                 \
-  case STEP_F64_##name:                                                                \
-  case STEP_F64_##name##_K:
-      ZX_FLOAT_STEPS(X)
+  ZX_STEP_CASE(STEP_F64_##name)                                                        \
+  ZX_STEP_CASE(STEP_F64_##name##_K)
+    ZX_FLOAT_STEPS(X)
 #undef X
-      s = zx_arm_float_steps(s, regs);
-      continue;
+    s = zx_arm_float_steps(s, regs);
+    continue;
 #else
 #define X(name, value)                                                                 \
-  case STEP_I32_##name: {                                                              \
+  ZX_STEP_CASE(STEP_I32_##name) {                                                      \
     OPERANDS                                                                           \
     NUMBER(s->a, value);                                                               \
     NEXT()                                                                             \
   }                                                                                    \
-  case STEP_I32_##name##_K: {                                                          \
+  ZX_STEP_CASE(STEP_I32_##name##_K) {                                                  \
     CONSTANT                                                                           \
     NUMBER(s->a, value);                                                               \
     NEXT()                                                                             \
@@ -1559,12 +1640,12 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       ZX_I32_STEPS(X)
 #undef X
 #define X(name, value)                                                                 \
-  case STEP_F64_##name: {                                                              \
+  ZX_STEP_CASE(STEP_F64_##name) {                                                      \
     OPERANDS                                                                           \
     NUMBER(s->a, value);                                                               \
     NEXT()                                                                             \
   }                                                                                    \
-  case STEP_F64_##name##_K: {                                                          \
+  ZX_STEP_CASE(STEP_F64_##name##_K) {                                                  \
     CONSTANT                                                                           \
     NUMBER(s->a, value);                                                               \
     NEXT()                                                                             \
@@ -1573,17 +1654,17 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
 #undef X
 #endif
 #define X(name, value)                                                                 \
-  case STEP_COMPARE_##name: {                                                          \
+  ZX_STEP_CASE(STEP_COMPARE_##name) {                                                  \
     OPERANDS                                                                           \
     regs[s->a] = zx_boolean(value);                                                    \
     NEXT()                                                                             \
   }                                                                                    \
-  case STEP_COMPARE_##name##_K: {                                                      \
+  ZX_STEP_CASE(STEP_COMPARE_##name##_K) {                                              \
     CONSTANT                                                                           \
     regs[s->a] = zx_boolean(value);                                                    \
     NEXT()                                                                             \
   }                                                                                    \
-  case STEP_TEST_##name: {                                                             \
+  ZX_STEP_CASE(STEP_TEST_##name) {                                                     \
     SEEN()                                                                             \
     OPERANDS                                                                           \
     int holds = value;                                                                 \
@@ -1591,7 +1672,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     s = zx_step_branch(holds, s, plan->steps);                                         \
     continue;                                                                          \
   }                                                                                    \
-  case STEP_TEST_##name##_K: {                                                         \
+  ZX_STEP_CASE(STEP_TEST_##name##_K) {                                                 \
     SEEN()                                                                             \
     CONSTANT                                                                           \
     int holds = value;                                                                 \
@@ -1599,15 +1680,24 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     s = zx_step_branch(holds, s, plan->steps);                                         \
     continue;                                                                          \
   }
-      ZX_COMPARE_STEPS(X)
+    ZX_COMPARE_STEPS(X)
 #undef X
+#ifdef ZX_ARM_DISPATCH
+    ZX_STEP_CASE(STEP_ANY)
+#else
     default:
-      SEEN()
-      zx_heap_safepoint(r);
-      zx_step_any(LAST(), frame, s->code, plan->code, args, argc);
-      NEXT()
-    }
+#endif
+    SEEN()
+    zx_heap_safepoint(r);
+    zx_step_any(LAST(), frame, s->code, plan->code, args, argc);
+    NEXT()
+
+#ifndef ZX_ARM_DISPATCH
   }
+#endif
+#undef ZX_STEP_CASE
+}
+
 #undef LAST
 #undef CONSTANT
 #undef OPERANDS
@@ -1693,16 +1783,29 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame *active, uint32_t pc, int re
         }
       }
     }
-    switch (instruction->op) {
-#define ZX_INSTRUCTION(name, number, operands, ...)                                    \
-  case number:                                                                         \
-    ZX_ONLY_OPERATION(number);                                                         \
-    __VA_ARGS__ break;
+#ifdef ZX_ARM_DISPATCH
+    static const int32_t offsets[] = {
+#define ZX_INSTRUCTION(name, number, ...) [number] = &&op_handler_##name - &&bad_opcode,
 #include "instructions.def"
 #undef ZX_INSTRUCTION
-    default:
-      zx_error("unknown instruction");
-    }
+    };
+    ZX_DISPATCH(instruction->op);
+#else
+      switch (instruction->op) {
+#endif
+#define ZX_INSTRUCTION(name, number, operands, ...)                                    \
+  ZX_HANDLER(handler_##name, number)                                                   \
+  ZX_ONLY_OPERATION(number);                                                           \
+  __VA_ARGS__ ZX_END_HANDLER;
+#include "instructions.def"
+#undef ZX_INSTRUCTION
+#ifdef ZX_ARM_DISPATCH
+  handled:;
+#else
+      default:
+        zx_error("unknown instruction");
+      }
+#endif
   }
   zx_error("function has no return");
 #undef frame
@@ -1731,7 +1834,7 @@ ZxValue zx_interpret(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t 
   size_t used;
   ZxFrame *frame = zx_stack_record(r, sizeof *frame, &stack, &used);
 #else
-  ZxFrame own, *frame = &own;
+    ZxFrame own, *frame = &own;
 #endif
   if (zx_untyped_signature(function)) {
     zx_enter_untyped(r, frame, closure, args, argc, function->registers,

@@ -78,7 +78,30 @@ static void measure(void) {
   printf("%.2f ns/allocation\n", (double)elapsed * 1e9 / CLOCKS_PER_SEC / N / repeats);
 }
 
+static void check_marks(void) {
+  ZxHeapPage page = {0};
+  for (unsigned bit = 0; bit < ZX_PAGE_WORDS * 32; bit++) {
+    page.marked[bit / 32] = 1u << (bit % 32);
+    zx_page_keep_marks(&page);
+    for (unsigned i = 0; i < ZX_PAGE_WORDS; ++i) {
+      assert(page.marked[i] == 0);
+      assert(page.kept[i] == (i == bit / 32 ? 1u << (bit % 32) : 0));
+    }
+  }
+#if defined(__ANDROID__) && defined(__ARM_NEON)
+  ZxValue values[4] = {{0}};
+  for (unsigned i = 0; i < 4; ++i) {
+    for (int tag = -2; tag <= ZX_CELL; ++tag) {
+      values[i].type = tag;
+      assert(zx_scalar_group(values) == (tag >= ZX_VOID && tag < ZX_STRING));
+    }
+    values[i].type = ZX_BOOLEAN;
+  }
+#endif
+}
+
 int main(void) {
+  check_marks();
   check_slots();
   for (int i = 0; i < 5; i++) {
     measure();

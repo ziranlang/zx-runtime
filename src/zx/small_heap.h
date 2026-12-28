@@ -89,6 +89,58 @@ static inline unsigned zx_page_bit(const ZxHeapPage *page, const ZxHeap *heap) {
          ZX_SLOT_GRAIN;
 }
 
+/* Only skip groups that cannot contain a reference. Unsigned comparison
+   deliberately sends boxed locals and other negative tags to the scalar walk. */
+#if defined(__ANDROID__) && defined(__ARM_NEON)
+static inline int zx_scalar_group(const ZxValue *v) {
+  _Static_assert(sizeof(ZxValue) == 16 && offsetof(ZxValue, type) == 0 &&
+                     sizeof v->type == 4 && ZX_STRING == 3,
+                 "ZX tag layout");
+  unsigned highest;
+#if defined(__aarch64__)
+  __asm__("ld4 {v0.4s, v1.4s, v2.4s, v3.4s}, [%1]\n\t"
+          "umaxv s0, v0.4s\n\tfmov %w0, s0"
+          : "=r"(highest)
+          : "r"(v), "m"(*(const ZxValue(*)[4])v)
+          : "v0", "v1", "v2", "v3");
+#else
+  const ZxValue *next = v + 2;
+  __asm__("vld4.32 {d0-d3}, [%1]\n\tvld4.32 {d4-d7}, [%2]\n\t"
+          "vmax.u32 d0, d0, d4\n\tvpmax.u32 d0, d0, d0\n\tvmov.32 %0, d0[0]"
+          : "=r"(highest)
+          : "r"(v), "r"(next), "m"(*(const ZxValue(*)[4])v)
+          : "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7");
+#endif
+  return highest < ZX_STRING;
+}
+#endif
+
+static inline void zx_page_keep_marks(ZxHeapPage *page) {
+#if defined(__ANDROID__) && defined(__ARM_NEON)
+  _Static_assert(ZX_PAGE_WORDS % 8 == 0, "complete pairs of vectors");
+  for (unsigned i = 0; i < ZX_PAGE_WORDS; i += 8) {
+    __asm__(
+#if defined(__aarch64__)
+        "ldp q0, q1, [%0]\n\tstp q0, q1, [%1]\n\t"
+        "movi v0.16b, #0\n\tstp q0, q0, [%0]"
+        :
+        : "r"(page->marked + i), "r"(page->kept + i)
+        : "v0", "v1", "memory"
+#else
+        "vld1.32 {d0-d3}, [%0]\n\tvst1.32 {d0-d3}, [%1]\n\t"
+        "veor q0, q0, q0\n\tveor q1, q1, q1\n\tvst1.32 {d0-d3}, [%0]"
+        :
+        : "r"(page->marked + i), "r"(page->kept + i)
+        : "d0", "d1", "d2", "d3", "memory"
+#endif
+    );
+  }
+#else
+  memcpy(page->kept, page->marked, sizeof page->kept);
+  memset(page->marked, 0, sizeof page->marked);
+#endif
+}
+
 static inline int zx_page_has(const uint32_t *table, unsigned bit) {
   return table[bit / 32] >> bit % 32 & 1;
 }

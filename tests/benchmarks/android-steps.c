@@ -3,6 +3,7 @@
    Include the implementation to exercise its private decoded step format. */
 #include "../../src/zx/execute.c"
 #include <assert.h>
+#include <setjmp.h>
 #include <time.h>
 
 static ZxStep *reference(ZxStep *s, ZxValue *regs) {
@@ -176,7 +177,42 @@ static void bench(int word, const char *name, ZxStep *(*run)(ZxStep *, ZxValue *
          (double)(clock() - start) * 1e9 / CLOCKS_PER_SEC / 6400000);
 }
 
+/* Exercise sparse entries and out-of-range indices with the same branch
+   sequence as the interpreter, independent of the image loader's validation. */
+static jmp_buf invalid;
+
+_Noreturn void zx_error(const char *message, ...) {
+  assert(!strcmp(message, "unknown instruction"));
+  longjmp(invalid, 1);
+}
+
+static unsigned dispatch(unsigned opcode) {
+  static const int32_t offsets[] = {
+#define ZX_INSTRUCTION(name, number, ...) [number] = &&op_handler_##name - &&bad_opcode,
+#include "../../src/zx/instructions.def"
+#undef ZX_INSTRUCTION
+  };
+  if (setjmp(invalid)) {
+    return 0;
+  }
+  ZX_DISPATCH(opcode);
+#define ZX_INSTRUCTION(name, number, ...)                                              \
+  ZX_HANDLER(handler_##name, number) return number;
+#include "../../src/zx/instructions.def"
+#undef ZX_INSTRUCTION
+}
+
 int main(void) {
+  static const unsigned expected[] = {
+#define ZX_INSTRUCTION(name, number, ...) [number] = number,
+#include "../../src/zx/instructions.def"
+#undef ZX_INSTRUCTION
+  };
+  unsigned length = sizeof expected / sizeof expected[0];
+  for (unsigned i = 0; i < length; ++i) {
+    assert(dispatch(i) == expected[i]);
+  }
+  assert(!dispatch(length) && !dispatch(UINT32_MAX));
   arithmetic();
   words();
   frames();

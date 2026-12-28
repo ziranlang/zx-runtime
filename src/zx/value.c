@@ -4619,6 +4619,17 @@ static void mark(ZxValue value) {
    emulated TLS, resolving it inside this loop's function costs a runtime
    call for every nonempty object, even for arrays of scalars. */
 static void mark_values(ZxHeap **head, const ZxValue *values, size_t count) {
+#if defined(__ANDROID__) && defined(__ARM_NEON)
+  while (count >= 4) {
+    if (!zx_scalar_group(values)) {
+      for (unsigned i = 0; i < 4; ++i) {
+        mark_into(head, values[i]);
+      }
+    }
+    values += 4;
+    count -= 4;
+  }
+#endif
   for (size_t i = 0; i < count; i++) {
     mark_into(head, values[i]);
   }
@@ -4823,8 +4834,7 @@ static size_t sweep(ZxRuntime *r) {
       }
       continue;
     }
-    memcpy(page->kept, page->marked, sizeof page->kept);
-    memset(page->marked, 0, sizeof page->marked);
+    zx_page_keep_marks(page);
     page->free = live == page->count ? page->count : zx_page_free(page, 0);
     if (live < page->count && !page->prev) {
       zx_page_add(pool, page);
