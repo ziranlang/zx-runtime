@@ -1050,13 +1050,44 @@ static inline ZxStep *zx_step_branch(int holds, ZxStep *s, ZxStep *steps) {
 static inline void zx_step_arguments(ZxValue *to, const ZxValue *regs,
                                      const uint32_t *from, uint32_t start,
                                      uint32_t count) {
-  for (uint32_t i = start; i < count; i++) {
 #if defined(__ANDROID__) && defined(__ARM_NEON)
-    zx_move_register(to + i, regs + from[i]);
+  /* Call arguments always go to a separate frame. Gather two independent
+     registers before the store, preserving duplicate indices and payload bits. */
+  if (start >= count) {
+    return;
+  }
+  to += start;
+  from += start;
+  count -= start;
+  uint32_t pairs = count / 2;
+  if (pairs) {
+#ifdef __aarch64__
+    __asm__ volatile("1: ldp w9, w10, [%0], #8\n\t"
+                     "ldr q0, [%3, x9, lsl #4]\n\tldr q1, [%3, x10, lsl #4]\n\t"
+                     "stp q0, q1, [%1], #32\n\t"
+                     "subs %w2, %w2, #1\n\tb.ne 1b"
+                     : "+&r"(from), "+&r"(to), "+&r"(pairs)
+                     : "r"(regs)
+                     : "x9", "x10", "v0", "v1", "cc", "memory");
 #else
-    zx_step_copy(to + i, regs + from[i]);
+    __asm__ volatile("1: ldmia %0!, {r0,r1}\n\t"
+                     "add r0, %3, r0, lsl #4\n\tadd r1, %3, r1, lsl #4\n\t"
+                     "vld1.8 {d0,d1}, [r0]\n\tvld1.8 {d2,d3}, [r1]\n\t"
+                     "vst1.8 {d0-d3}, [%1]!\n\t"
+                     "subs %2, %2, #1\n\tbne 1b"
+                     : "+&r"(from), "+&r"(to), "+&r"(pairs)
+                     : "r"(regs)
+                     : "r0", "r1", "q0", "q1", "cc", "memory");
 #endif
   }
+  if (count & 1) {
+    zx_move_register(to, regs + *from);
+  }
+#else
+  for (uint32_t i = start; i < count; i++) {
+    zx_step_copy(to + i, regs + from[i]);
+  }
+#endif
 }
 
 static inline int zx_step_same(const ZxValue *a, const ZxValue *b) {

@@ -114,12 +114,17 @@ static void frames(void) {
     zx_clear_values(slots + 1, n);
     assert(!memcmp(expected, slots, sizeof slots));
   }
-  uint32_t from[] = {1, 0, 1, 2, 0};
+  uint32_t from[128];
+  for (unsigned i = 0; i < 128; i++) {
+    from[i] = (i * i + i / 3) % 3;
+  }
   ZxValue args[] = {{ZX_VOID, .word = 0},
                     {ZX_NUMBER, .word = UINT64_C(0x7ff8000000001234)},
                     {ZX_NUMBER, .number = -0.}};
   for (unsigned start = 0; start <= 1; start++) {
-    for (unsigned n = start; n <= 5; n++) {
+    for (unsigned n = 0; n <= 128; n++) {
+      memset(slots, 0x55, sizeof slots);
+      memcpy(expected, slots, sizeof slots);
       for (unsigned i = start; i < n; i++) {
         expected[i] = args[from[i]];
       }
@@ -127,6 +132,24 @@ static void frames(void) {
       compare(slots, expected, 132);
     }
   }
+}
+
+static void bench_args(unsigned n, int paired) {
+  uint32_t from[] = {2, 7, 6, 0, 5, 1, 2, 3, 4};
+  ZxValue regs[8] = {0}, out[9];
+  clock_t start = clock();
+  for (unsigned run = 0; run < 500000; run++) {
+    if (paired) {
+      zx_step_arguments(out, regs, from, 0, n);
+    } else {
+      for (unsigned i = 0; i < n; i++) {
+        zx_move_register(out + i, regs + from[i]);
+      }
+    }
+    __asm__ volatile("" : : "r"(out) : "memory");
+  }
+  printf("%u args %s %.2f ns/call\n", n, paired ? "paired" : "single",
+         (double)(clock() - start) * 1e9 / CLOCKS_PER_SEC / 500000);
 }
 
 static void bench(int word, const char *name, ZxStep *(*run)(ZxStep *, ZxValue *)) {
@@ -157,6 +180,10 @@ int main(void) {
   arithmetic();
   words();
   frames();
+  for (unsigned n = 1; n <= 9; n++) {
+    bench_args(n, 0);
+    bench_args(n, 1);
+  }
   for (int i = 0; i < 3; i++) {
     bench(0, "C float", reference);
     bench(0, "ARM float", zx_arm_float_steps);

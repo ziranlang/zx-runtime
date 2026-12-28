@@ -4,7 +4,7 @@
 - Linux runs independent unsigned arithmetic in batches and preserves the order of floating-point sums.
 - Hosts with isolated memory can park for positive atomic wait timeouts and enforce blocking restrictions.
 - Hosts can distinguish fixed private buffers from shared or resizable storage even after detachment.
-- Android ARM hosts batch register moves and arithmetic, select branch targets and use vector instructions to pass arguments and clear stack slots.
+- Android ARM hosts batch register moves and arithmetic, select branch targets and pass two call arguments per vector store and clear stack slots with NEON.
 - Speed up forward and reverse text searches with SSE2 and AVX-512BW, and long ASCII conversions with SSE2 on Linux x86-64.
 - Functions whose branches copy many values no longer write past a buffer while the image loads.
 - Joining large byte strings can reuse an imported buffer after checking every byte.
