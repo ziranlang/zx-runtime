@@ -46,7 +46,11 @@ build/repeated: tests/repeated.c src/zx/context.c build/libzx.a
 build/text-joins: tests/text_joins.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
-check: build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/parents build/isolated-wait
+build/text-search: tests/text_search.c src/zx/context.c build/libzx.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
+
+check: build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/isolated-wait
+	./build/text-search
 	./build/isolated-wait
 	./build/parents
 	./build/text-joins
@@ -66,4 +70,4 @@ check: build/reader build/frontend build/conversions build/plain-slots build/pen
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/numeric_api.py
 
 clean:
-	rm -f build/libzx.a build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/parents build/isolated-wait
+	rm -f build/libzx.a build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/isolated-wait

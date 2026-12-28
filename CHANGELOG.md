@@ -5,7 +5,7 @@
 - Hosts can forbid synchronous atomic waits per agent, including immediate waits. Isolated heaps support timed waits.
 - Hosts can distinguish fixed private buffers from shared or resizable storage even after detachment.
 - Android ARM hosts use relative dispatch tables and batch register moves, arithmetic, call arguments, stack clearing and garbage collection.
-- Speed up ASCII conversion on Android ARM with NEON and on Linux x86-64 with SSE2. Linux also accelerates text searches with SSE2 and AVX-512BW.
+- Search UTF-16 in both directions with ARM NEON or x86 SSE2, retaining AVX-512BW on Linux x86-64. Android ARM and Linux x86-64 also vectorize ASCII conversion.
 - Functions whose branches copy many values no longer write past a buffer while the image loads.
 - Joining large byte strings can reuse an imported buffer after checking every byte.
 - Allocation skips untouched slots and collection returns unused slots in one pass. Garbage collection reuses page marks across shared snapshots, skips rescanning fully live record pages and avoids repeated thread-local lookups on Android.

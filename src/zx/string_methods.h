@@ -24,17 +24,28 @@ static ZxValue string_trim(ZxRuntime *r, ZxValue value, int left, int right) {
              : string_span(r, text + start, end - start);
 }
 
-#ifdef ZX_LINUX_TEXT_SSE2
+#if defined(__GNUC__) && defined(__SSE2__) && (defined(__x86_64__) || defined(__i386__))
+#define ZX_SEARCH_SSE2 1
+#elif defined(__GNUC__) && defined(__ARM_NEON) &&                                      \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define ZX_SEARCH_NEON 1
+#endif
+
+#if defined(ZX_SEARCH_SSE2) || defined(ZX_SEARCH_NEON)
 typedef uint16_t ZxSearchWords __attribute__((vector_size(16)));
 
-static inline ZxSearchWords search_broadcast(unsigned unit) {
+static inline ZxSearchWords search_broadcast(uint16_t unit) {
+#ifdef ZX_SEARCH_NEON
+  return (ZxSearchWords){unit, unit, unit, unit, unit, unit, unit, unit};
+#else
   ZxSearchWords words;
   __asm__("movd %1, %0\n\t"
           "pshuflw $0, %0, %0\n\t"
           "pshufd $0, %0, %0"
           : "=x"(words)
-          : "r"(unit));
+          : "r"((unsigned)unit));
   return words;
+#endif
 }
 
 static inline size_t search_candidates(const uint16_t *block, const uint16_t *needle,
@@ -52,6 +63,7 @@ static inline size_t search_candidates(const uint16_t *block, const uint16_t *ne
   return SIZE_MAX;
 }
 
+#ifdef ZX_LINUX_TEXT_SSE2
 /* AVX-512BW compares 32 possible starts directly into a bit mask. Check
    the CPU and OS vector support before entering this function. */
 #include <immintrin.h>
@@ -80,11 +92,14 @@ search_wide(const uint16_t *text, const uint16_t *needle, size_t width, size_t b
   return SIZE_MAX;
 }
 
+#endif
+
 /* Each lane represents one legal starting position, including the last one.
    The endpoint load therefore ends at or before the final code unit. */
 static inline size_t search_blocks(const uint16_t *text, const uint16_t *needle,
                                    size_t width, size_t begin, size_t count,
                                    int reverse) {
+#ifdef ZX_LINUX_TEXT_SSE2
   if (count >= 32 && __builtin_cpu_supports("avx512bw")) {
     size_t found = search_wide(text, needle, width, begin, count, reverse);
     if (found != SIZE_MAX) {
@@ -95,12 +110,39 @@ static inline size_t search_blocks(const uint16_t *text, const uint16_t *needle,
     }
     count %= 32;
   }
+#endif
   ZxSearchWords first = search_broadcast(needle[0]);
   ZxSearchWords last = search_broadcast(needle[width - 1]);
   while (count >= 8) {
     size_t base = reverse ? begin + count - 8 : begin;
     const uint16_t *block = text + base;
     unsigned mask;
+#ifdef ZX_SEARCH_NEON
+    /* Narrow each endpoint match to a byte, then retain the middle byte
+       of each pair. Each source lane now occupies one nibble. */
+    const uint16_t *end = block + width - 1;
+#ifdef __aarch64__
+    __asm__("ldr q0, [%1]\n\tldr q1, [%2]\n\t"
+            "cmeq v0.8h, v0.8h, %3.8h\n\tcmeq v1.8h, v1.8h, %4.8h\n\t"
+            "and v0.16b, v0.16b, v1.16b\n\txtn v0.8b, v0.8h\n\t"
+            "shrn v0.8b, v0.8h, #4\n\tfmov %w0, s0"
+            : "=r"(mask)
+            : "r"(block), "r"(end), "w"(first), "w"(last),
+              "m"(*(const uint16_t(*)[8])block), "m"(*(const uint16_t(*)[8])end)
+            : "v0", "v1");
+#else
+    __asm__("vld1.16 {d0,d1}, [%1]\n\tvld1.16 {d2,d3}, [%2]\n\t"
+            "vceq.i16 q0, q0, %q3\n\tvceq.i16 q1, q1, %q4\n\t"
+            "vand q0, q0, q1\n\tvmovn.i16 d0, q0\n\t"
+            "vshrn.i16 d0, q0, #4\n\tvmov %0, s0"
+            : "=r"(mask)
+            : "r"(block), "r"(end), "w"(first), "w"(last),
+              "m"(*(const uint16_t(*)[8])block), "m"(*(const uint16_t(*)[8])end)
+            : "q0", "q1");
+#endif
+    mask &= 0x11111111u;
+    const unsigned bits = 4;
+#else
     __asm__("movdqu %1, %%xmm0\n\t"
             "movdqu %2, %%xmm1\n\t"
             "pcmpeqw %3, %%xmm0\n\t"
@@ -113,8 +155,10 @@ static inline size_t search_blocks(const uint16_t *text, const uint16_t *needle,
             : "xmm0", "xmm1");
     /* Each matching word sets two bits. Keep one and visit in search order. */
     mask &= 0x5555;
+    const unsigned bits = 2;
+#endif
     if (mask) {
-      size_t lane = search_candidates(block, needle, width, mask, reverse, 2);
+      size_t lane = search_candidates(block, needle, width, mask, reverse, bits);
       if (lane != SIZE_MAX) {
         return base + lane;
       }
@@ -139,7 +183,7 @@ static size_t string_find_units(const ZxHeap *s, const ZxHeap *part, size_t star
   }
   const uint64_t ones = UINT64_C(0x0001000100010001), first = part->text[0] * ones;
   size_t last = s->length - n;
-#ifdef ZX_LINUX_TEXT_SSE2
+#if defined(ZX_SEARCH_SSE2) || defined(ZX_SEARCH_NEON)
   size_t count = last - start + 1;
   if (count >= 8) {
     size_t found = search_blocks(s->text, part->text, n, start, count, 0);
@@ -392,7 +436,7 @@ static size_t text_last_index(const ZxHeap *s, const ZxHeap *part, size_t from) 
     return SIZE_MAX;
   }
   size_t at = from > s->length - width ? s->length - width : from;
-#ifdef ZX_LINUX_TEXT_SSE2
+#if defined(ZX_SEARCH_SSE2) || defined(ZX_SEARCH_NEON)
   if (width && at >= 7) {
     size_t found = search_blocks(s->text, part->text, width, 0, at + 1, 1);
     size_t tail = (at + 1) % 8;
