@@ -173,11 +173,13 @@ static __attribute__((noinline, unused)) void zx_run_fill(ZxRuntime *r,
   if (limit > page->count) {
     limit = page->count;
   }
-  while (end < limit &&
+  /* Slots past the high-water mark cannot have survived collection. */
+  while (end < limit && end < page->used &&
          !zx_page_has(page->kept, zx_page_bit(page, zx_page_slot(page, end)))) {
     end++;
   }
-  if (page->used < end) {
+  if (end >= page->used) {
+    end = limit;
     page->used = end;
   }
   page->live += end - first;
@@ -194,12 +196,25 @@ static __attribute__((noinline, unused)) void zx_run_fill(ZxRuntime *r,
 
 /* Gives the unused slots back, before something looks at the pages. */
 static inline void zx_runs_end(ZxRuntime *r) {
-  r->heap_count -= zx_runs_unused(r);
   for (unsigned i = 0; i < ZX_SIZE_CLASSES; i++) {
     ZxRun *run = &r->texts.runs[i];
-    for (; run->next != run->end; run->next += run->stride) {
-      ((ZxHeap *)((ZxSlotHeader *)run->next + 1))->type = 0;
-      run->page->live--;
+    if (run->next != run->end) {
+      /* Count while clearing tags, avoiding a separate pass and division.
+         Never read the payload of a slot that was not allocated. */
+      unsigned unused = 0;
+      for (char *slot = run->next; slot != run->end; slot += run->stride) {
+        ZxHeap *heap = (ZxHeap *)((ZxSlotHeader *)slot + 1);
+#if defined(__ANDROID__) && defined(__aarch64__)
+        __asm__("strh wzr, %0" : "=m"(heap->type));
+#elif defined(__ANDROID__) && defined(__ARM_NEON)
+        __asm__("strh %1, %0" : "=Q"(heap->type) : "r"(0));
+#else
+        heap->type = 0;
+#endif
+        unused++;
+      }
+      run->page->live -= unused;
+      r->heap_count -= unused;
     }
     *run = (ZxRun){0};
   }
@@ -233,6 +248,28 @@ static inline void *zx_heap_block(ZxRuntime *r, size_t bytes, size_t clear) {
   slot = (ZxSlotHeader *)run->next;
   run->next += run->stride;
   slot->page = run->page;
+#if defined(__ANDROID__) && defined(__ARM_NEON)
+  /* Text and record builders fill the payload themselves. Clear exactly
+     their header, leaving the bytes immediately following it untouched. */
+  if (clear == sizeof(ZxHeap)) {
+    ZxHeap *heap = (ZxHeap *)(slot + 1);
+#ifdef __aarch64__
+    _Static_assert(sizeof(ZxHeap) == 64, "ARM64 heap header");
+    __asm__("movi v0.16b, #0\n\tstp q0, q0, [%1]\n\tstp q0, q0, [%1, #32]"
+            : "=m"(*heap)
+            : "r"(heap)
+            : "v0");
+#else
+    _Static_assert(sizeof(ZxHeap) == 36, "ARMv7 heap header");
+    __asm__("veor q0, q0, q0\n\tveor q1, q1, q1\n\t"
+            "vst1.8 {d0-d3}, [%1]\n\tstr %2, [%1, #32]"
+            : "=m"(*heap)
+            : "r"(heap), "r"(0)
+            : "q0", "q1");
+#endif
+    return heap;
+  }
+#endif
   return memset(slot + 1, 0, clear);
 }
 

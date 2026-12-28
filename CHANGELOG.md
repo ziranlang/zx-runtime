@@ -8,7 +8,7 @@
 - Speed up forward and reverse text searches with SSE2 and AVX-512BW, and long ASCII conversions with SSE2 on Linux x86-64.
 - Functions whose branches copy many values no longer write past a buffer while the image loads.
 - Joining large byte strings can reuse an imported buffer after checking every byte.
-- Garbage collection reuses page marks across shared snapshots, skips rescanning fully live record pages and avoids repeated thread-local lookups on Android.
+- Allocation skips untouched slots and collection returns unused slots in one pass. Garbage collection reuses page marks across shared snapshots, skips rescanning fully live record pages and avoids repeated thread-local lookups on Android.
 - Large dense array slices avoid clearing storage before copying and can append one item without growing.
 - Native hosts can read embedded resources in place while keeping full startup validation. Resources added later are freed when the app closes.
 - Concurrent first calls keep image decoding errors separate until the caller handles them.
