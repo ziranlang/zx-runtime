@@ -151,7 +151,8 @@ static inline uint32_t zx_memory_alloc(ZxMemory *m, uint32_t bytes) {
     m->top = (uint32_t)end;
   }
   zx_memory_set_word(m, address - 8, c);
-  zx_memory_set_word(m, address - 4, 0);
+  /* The live byte length becomes the next free address on release. */
+  zx_memory_set_word(m, address - 4, bytes);
   return address;
 }
 
@@ -180,6 +181,7 @@ static inline uint32_t zx_memory_resize(ZxMemory *m, uint32_t address, uint32_t 
   }
   uint32_t capacity = zx_memory_capacity(m, address);
   if (bytes <= capacity) {
+    zx_memory_set_word(m, address - 4, bytes);
     return address;
   }
   uint32_t next = zx_memory_alloc(m, bytes);
