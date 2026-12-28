@@ -62,3 +62,22 @@ The latter compared 2,027 valid/corrupt cases with identical acceptance and exac
 diagnostics. The focused fixture alternates large/small and scalar/dynamic
 functions, checking type metadata and execution in eager and resident modes.
 The loader also compiled with NDK 28.2 for API 21 ARM64 and ARMv7.
+
+## Android ARM text conversion
+
+`android-text.c` checks prefix widening, UTF-8 encoding, mixed blocks, isolated
+surrogates, embedded zeros and output guards. Compile with NDK 28.2 at API 24
+using the flags in its header and `-mfpu=neon` for ARMv7. Use `-U__ARM_NEON`
+for the portable comparison. Each process warms up with a full pass, then
+measures 4,194,304 units per size using thread CPU time. Widening measures the
+copy of an already validated ASCII prefix, excluding allocation and decoding.
+
+Moto e6 play ARMv7, nanoseconds per unit in execution order. Clock speed varied
+between runs. The AArch64 build was cross-compiled only.
+
+| Units | Widen C | Widen ARM | Widen ARM | Widen C | Encode C | Encode ARM | Encode ARM | Encode C |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 11.45 | 9.55 | 5.00 | 6.00 | 40.09 | 30.53 | 16.02 | 21.05 |
+| 8 | 4.35 | 1.25 | 0.94 | 2.37 | 19.72 | 6.98 | 5.23 | 10.33 |
+| 16 | 4.00 | 0.83 | 0.63 | 2.12 | 17.49 | 2.09 | 1.56 | 9.17 |
+| 4096 | 3.71 | 0.42 | 0.32 | 1.94 | 15.28 | 0.97 | 0.72 | 8.01 |

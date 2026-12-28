@@ -413,6 +413,71 @@ ZxValue zx_string(ZxRuntime *r, const uint16_t *p, size_t n) {
 #if defined(__linux__) && defined(__x86_64__) && defined(__SSE2__) &&                  \
     !defined(__ANDROID__) && defined(__GNUC__)
 #define ZX_LINUX_TEXT_SSE2 1
+#elif defined(__ANDROID__) && defined(__ARM_NEON)
+#define ZX_ANDROID_TEXT_NEON 1
+
+/* The prefix has already been checked while counting UTF-16 units. */
+static inline size_t widen_ascii_blocks(const char *s, size_t length, uint16_t *out) {
+  size_t blocks = length / 16;
+  if (blocks) {
+#ifdef __aarch64__
+    __asm__ volatile("1: ldr q0, [%0], #16\n\t"
+                     "uxtl v1.8h, v0.8b\n\tuxtl2 v2.8h, v0.16b\n\t"
+                     "stp q1, q2, [%1], #32\n\t"
+                     "subs %2, %2, #1\n\tb.ne 1b"
+                     : "+&r"(s), "+&r"(out), "+&r"(blocks)
+                     :
+                     : "v0", "v1", "v2", "cc", "memory");
+#else
+    __asm__ volatile("1: vld1.8 {d0,d1}, [%0]!\n\t"
+                     "vmovl.u8 q1, d0\n\tvmovl.u8 q2, d1\n\t"
+                     "vst1.16 {d2-d5}, [%1]!\n\t"
+                     "subs %2, %2, #1\n\tbne 1b"
+                     : "+&r"(s), "+&r"(out), "+&r"(blocks)
+                     :
+                     : "q0", "q1", "q2", "cc", "memory");
+#endif
+  }
+  if (length & 8) {
+#ifdef __aarch64__
+    __asm__ volatile("ldr d0, [%0]\n\tuxtl v1.8h, v0.8b\n\tstr q1, [%1]"
+                     :
+                     : "r"(s), "r"(out)
+                     : "v0", "v1", "memory");
+#else
+    __asm__ volatile("vld1.8 {d0}, [%0]\n\tvmovl.u8 q1, d0\n\tvst1.16 {d2,d3}, [%1]"
+                     :
+                     : "r"(s), "r"(out)
+                     : "q0", "q1", "memory");
+#endif
+  }
+  return length & ~(size_t)7;
+}
+
+/* A failed block must leave the output untouched for scalar Unicode encoding. */
+static inline bool pack_ascii(const uint16_t *text, char *out) {
+  unsigned high;
+#ifdef __aarch64__
+  __asm__ volatile("ldp q0, q1, [%1]\n\t"
+                   "umax v2.8h, v0.8h, v1.8h\n\tumaxv h2, v2.8h\n\t"
+                   "umov %w0, v2.h[0]\n\tcmp %w0, #128\n\tb.hs 1f\n\t"
+                   "uzp1 v2.16b, v0.16b, v1.16b\n\tstr q2, [%2]\n1:"
+                   : "=&r"(high)
+                   : "r"(text), "r"(out)
+                   : "v0", "v1", "v2", "cc", "memory");
+#else
+  __asm__ volatile("vld1.16 {d0-d3}, [%1]\n\t"
+                   "vmax.u16 q2, q0, q1\n\tvmax.u16 d4, d4, d5\n\t"
+                   "vpmax.u16 d4, d4, d4\n\tvpmax.u16 d4, d4, d4\n\t"
+                   "vmov.u16 %0, d4[0]\n\tcmp %0, #128\n\tbhs 1f\n\t"
+                   "vmovn.i16 d4, q0\n\tvmovn.i16 d5, q1\n\t"
+                   "vst1.8 {d4,d5}, [%2]\n1:"
+                   : "=&r"(high)
+                   : "r"(text), "r"(out)
+                   : "q0", "q1", "q2", "cc", "memory");
+#endif
+  return high < 128;
+}
 #endif
 
 /* The ASCII bytes S starts with, but for up to seven, widened to P if given. */
@@ -526,6 +591,17 @@ static ZxValue string_span(ZxRuntime *r, const uint16_t *text, size_t length) {
   return v;
 }
 
+static inline void copy_ascii_prefix(const char *src, size_t n, uint16_t *dst) {
+#ifdef ZX_ANDROID_TEXT_NEON
+  size_t i = n >= 8 ? widen_ascii_blocks(src, n, dst) : 0;
+#else
+  size_t i = widen_ascii(src, n, dst);
+#endif
+  for (; i < n; ++i) {
+    dst[i] = (unsigned char)src[i];
+  }
+}
+
 ZxValue zx_utf8_bytes(ZxRuntime *r, const char *s, size_t n) {
   /* Count only the multibyte suffix so long translations need no scratch copy. */
   size_t prefix = widen_ascii(s, n, NULL);
@@ -547,9 +623,7 @@ ZxValue zx_utf8_bytes(ZxRuntime *r, const char *s, size_t n) {
     length += decode_utf8(s + prefix, n - prefix, NULL);
   }
   ZxValue v = heap(r, ZX_STRING, length);
-  for (size_t i = widen_ascii(s, prefix, v.heap->text); i < prefix; i++) {
-    v.heap->text[i] = (unsigned char)s[i];
-  }
+  copy_ascii_prefix(s, prefix, v.heap->text);
   if (prefix < n) {
     decode_utf8(s + prefix, n - prefix, v.heap->text + prefix);
   } else if (slot) {
@@ -673,7 +747,24 @@ size_t zx_encode_utf8(const ZxHeap *string, char *s) {
   }
   size_t at = 0;
   size_t i = 0;
-#ifdef ZX_LINUX_TEXT_SSE2
+#ifdef ZX_ANDROID_TEXT_NEON
+  /* Most property names fit in a partial block. Finish the prefix without
+     returning to the Unicode loop for each byte or probing mixed blocks again. */
+  const uint16_t *text = string->text;
+  size_t length = string->length;
+  while (length - i >= 16 && pack_ascii(text + i, s + i)) {
+    i += 16;
+  }
+  while (i < length && text[i] < 0x80) {
+    s[i] = (char)text[i];
+    i++;
+  }
+  if (i == length) {
+    s[i] = 0;
+    return i;
+  }
+  at = i;
+#elif defined(ZX_LINUX_TEXT_SSE2)
   size_t next_block = 0;
 #endif
   while (i < string->length) {
