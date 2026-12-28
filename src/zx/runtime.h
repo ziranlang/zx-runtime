@@ -697,6 +697,11 @@ struct ZxRuntime {
     uintptr_t hash;
     ZxNames *names;
   } name_slots[128];
+#if !defined(__linux__) || defined(ZX_PORTABLE)
+  /* Single-agent hosts with private memory can park until a timeout. Zero
+   * checks permission to block. Return zero if the host forbids parking. */
+  int (*park_isolated)(double milliseconds);
+#endif
 #ifdef ZX_RESUMABLE
   int last_call; /* See zx_last_call. */
 #endif

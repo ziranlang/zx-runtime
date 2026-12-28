@@ -266,8 +266,14 @@ static ZxValue atomic_method(ZxRuntime *r, ZxValue fn, const ZxValue *args, size
         status = atomic_sleep(address, width, x, timeout);
       }
 #else
-      if (!status) {
+      /* On an isolated heap no other agent can change the word or notify
+       * between comparison and timeout. Check blocking permission even
+       * when a mismatched value or a zero timeout makes the wait immediate. */
+      if (r->park_isolated ? !r->park_isolated(status ? 0 : timeout) : !status) {
         property_error(r, "blocking waits unavailable on this host");
+      }
+      if (!status) {
+        status = "timed-out";
       }
 #endif
       return zx_utf8(r, status);

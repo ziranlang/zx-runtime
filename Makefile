@@ -34,6 +34,9 @@ build/pending: tests/pending.c src/zx/context.c build/libzx.a
 build/plain-slots: tests/plain_slots.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
+build/isolated-wait: tests/isolated_wait.c src/zx/context.c build/libzx.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
+
 build/parents: tests/parents.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
@@ -43,7 +46,8 @@ build/repeated: tests/repeated.c src/zx/context.c build/libzx.a
 build/text-joins: tests/text_joins.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
-check: build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/parents
+check: build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/parents build/isolated-wait
+	./build/isolated-wait
 	./build/parents
 	./build/text-joins
 	./build/repeated
@@ -62,4 +66,4 @@ check: build/reader build/frontend build/conversions build/plain-slots build/pen
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/numeric_api.py
 
 clean:
-	rm -f build/libzx.a build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/parents
+	rm -f build/libzx.a build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/parents build/isolated-wait
