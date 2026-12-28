@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Functions whose branches copy many values no longer write past a buffer while the image loads.
 - Joining large byte strings can reuse an imported buffer after checking every byte.
 - Garbage collection reuses page marks across shared snapshots, skips rescanning fully live record pages and avoids repeated thread-local lookups on Android.
 - Large dense array slices avoid clearing storage before copying and can append one item without growing.

@@ -122,7 +122,8 @@ typedef struct {
   Value01 *values;
   uint32_t count, capacity, block, blocks, text, reg, code_capacity;
   uint32_t base, declared, position;
-  uint32_t *ends;
+  uint32_t *ends, end_count; /* per temporary, the position of its last use */
+  uint32_t first_home;       /* the register of the first persistent home */
   uint32_t *pending_operands;
   Use01 *uses;
   uint32_t use_count, use_capacity;
@@ -378,7 +379,7 @@ static void define01(Decode01 *d, Value01 v) {
           d->fn->length > d->op_start ? d->fn->code[d->fn->length - 1].op : ZX_OP_MOVE;
       move01(d, v.saved - 1, v.slot, v.type);
       if (!zx01_scalar(v.type) && !constant01(made)) {
-        uint32_t home = v.saved - 1 - (d->fn->registers - d->home_count);
+        uint32_t home = v.saved - 1 - d->first_home;
         d->homes[home][2 * ((d->blocks + 31) / 32)] = 1;
       }
     }
@@ -769,7 +770,7 @@ static void clear_homes01(Decode01 *d, uint32_t target) {
   if (d->cfg[d->block].looped) {
     return;
   }
-  uint32_t first = d->fn->registers - d->home_count;
+  uint32_t first = d->first_home;
   uint32_t words = (d->blocks + 31) / 32, bit = 1u << (target % 32);
   for (uint32_t i = 0, dead = 0; i <= d->home_count; i++) {
     uint32_t *home = i < d->home_count ? d->homes[i] : NULL;
@@ -1358,8 +1359,8 @@ static void blocks01(Decode01 *d) {
   d->position = 0;
   for (d->block = 0; d->block < d->blocks; d->block++) {
     d->reg = base;
-    if (d->ends) {
-      memset(d->ends + base, 0, (d->fn->registers - base) * sizeof *d->ends);
+    if (d->ends && base < d->end_count) {
+      memset(d->ends + base, 0, (d->end_count - base) * sizeof *d->ends);
     }
     d->cfg[d->block].start = fn->length;
     d->cfg[d->block].scratch = base;
@@ -1475,6 +1476,7 @@ static void clear_ranges01(Decode01 *d, uint32_t *work) {
 static void homes01(Decode01 *d, uint32_t *work) {
   uint32_t words = d->blocks / 32 + (d->blocks % 32 != 0);
   uint32_t *heads = alloc(d->blocks, sizeof *heads);
+  d->first_home = d->fn->registers;
   Use01 *pred = alloc(d->blocks, 2 * sizeof *pred);
   uint32_t edges = 0;
   for (uint32_t b = 0; b < d->blocks; b++) {
@@ -1536,7 +1538,7 @@ static void homes01(Decode01 *d, uint32_t *work) {
       homes[home][words + k] |= live[k];
     }
     require01(d->in, home < UINT32_MAX - d->fn->registers, "shared register limit");
-    v->saved = d->fn->registers + home + 1;
+    v->saved = d->first_home + home + 1;
   }
   d->fn->registers += count;
   d->homes = homes;
@@ -1587,7 +1589,8 @@ static void body01(Decode01 *d) {
        Cells already live in stable slots. Re-emit after the graph is known. */
     d->dom = dominators01(d);
     homes01(d, work);
-    d->ends = alloc(fn->registers, sizeof *d->ends);
+    d->end_count = fn->registers;
+    d->ends = alloc(d->end_count, sizeof *d->ends);
     for (unsigned pass = 0; pass < 2; pass++) {
       d->used = 0;
       for (uint32_t i = 0; i < d->blocks; ++i) {
@@ -1605,7 +1608,9 @@ static void body01(Decode01 *d) {
       if (!pass) {
         /* Persistent homes must follow the compact scratch range, not the
            discovery pass's monotonic range. Re-emit once with their final
-           addresses; branch snapshots participate in the measured bound. */
+           addresses; branch snapshots participate in the measured bound. The
+           compact range can also be the longer one: slots that are used again
+           meet more often in the copies of an edge, and those need snapshots. */
         uint32_t scratch = d->base;
         for (uint32_t i = 0; i < d->blocks; i++) {
           if (d->cfg[i].scratch > scratch) {
@@ -1616,11 +1621,11 @@ static void body01(Decode01 *d) {
           break;
         }
         uint32_t old = temporaries;
-        fn->registers -= old - scratch;
-        temporaries = scratch;
+        fn->registers = scratch + d->home_count;
+        d->first_home = temporaries = scratch;
         for (uint32_t i = 0; i < d->count; i++) {
           if (d->values[i].saved) {
-            d->values[i].saved -= old - scratch;
+            d->values[i].saved = d->values[i].saved - old + scratch;
           }
         }
       }
