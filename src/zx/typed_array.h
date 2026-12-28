@@ -746,6 +746,11 @@ int zx_buffer_attached(ZxValue value) {
   return buffer && !buffer->detached;
 }
 
+int zx_buffer_fixed_private(ZxValue value) {
+  NumericBuffer *buffer = zx_userdata_data(value, &buffer_class);
+  return buffer && !buffer->shared && !buffer->resizable;
+}
+
 int zx_buffer_transferable(ZxValue value) {
   NumericBuffer *buffer = zx_userdata_data(value, &buffer_class);
   return buffer && !buffer->detached && !buffer->linear;

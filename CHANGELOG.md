@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Hosts can distinguish fixed private buffers from shared or resizable storage even after detachment.
 - Android ARM hosts batch consecutive register moves and copy each value with one vector load and store.
 - Speed up forward and reverse text searches with SSE2 and AVX-512BW, and long ASCII conversions with SSE2 on Linux x86-64.
 - Functions whose branches copy many values no longer write past a buffer while the image loads.

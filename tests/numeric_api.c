@@ -1,4 +1,5 @@
 #include "zx/runtime.h"
+#include "zx/numeric_views.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -16,6 +17,28 @@ static double numeric(ZxRuntime *runtime, unsigned id, double x, double y,
   ZxValue result = zx_call(runtime, zx_builtin(runtime, id), arguments, count);
   assert(result.type == ZX_NUMBER);
   return result.number;
+}
+
+static void buffer_storage(ZxRuntime *r) {
+  ZxValue samples = zx_numeric_array(r, ZX_TA_F32, NULL, 0);
+  ZxValue fixed = zx_view_storage(samples);
+  assert(!zx_buffer_fixed_private(samples));
+  assert(zx_buffer_fixed_private(fixed));
+  zx_buffer_detach(fixed);
+  assert(!zx_buffer_attached(fixed) && zx_buffer_fixed_private(fixed));
+
+  ZxValue key = zx_utf8(r, "maxByteLength"), limit = zx_number(8);
+  ZxValue args[] = {zx_number(ZX_TA_BUFFER), zx_number(ZX_TA_NEW), limit,
+                    zx_object(r, &key, &limit, 1)};
+  ZxValue make = zx_builtin(r, ZX_BUILTIN_NUMERIC_ARRAY);
+  ZxValue resizable = zx_call(r, make, args, 4);
+  assert(!zx_buffer_fixed_private(resizable));
+  zx_buffer_detach(resizable);
+  assert(!zx_buffer_fixed_private(resizable));
+  args[0] = zx_number(ZX_TA_SHARED_BUFFER);
+  assert(!zx_buffer_fixed_private(zx_call(r, make, args, 3)));
+  assert(!zx_buffer_fixed_private(zx_linear_buffer(r, zx_void(), 8, 1)));
+  assert(zx_buffer_fixed_private(zx_linear_buffer(r, zx_void(), 8, 0)));
 }
 
 int main(int argc, char **argv) {
@@ -42,6 +65,7 @@ int main(int argc, char **argv) {
     }
     return 3;
   }
+  buffer_storage(&runtime);
   unsigned unary = 0, binary = 0;
   for (unsigned id = 0; id < ZX_BUILTIN_COUNT; id++) {
     unsigned inputs = zx_fixed_numeric_arity(id);
