@@ -243,6 +243,22 @@ static inline ZxValue zx_read_value(const ZxValue *value) {
 
 /* Four slots at a time keep each clear a fixed size the compiler can inline. */
 static inline void zx_clear_values(ZxValue *values, size_t count) {
+#if defined(__OPTIMIZE_SIZE__) && defined(__GNUC__) && !defined(__clang__) &&          \
+    defined(__SSE2__) && (defined(__i386__) || defined(__x86_64__))
+  /* Size builds can emit repeated string operations for each four-slot block.
+     Keep the compiler's unrolled stores in speed builds and for constant clears. */
+  if (sizeof *values == 16 && !__builtin_constant_p(count)) {
+    if (count) {
+      __asm__ volatile("pxor %%xmm0, %%xmm0\n"
+                       "1: movdqu %%xmm0, (%0)\n\t"
+                       "add $16, %0\n\tdec %1\n\tjnz 1b"
+                       : "+&r"(values), "+&r"(count)
+                       :
+                       : "xmm0", "memory", "cc");
+    }
+    return;
+  }
+#endif
 #if defined(__ANDROID__) && defined(__ARM_NEON)
   _Static_assert(sizeof(ZxValue) == 16 && ZX_VOID == 0, "zeroed register layout");
   if (count >= 4) {

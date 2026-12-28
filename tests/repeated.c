@@ -116,7 +116,21 @@ static double chain(ZxValue value) {
   return sum;
 }
 
+static void check_clear(void) {
+  ZxValue slots[67];
+  for (size_t n = 0; n <= 65; n++) {
+    memset(slots, 0xa5, sizeof slots);
+    zx_clear_values(slots + 1, n);
+    const unsigned char *bytes = (const unsigned char *)slots;
+    for (size_t i = 0; i < sizeof slots; i++) {
+      size_t slot = i / sizeof *slots;
+      assert(bytes[i] == (slot > 0 && slot <= n ? 0 : 0xa5));
+    }
+  }
+}
+
 int main(void) {
+  check_clear();
   unsigned char any[] = {255, 255}, number[] = {ZX_NUMBER};
 #define FUNCTION(body, count, types)                                                   \
   {.arity = count,                                                                     \
