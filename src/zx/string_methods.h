@@ -24,6 +24,61 @@ static ZxValue string_trim(ZxRuntime *r, ZxValue value, int left, int right) {
              : string_span(r, text + start, end - start);
 }
 
+#ifdef ZX_LINUX_TEXT_SSE2
+typedef uint16_t ZxSearchWords __attribute__((vector_size(16)));
+
+static inline ZxSearchWords search_broadcast(unsigned unit) {
+  ZxSearchWords words;
+  __asm__("movd %1, %0\n\t"
+          "pshuflw $0, %0, %0\n\t"
+          "pshufd $0, %0, %0"
+          : "=x"(words)
+          : "r"(unit));
+  return words;
+}
+
+/* Each lane represents one legal starting position, including the last one.
+   The endpoint load therefore ends at or before the final code unit. */
+static inline size_t search_blocks(const uint16_t *text, const uint16_t *needle,
+                                   size_t width, size_t begin, size_t count,
+                                   int reverse) {
+  ZxSearchWords first = search_broadcast(needle[0]);
+  ZxSearchWords last = search_broadcast(needle[width - 1]);
+  while (count >= 8) {
+    size_t base = reverse ? begin + count - 8 : begin;
+    const uint16_t *block = text + base;
+    unsigned mask;
+    __asm__("movdqu %1, %%xmm0\n\t"
+            "movdqu %2, %%xmm1\n\t"
+            "pcmpeqw %3, %%xmm0\n\t"
+            "pcmpeqw %4, %%xmm1\n\t"
+            "pand %%xmm1, %%xmm0\n\t"
+            "pmovmskb %%xmm0, %0"
+            : "=r"(mask)
+            : "m"(*(const uint16_t(*)[8])block),
+              "m"(*(const uint16_t(*)[8])(block + width - 1)), "x"(first), "x"(last)
+            : "xmm0", "xmm1");
+    /* Each matching word sets two bits. Keep one and visit in search order. */
+    mask &= 0x5555;
+    while (mask) {
+      unsigned bit =
+          reverse ? 31u - __builtin_clz(mask) : (unsigned)__builtin_ctz(mask);
+      size_t at = base + bit / 2;
+      if (width <= 2 ||
+          !memcmp(text + at + 1, needle + 1, (width - 2) * sizeof *text)) {
+        return at;
+      }
+      mask &= ~(1u << bit);
+    }
+    count -= 8;
+    if (!reverse) {
+      begin += 8;
+    }
+  }
+  return SIZE_MAX;
+}
+#endif
+
 /* JavaScript searches UTF-16 code units. */
 static size_t string_find_units(const ZxHeap *s, const ZxHeap *part, size_t start) {
   size_t n = part->length;
@@ -35,6 +90,16 @@ static size_t string_find_units(const ZxHeap *s, const ZxHeap *part, size_t star
   }
   const uint64_t ones = UINT64_C(0x0001000100010001), first = part->text[0] * ones;
   size_t last = s->length - n;
+#ifdef ZX_LINUX_TEXT_SSE2
+  size_t count = last - start + 1;
+  if (count >= 8) {
+    size_t found = search_blocks(s->text, part->text, n, start, count, 0);
+    if (found != SIZE_MAX) {
+      return found;
+    }
+    start += count - count % 8;
+  }
+#endif
   while (start <= last) {
     /* Pass over four units at a time that all differ from the first one. */
     for (uint64_t four; last - start >= 4; start += 4) {
@@ -278,6 +343,16 @@ static size_t text_last_index(const ZxHeap *s, const ZxHeap *part, size_t from) 
     return SIZE_MAX;
   }
   size_t at = from > s->length - width ? s->length - width : from;
+#ifdef ZX_LINUX_TEXT_SSE2
+  if (width && at >= 7) {
+    size_t found = search_blocks(s->text, part->text, width, 0, at + 1, 1);
+    size_t tail = (at + 1) % 8;
+    if (found != SIZE_MAX || !tail) {
+      return found;
+    }
+    at = tail - 1;
+  }
+#endif
   do {
     if (!memcmp(s->text + at, part->text, width * sizeof *s->text)) {
       return at;

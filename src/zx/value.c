@@ -410,12 +410,15 @@ ZxValue zx_string(ZxRuntime *r, const uint16_t *p, size_t n) {
   return v;
 }
 
-/* The ASCII bytes S starts with, but for up to seven, widened to P if given. */
-static inline size_t widen_ascii(const char *s, size_t n, uint16_t *p) {
-  size_t at = 0;
 #if defined(__linux__) && defined(__x86_64__) && defined(__SSE2__) &&                  \
     !defined(__ANDROID__) && defined(__GNUC__)
 #define ZX_LINUX_TEXT_SSE2 1
+#endif
+
+/* The ASCII bytes S starts with, but for up to seven, widened to P if given. */
+static inline size_t widen_ascii(const char *s, size_t n, uint16_t *p) {
+  size_t at = 0;
+#ifdef ZX_LINUX_TEXT_SSE2
   for (; n - at >= 16; at += 16) {
     unsigned mask;
     __asm__("movdqu (%1), %%xmm0\n\t"

@@ -152,6 +152,50 @@ static void conversion_blocks(ZxRuntime *r) {
   assert(!memcmp(out + 34, "\xef\xbf\xbd", 3));
 }
 
+/* Check every start position against a scalar scan, including overlapping
+   candidates with matching endpoints but different interiors. */
+static void search_positions(ZxRuntime *r) {
+  unsigned saved = r->texts.searches;
+  r->texts.searches |= (1u << ZX_SEARCH_INDEX) | (1u << ZX_SEARCH_LAST_INDEX);
+  uint16_t units[64], pattern[18];
+  const uint16_t alphabet[] = {0, 'a', 'a', 'a', 0x20ac, 0xd800, 0xdc00};
+  for (size_t trial = 0; trial < 2048; trial++) {
+    size_t length = trial % 65, width = draw(19);
+    for (size_t i = 0; i < length; i++) {
+      units[i] = alphabet[draw(7)];
+    }
+    if (width <= length && trial % 2) {
+      memcpy(pattern, units + draw(length - width + 1), width * sizeof *units);
+    } else {
+      for (size_t i = 0; i < width; i++) {
+        pattern[i] = 'a';
+      }
+    }
+    ZxHeap source = {.text = units, .length = length};
+    ZxHeap target = {.text = pattern, .length = width};
+    ZxValue text = {ZX_STRING, .heap = &source}, part = {ZX_STRING, .heap = &target};
+    for (size_t from = 0; from <= length; from++) {
+      int first = -1, last = -1;
+      for (size_t i = 0; i + width <= length; i++) {
+        if (!memcmp(units + i, pattern, width * sizeof *units)) {
+          if (i >= from && first < 0) {
+            first = (int)i;
+          }
+          if (i <= from) {
+            last = (int)i;
+          }
+        }
+      }
+      ZxValue at = zx_number(from), result;
+      assert(zx_text_search(r, ZX_SEARCH_INDEX, &result, &text, &part, &at));
+      assert(result.number == first);
+      assert(zx_text_search(r, ZX_SEARCH_LAST_INDEX, &result, &text, &part, &at));
+      assert(result.number == last);
+    }
+  }
+  r->texts.searches = saved;
+}
+
 int main(void) {
   ZxRuntime r = {0};
   zx_initialize(&r);
@@ -165,6 +209,7 @@ int main(void) {
   growth(&r, 0);
   growth(&r, 1);
   byte_joins(&r);
+  search_positions(&r);
   r.roots = roots.parent;
   zx_dispose(&r);
   for (int i = 0; i < HELD; i++) {
