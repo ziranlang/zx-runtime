@@ -4267,7 +4267,11 @@ static ZxValue run_closure(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t
   if (f->native) {
     return f->native(r, fn, args, n);
   }
-#ifndef ZIRAN_NATIVE
+#ifdef ZX_NO_INTERPRETER
+  /* A compiler works with program data and native value services. Loading a
+   * library for linking must never execute a function from that library. */
+  zx_error("cannot execute an image in a compiler-only runtime");
+#elif !defined(ZIRAN_NATIVE)
   return zx_interpret(r, fn, args, n);
 #else
   /* Installed applications load as portable images. A parent compiled ahead

@@ -44,8 +44,14 @@ static NativeSlot *native_slots(ZxRuntime *r) {
 static uint32_t *function_slot(ZxRuntime *r, ZxNative function) {
   NativeSlot *slots = native_slots(r);
   size_t mask = r->native_capacity * 2 - 1;
+#if __STDC_HOSTED__
   uintptr_t address = (uintptr_t)function;
   size_t i = (address ^ (address >> 4) ^ (address >> 12)) & mask;
+#else
+  /* Freestanding ZX function references have equality but no numeric address.
+   * Probe from slot zero, preserving the first registration of each function. */
+  size_t i = 0;
+#endif
   while (slots[i].function && r->natives[slots[i].function - 1].function != function) {
     i = (i + 1) & mask;
   }

@@ -42,7 +42,7 @@ _Noreturn void zx_memory_stack_error(ZxMemory *);
    never moves the array and compiled code needs no check: a load or store
    outside the array faults, and the port turns the fault into a trap. Other
    hosts move the array as it grows. */
-#if UINTPTR_MAX > UINT32_MAX && !defined(__EMSCRIPTEN__) &&                            \
+#if UINTPTR_MAX > UINT32_MAX && SIZE_MAX > UINT32_MAX && !defined(__EMSCRIPTEN__) &&   \
     (!defined(_WIN32) || defined(__x86_64__))
 #define ZX_MEMORY_GUARDED 1
 int zx_memory_reserve(ZxMemory *);
