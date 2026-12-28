@@ -227,7 +227,7 @@ enum { ZX_SHARED_FIELDS = 16 };
 /* The list that a record shares its names with, or NULL when it has its own. Its values
  * then follow its header, and there is room for no more. */
 static ZxNames *shared_names(const ZxHeap *record) {
-  return record->keys == record->items + record->capacity || !record->capacity
+  return !record->capacity || record->keys == record->items + record->capacity
              ? NULL
              : (ZxNames *)((char *)record->keys - offsetof(ZxNames, keys));
 }
