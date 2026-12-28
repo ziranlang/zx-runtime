@@ -114,11 +114,19 @@ ascii_snprintf(char *text, size_t capacity, const char *format, ...) {
   return length;
 }
 
+/* The shortest text of VALUE, without an exponent where JavaScript writes none. */
 static inline void ascii_shortest_double(double value, char *text, size_t capacity) {
   NumericLocale locale = numeric_locale_enter();
   for (int precision = 1; precision <= 17; precision++) {
-    snprintf(text, capacity, "%.*g", precision, value);
+    int length = snprintf(text, capacity, "%.*e", precision - 1, value);
     if (strtod(text, NULL) == value) {
+      while (length > 0 && text[length - 1] != 'e') {
+        length--;
+      }
+      int exponent = atoi(text + length), decimals = precision - 1 - exponent;
+      if (exponent >= -6 && exponent < 21) {
+        snprintf(text, capacity, "%.*f", decimals > 0 ? decimals : 0, value);
+      }
       break;
     }
   }
