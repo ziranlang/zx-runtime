@@ -413,6 +413,33 @@ ZxValue zx_string(ZxRuntime *r, const uint16_t *p, size_t n) {
 /* The ASCII bytes S starts with, but for up to seven, widened to P if given. */
 static inline size_t widen_ascii(const char *s, size_t n, uint16_t *p) {
   size_t at = 0;
+#if defined(__linux__) && defined(__x86_64__) && defined(__SSE2__) &&                  \
+    !defined(__ANDROID__) && defined(__GNUC__)
+#define ZX_LINUX_TEXT_SSE2 1
+  for (; n - at >= 16; at += 16) {
+    unsigned mask;
+    __asm__("movdqu (%1), %%xmm0\n\t"
+            "pmovmskb %%xmm0, %0"
+            : "=r"(mask)
+            : "r"(s + at)
+            : "xmm0", "memory");
+    if (mask) {
+      break;
+    }
+    if (p) {
+      __asm__ volatile("movdqu (%0), %%xmm0\n\t"
+                       "pxor %%xmm1, %%xmm1\n\t"
+                       "movdqa %%xmm0, %%xmm2\n\t"
+                       "punpcklbw %%xmm1, %%xmm0\n\t"
+                       "punpckhbw %%xmm1, %%xmm2\n\t"
+                       "movdqu %%xmm0, (%1)\n\t"
+                       "movdqu %%xmm2, 16(%1)"
+                       :
+                       : "r"(s + at), "r"(p + at)
+                       : "xmm0", "xmm1", "xmm2", "memory");
+    }
+  }
+#endif
   for (uint64_t eight; n - at >= 8; at += 8) {
     memcpy(&eight, s + at, 8);
     if (eight & UINT64_C(0x8080808080808080)) {
@@ -642,7 +669,40 @@ size_t zx_encode_utf8(const ZxHeap *string, char *s) {
     return string->length;
   }
   size_t at = 0;
-  for (size_t i = 0; i < string->length; i++) {
+  size_t i = 0;
+#ifdef ZX_LINUX_TEXT_SSE2
+  size_t next_block = 0;
+#endif
+  while (i < string->length) {
+#ifdef ZX_LINUX_TEXT_SSE2
+    if (i >= next_block && string->length - i >= 16) {
+      /* Check all nine upper bits of both halves before packing. Saturation
+         alone would silently turn surrogates into NULs. Never store on failure. */
+      unsigned mask;
+      __asm__ volatile("movdqu (%1), %%xmm0\n\t"
+                       "movdqu 16(%1), %%xmm1\n\t"
+                       "movdqa %%xmm0, %%xmm2\n\t"
+                       "por %%xmm1, %%xmm2\n\t"
+                       "psrlw $7, %%xmm2\n\t"
+                       "pxor %%xmm3, %%xmm3\n\t"
+                       "pcmpeqw %%xmm3, %%xmm2\n\t"
+                       "pmovmskb %%xmm2, %0\n\t"
+                       "cmp $65535, %0\n\t"
+                       "jne 1f\n\t"
+                       "packuswb %%xmm1, %%xmm0\n\t"
+                       "movdqu %%xmm0, (%2)\n"
+                       "1:"
+                       : "=&r"(mask)
+                       : "r"(string->text + i), "r"(s + at)
+                       : "xmm0", "xmm1", "xmm2", "xmm3", "cc", "memory");
+      if (mask == 65535) {
+        i += 16;
+        at += 16;
+        continue;
+      }
+      next_block = i + 16;
+    }
+#endif
     unsigned c = string->text[i];
     if (c >= 0xd800 && c <= 0xdbff && i + 1 < string->length &&
         string->text[i + 1] >= 0xdc00 && string->text[i + 1] <= 0xdfff) {
@@ -665,6 +725,7 @@ size_t zx_encode_utf8(const ZxHeap *string, char *s) {
       s[at++] = 0x80 | ((c >> 6) & 63);
       s[at++] = 0x80 | (c & 63);
     }
+    i++;
   }
   s[at] = 0;
   return at;

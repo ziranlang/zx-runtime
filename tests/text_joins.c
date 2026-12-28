@@ -79,8 +79,8 @@ static void growth(ZxRuntime *r, int front) {
   size_t written = 0;
   for (int i = 0; i < 100000; i++) {
     const uint16_t *before = held[0].heap->text - front;
-    held[0] = front ? zx_join_strings(r, unit, held[0])
-                    : zx_join_strings(r, held[0], unit);
+    held[0] =
+        front ? zx_join_strings(r, unit, held[0]) : zx_join_strings(r, held[0], unit);
     written += held[0].heap->text == before ? 1 : held[0].heap->length;
   }
   assert(held[0].heap->length == 100000 && written < 900000);
@@ -125,6 +125,33 @@ static void byte_joins(ZxRuntime *r) {
   assert(!memcmp(zx_byte_view(r, fresh), data, LENGTH));
 }
 
+static void conversion_blocks(ZxRuntime *r) {
+  char bytes[96], out[100];
+  const char *special[] = {"\x7f", "\xc2\x80", "\xe2\x82\xac", "\xf0\x9f\x98\x80"};
+  for (size_t n = 0; n <= 80; n++) {
+    for (size_t k = 0; k < 4; k++) {
+      size_t size = strlen(special[k]);
+      memset(bytes, 'a', sizeof bytes);
+      bytes[3] = 0;
+      memcpy(bytes + n, special[k], size);
+      size_t length = n + size + (80 - n) / 2;
+      ZxValue text = zx_utf8_bytes(r, bytes, length);
+      assert(text.heap->length == length - size + 1 + (size == 4));
+      memset(out, 1, sizeof out);
+      assert(zx_encode_utf8(text.heap, out + 1) == length);
+      assert(!memcmp(bytes, out + 1, length));
+      assert(out[0] == 1 && !out[length + 1] && out[length + 2] == 1);
+    }
+  }
+  uint16_t units[33] = {0};
+  units[15] = 0xd800;
+  units[32] = 0xdc00;
+  ZxValue broken = zx_string(r, units, 33);
+  assert(zx_encode_utf8(broken.heap, out) == 37);
+  assert(!memcmp(out + 15, "\xef\xbf\xbd", 3));
+  assert(!memcmp(out + 34, "\xef\xbf\xbd", 3));
+}
+
 int main(void) {
   ZxRuntime r = {0};
   zx_initialize(&r);
@@ -133,6 +160,7 @@ int main(void) {
     keep(i, zx_utf8(&r, ""), calloc(1, 2), 0);
   }
   r.roots = &roots;
+  conversion_blocks(&r);
   random_joins(&r);
   growth(&r, 0);
   growth(&r, 1);
