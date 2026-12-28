@@ -907,6 +907,23 @@ static inline void zx_step_copy(ZxValue *to, const ZxValue *from) {
   to->word = word;
 }
 
+#if defined(__ANDROID__) && defined(__ARM_NEON)
+/* Fused moves are ordered. A later source may be the previous destination.
+   Copy the entire register, including its inactive padding, without touching
+   the floating-point representation of the payload. */
+static inline void zx_move_register(ZxValue *to, const ZxValue *from) {
+  _Static_assert(sizeof(ZxValue) == 16, "NEON move requires a 128-bit register");
+#ifdef __aarch64__
+  __asm__("ldr q0, %1\n\tstr q0, %0" : "=m"(*to) : "m"(*from) : "v0");
+#else
+  __asm__("vld1.8 {d0,d1}, %1\n\tvst1.8 {d0,d1}, %0"
+          : "=Q"(*to)
+          : "Q"(*from)
+          : "d0", "d1");
+#endif
+}
+#endif
+
 static inline int zx_step_same(const ZxValue *a, const ZxValue *b) {
   if (a->type != b->type) {
     return 0;
@@ -961,6 +978,20 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     case STEP_NUMBER:
       NUMBER(s->a, s->number);
       NEXT()
+#if defined(__ANDROID__) && defined(__ARM_NEON)
+    case STEP_MOVE2:
+    case STEP_MOVE3:
+      /* Dispatch adjacent triples directly, without re-entering the full switch. */
+      do {
+        zx_move_register(regs + s->a, regs + s->b);
+        zx_move_register(regs + s->c, regs + s->d);
+        if (s->op == STEP_MOVE3) {
+          zx_move_register(regs + s->words[0], regs + s->words[1]);
+        }
+        ++s;
+      } while (s->op == STEP_MOVE3);
+      continue;
+#else
     case STEP_MOVE3:
       zx_step_copy(regs + s->a, regs + s->b);
       zx_step_copy(regs + s->c, regs + s->d);
@@ -970,6 +1001,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       zx_step_copy(regs + s->a, regs + s->b);
       zx_step_copy(regs + s->c, regs + s->d);
       NEXT()
+#endif
     case STEP_MOVE:
       zx_step_copy(regs + s->a, regs + s->b);
       NEXT()
