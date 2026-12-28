@@ -923,6 +923,60 @@ static inline void zx_move_register(ZxValue *to, const ZxValue *from) {
 #endif
 }
 
+/* Keep addition and subtraction in the frame's exact double representation.
+   Other word operations require integers. Mask shift counts on ARMv7. */
+#ifdef __aarch64__
+#define WORD_REGS " %w0, %w1, %w2"
+#else
+#define WORD_REGS " %0, %1, %2"
+#endif
+#define WORD(name, mnemonic, mask)                                                     \
+  static inline double zx_arm_##name(double x, double y) {                             \
+    uint32_t result;                                                                   \
+    __asm__(mnemonic WORD_REGS                                                         \
+            : "=r"(result)                                                             \
+            : "r"((uint32_t)x), "r"((uint32_t)y & mask));                              \
+    return result;                                                                     \
+  }
+WORD(MUL, "mul", UINT32_MAX)
+WORD(BAND, "and", UINT32_MAX)
+WORD(BOR, "orr", UINT32_MAX)
+WORD(XOR, "eor", UINT32_MAX)
+WORD(SHL, "lsl", 31)
+WORD(LSHR, "lsr", 31)
+WORD(ASHR, "asr", 31)
+#undef WORD
+#undef WORD_REGS
+
+static inline ZxStep *zx_arm_word_steps(ZxStep *s, ZxValue *regs) {
+#define zx_arm_ADD zx_word_add
+#define zx_arm_SUB zx_word_sub
+  for (;;) {
+    double x, y;
+    switch (s->op) {
+#define X(name, expr)                                                                  \
+  case STEP_I32_##name:                                                                \
+    x = regs[s->b].number;                                                             \
+    y = regs[s->d].number;                                                             \
+    regs[s->a] = (ZxValue){ZX_NUMBER, .number = zx_arm_##name(x, y)};                  \
+    break;                                                                             \
+  case STEP_I32_##name##_K:                                                            \
+    x = regs[s->b].number;                                                             \
+    y = s->number;                                                                     \
+    regs[s->d] = (ZxValue){ZX_NUMBER, .number = y};                                    \
+    regs[s->a] = (ZxValue){ZX_NUMBER, .number = zx_arm_##name(x, y)};                  \
+    break;
+      ZX_I32_STEPS(X)
+#undef X
+    default:
+      return s;
+    }
+    ++s;
+  }
+#undef zx_arm_ADD
+#undef zx_arm_SUB
+}
+
 /* Only arithmetic steps can stay in this loop. Return to the shared dispatcher
    before a branch, source event, call or safepoint. The low opcode bit means
    the right operand was folded and its register must still be written. */
@@ -970,6 +1024,26 @@ static inline ZxStep *zx_arm_float_steps(ZxStep *s, ZxValue *regs) {
   return s;
 }
 #endif
+
+/* The predicate and the diagnostic line are evaluated in the shared loop.
+   Select the already checked target without branching on the guest value. */
+static inline ZxStep *zx_step_branch(int holds, ZxStep *s, ZxStep *steps) {
+  ZxStep *next = s + 1, *target = steps + s->c;
+#if defined(__ANDROID__) && defined(__aarch64__)
+  __asm__("cmp %w1, #0\n\tcsel %0, %0, %2, ne"
+          : "+r"(next)
+          : "r"(holds), "r"(target)
+          : "cc");
+#elif defined(__ANDROID__) && defined(__ARM_NEON)
+  __asm__("cmp %1, #0\n\tit eq\n\tmoveq %0, %2"
+          : "+r"(next)
+          : "r"(holds), "r"(target)
+          : "cc");
+#else
+  next = holds ? next : target;
+#endif
+  return next;
+}
 
 /* The callee's slots are disjoint from the caller's registers. Source
    indices may repeat and the receiver may already occupy the first slot. */
@@ -1154,8 +1228,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       continue;
     case STEP_BRANCH: {
       SEEN()
-      int taken = !zx_condition(regs[s->a]);
-      s = taken ? plan->steps + s->c : s + 1;
+      s = zx_step_branch(zx_condition(regs[s->a]), s, plan->steps);
       continue;
     }
     case STEP_RETURN: {
@@ -1337,7 +1410,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       SEEN()
       int same = zx_step_same(regs + s->b, regs + s->d);
       NUMBER(s->a, same);
-      s = same ? s + 1 : plan->steps + s->c;
+      s = zx_step_branch(same, s, plan->steps);
       continue;
     }
     case STEP_ELEMENT: {
@@ -1425,6 +1498,22 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
   double x = regs[s->b].number, y = s->number;                                         \
   (void)x;                                                                             \
   NUMBER(s->d, y);
+#if defined(__ANDROID__) && defined(__ARM_NEON)
+#define X(name, value)                                                                 \
+  case STEP_I32_##name:                                                                \
+  case STEP_I32_##name##_K:
+      ZX_I32_STEPS(X)
+#undef X
+      s = zx_arm_word_steps(s, regs);
+      continue;
+#define X(name, value)                                                                 \
+  case STEP_F64_##name:                                                                \
+  case STEP_F64_##name##_K:
+      ZX_FLOAT_STEPS(X)
+#undef X
+      s = zx_arm_float_steps(s, regs);
+      continue;
+#else
 #define X(name, value)                                                                 \
   case STEP_I32_##name: {                                                              \
     OPERANDS                                                                           \
@@ -1438,15 +1527,6 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
   }
       ZX_I32_STEPS(X)
 #undef X
-#if defined(__ANDROID__) && defined(__ARM_NEON)
-#define X(name, value)                                                                 \
-  case STEP_F64_##name:                                                                \
-  case STEP_F64_##name##_K:
-      ZX_FLOAT_STEPS(X)
-#undef X
-      s = zx_arm_float_steps(s, regs);
-      continue;
-#else
 #define X(name, value)                                                                 \
   case STEP_F64_##name: {                                                              \
     OPERANDS                                                                           \
@@ -1477,7 +1557,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     OPERANDS                                                                           \
     int holds = value;                                                                 \
     regs[s->a] = zx_boolean(holds);                                                    \
-    s = holds ? s + 1 : plan->steps + s->c;                                            \
+    s = zx_step_branch(holds, s, plan->steps);                                         \
     continue;                                                                          \
   }                                                                                    \
   case STEP_TEST_##name##_K: {                                                         \
@@ -1485,7 +1565,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     CONSTANT                                                                           \
     int holds = value;                                                                 \
     regs[s->a] = zx_boolean(holds);                                                    \
-    s = holds ? s + 1 : plan->steps + s->c;                                            \
+    s = zx_step_branch(holds, s, plan->steps);                                         \
     continue;                                                                          \
   }
       ZX_COMPARE_STEPS(X)

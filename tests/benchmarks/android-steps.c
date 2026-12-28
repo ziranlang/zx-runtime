@@ -9,20 +9,25 @@ static ZxStep *reference(ZxStep *s, ZxValue *regs) {
   for (;;) {
     double x, y;
     switch (s->op) {
-#define X(name, expr)                                                                  \
-  case STEP_F64_##name:                                                                \
+#define SCALAR(family, name, expr)                                                     \
+  case STEP_##family##_##name:                                                         \
     x = regs[s->b].number;                                                             \
     y = regs[s->d].number;                                                             \
     regs[s->a] = (ZxValue){ZX_NUMBER, .number = expr};                                 \
     break;                                                                             \
-  case STEP_F64_##name##_K:                                                            \
+  case STEP_##family##_##name##_K:                                                     \
     x = regs[s->b].number;                                                             \
     y = s->number;                                                                     \
     regs[s->d] = (ZxValue){ZX_NUMBER, .number = y};                                    \
     regs[s->a] = (ZxValue){ZX_NUMBER, .number = expr};                                 \
     break;
+#define X(name, expr) SCALAR(F64, name, expr)
       ZX_FLOAT_STEPS(X)
 #undef X
+#define X(name, expr) SCALAR(I32, name, expr)
+      ZX_I32_STEPS(X)
+#undef X
+#undef SCALAR
     default:
       return s;
     }
@@ -62,6 +67,44 @@ static void arithmetic(void) {
   }
 }
 
+static void words(void) {
+  const uint32_t values[] = {0,  1,   2,   31,         32,         33,
+                             63, 255, 256, 0x7fffffff, 0x80000000, UINT32_MAX};
+  for (unsigned op = STEP_I32_ADD; op <= STEP_I32_ASHR_K; ++op) {
+    for (size_t i = 0; i < sizeof values / sizeof *values; ++i) {
+      for (size_t j = 0; j < sizeof values / sizeof *values; ++j) {
+        double x = values[i], y = values[j], expected = 0;
+        switch (op) {
+#define X(name, expr)                                                                  \
+  case STEP_I32_##name:                                                                \
+  case STEP_I32_##name##_K:                                                            \
+    expected = expr;                                                                   \
+    break;
+          ZX_I32_STEPS(X)
+#undef X
+        }
+        for (unsigned a = 0; a < 3; ++a) {
+          ZxStep steps[] = {{.op = op, .a = a, .b = 0, .d = 1, .number = y},
+                            {.op = STEP_BRANCH, .c = 0},
+                            {.op = STEP_RETURN}};
+          ZxValue regs[3] = {{ZX_NUMBER, .number = x}, {ZX_NUMBER, .number = y}};
+          if ((op - STEP_I32_ADD) & 1) {
+            regs[1] = (ZxValue){0};
+          }
+          ZxStep *stop = zx_arm_word_steps(steps, regs);
+          assert(stop == steps + 1);
+          assert(regs[a].type == ZX_NUMBER && regs[a].number == expected);
+          if (a != 1) {
+            assert(regs[1].type == ZX_NUMBER && regs[1].number == y);
+          }
+          assert(zx_step_branch((int)values[j], stop, steps) ==
+                 (j ? steps + 2 : steps));
+        }
+      }
+    }
+  }
+}
+
 static void frames(void) {
   ZxValue slots[132], expected[132];
   for (unsigned n = 0; n <= 129; n++) {
@@ -86,12 +129,18 @@ static void frames(void) {
   }
 }
 
-static void bench(const char *name, ZxStep *(*run)(ZxStep *, ZxValue *)) {
+static void bench(int word, const char *name, ZxStep *(*run)(ZxStep *, ZxValue *)) {
   ZxStep steps[129] = {0};
   ZxValue regs[3] = {{ZX_NUMBER, .number = 1.25}, {ZX_NUMBER, .number = 2}};
   for (unsigned i = 0; i < 128; i++) {
-    steps[i] =
-        (ZxStep){.op = STEP_F64_ADD + (i % 8), .a = 2, .b = 0, .d = 1, .number = 2.};
+    steps[i] = (ZxStep){.op = word ? STEP_I32_ADD + (i % 18) : STEP_F64_ADD + (i % 8),
+                        .a = 2,
+                        .b = 0,
+                        .d = 1,
+                        .number = 2.};
+  }
+  if (word) {
+    regs[0].number = UINT32_MAX;
   }
   clock_t start = clock();
   for (int i = 0; i < 50000; i++) {
@@ -99,16 +148,19 @@ static void bench(const char *name, ZxStep *(*run)(ZxStep *, ZxValue *)) {
     assert(next == steps + 128);
     __asm__ volatile("" ::: "memory");
   }
-  assert(regs[2].number == 0.625);
+  assert(regs[2].number == (word ? 1 : 0.625));
   printf("%s %.2f ns/step\n", name,
          (double)(clock() - start) * 1e9 / CLOCKS_PER_SEC / 6400000);
 }
 
 int main(void) {
   arithmetic();
+  words();
   frames();
   for (int i = 0; i < 3; i++) {
-    bench("C", reference);
-    bench("ARM", zx_arm_float_steps);
+    bench(0, "C float", reference);
+    bench(0, "ARM float", zx_arm_float_steps);
+    bench(1, "C word", reference);
+    bench(1, "ARM word", zx_arm_word_steps);
   }
 }
