@@ -248,6 +248,11 @@ static ZxValue atomic_method(ZxRuntime *r, ZxValue fn, const ZxValue *args, size
     y = atomic_operand(r, n > 3 ? args[3] : zx_void(), width == 8, &replacement);
   }
   double timeout = wait && n > 3 ? property_number(r, args[3]) : NAN;
+  /* AgentCanSuspend is checked after argument conversion but before even
+   * a zero timeout or mismatched value can complete the wait. */
+  if (op == ZX_ATOM_WAIT && r->nonblocking_agent) {
+    property_error(r, "blocking waits unavailable on this agent");
+  }
   /* Coercion may resize or detach the buffer. Never retain its old address. */
   if (!refresh_view(view) || index >= view->length) {
     property_error(r, "typed array changed during atomic access");

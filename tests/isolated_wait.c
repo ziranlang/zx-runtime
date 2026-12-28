@@ -25,6 +25,18 @@ int main(void) {
   args[2] = zx_number(1);
   assert(zx_protected_call(&r, wait, args, 4, &result));
   assert(delay == 0 && zx_same_value(result, zx_utf8(&r, "not-equal")));
+  r.nonblocking_agent = 1;
+  delay = -1;
+  assert(!zx_protected_call(&r, wait, args, 4, &result));
+  args[2] = args[3] = zx_number(0);
+  assert(!zx_protected_call(&r, wait, args, 4, &result));
+  assert(delay == -1);
+  ZxValue async_wait = zx_get(&r, atomics_namespace(&r), zx_utf8(&r, "waitAsync"));
+  assert(zx_protected_call(&r, async_wait, args, 4, &result));
+  assert(zx_same_value(zx_get(&r, result, zx_utf8(&r, "value")),
+                       zx_utf8(&r, "timed-out")));
+  r.nonblocking_agent = 0;
+  args[2] = zx_number(1);
   permit = 0;
   assert(!zx_protected_call(&r, wait, args, 4, &result));
   args[2] = args[3] = zx_number(0);

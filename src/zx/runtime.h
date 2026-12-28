@@ -581,6 +581,8 @@ struct ZxRuntime {
   /* GC_AUTOMATIC(0): safepoints never collect until turned on again. */
   int collection_paused;
   unsigned depth;
+  /* A Window agent may not suspend. Workers and command-line agents may. */
+  int nonblocking_agent;
   /* The part of the C stack that calls may use, from stack_floor up. Both are 0
      before the first call. stack_extra lowers the floor for a failing program's
      handler. */
