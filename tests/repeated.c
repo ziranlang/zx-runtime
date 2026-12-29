@@ -40,6 +40,7 @@ enum {
   MOVES,
   TESTS,
   PREDICATES,
+  ADD_BOUNDS,
   CHOOSE,
   FILL,
   COPY_BYTES,
@@ -439,6 +440,26 @@ static ZxInstruction predicates[] = {
     I(ZX_OP_RETURN, 3),
 };
 
+/* Both bounds consume a fresh sum. The first literal is overwritten,
+   while the second remains live on the false edge. */
+static ZxInstruction add_bounds[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_NUMBER, 2, 0, ONE),
+    I(ZX_OP_I32, 2, ZX01_ADD, 0, 1, 2),
+    I(ZX_OP_LINE, 91),
+    I(ZX_OP_TYPED_LOAD, 3, ZX_LOAD_I32, 0),
+    I(ZX_OP_I32, 4, ZX01_COMPARE, 6, 2, 3),
+    I(ZX_OP_BRANCH, 4, 13),
+    I(ZX_OP_NUMBER, 3, 0, TWO),
+    I(ZX_OP_I32, 2, ZX01_ADD, 0, 2, 3),
+    I(ZX_OP_I32, 4, ZX01_COMPARE, 6, 2, 0),
+    I(ZX_OP_BRANCH, 4, 14),
+    I(ZX_OP_RETURN, 2),
+    I(ZX_OP_RETURN, 2),
+    I(ZX_OP_RETURN, 3),
+};
+
 /* A select can overwrite the Boolean it just read. Branch on the selected
    value to cover numbers and heap values as well as Booleans. */
 static ZxInstruction choose[] = {
@@ -523,6 +544,7 @@ int main(void) {
       [MOVES] = FUNCTION(moves, 1, any),
       [CHOOSE] = FUNCTION(choose, 2, any),
       [PREDICATES] = FUNCTION(predicates, 2, any),
+      [ADD_BOUNDS] = FUNCTION(add_bounds, 2, any),
       [TESTS] = FUNCTION(tests, 1, number),
       [FILL] = FUNCTION(fill, 2, any),
       [COPY_BYTES] = FUNCTION(copy_bytes, 2, any),
@@ -600,6 +622,18 @@ int main(void) {
     assert(result.type == ZX_NUMBER && result.number == (base < limit ? 9 : limit));
   }
   assert(r.steps->sites[BOUND_TEST].tidied);
+  for (unsigned i = 0; i < 64; i++) {
+    uint32_t x = i & 1 ? UINT32_MAX : base + i;
+    uint32_t limit = i & 2 ? UINT32_MAX : 0;
+    zx_memory_set_word(&r.memory, base, limit);
+    uint32_t sum = x + 1;
+    if (sum < limit) {
+      sum = sum + 2 < base ? sum + 2 : 2;
+    }
+    result = call(&r, ADD_BOUNDS, zx_number(base), zx_number(x), 2);
+    assert(result.type == ZX_NUMBER && result.number == sum);
+  }
+  assert(r.steps->sites[ADD_BOUNDS].tidied);
   for (unsigned i = 1; i <= 36; i++) {
     uint64_t k = UINT64_C(0x8000000100000003);
     result = call(&r, WIDE, zx_number(i), none, 1);
@@ -788,12 +822,12 @@ int main(void) {
   zx_dispose(&r);
   /* An invalid read still traps at the load line after warmup, including
      when a subsequent branch records a different line. */
-  ZxFunction loads[] = {FUNCTION(wrapped_load, 1, number),
-                        FUNCTION(word_test, 1, number), FUNCTION(bound_test, 1, number),
-                        FUNCTION(chained_load, 1, number),
-                        FUNCTION(chained_load, 1, number)};
+  ZxFunction loads[] = {
+      FUNCTION(wrapped_load, 1, number), FUNCTION(word_test, 1, number),
+      FUNCTION(bound_test, 1, number),   FUNCTION(chained_load, 1, number),
+      FUNCTION(chained_load, 1, number), FUNCTION(add_bounds, 2, any)};
   const char *locations[] = {
-      "main:83:", "main:84:", "main:86:", "main:88:", "main:89:"};
+      "main:83:", "main:84:", "main:86:", "main:88:", "main:89:", "main:91:"};
   for (unsigned test = 0; test < sizeof loads / sizeof *loads; test++) {
     ZxRuntime check = {0};
     name = zx_string(&check, u"main", 4);
@@ -806,7 +840,9 @@ int main(void) {
                                 .function_count = 1};
     base = zx_memory_alloc(&check.memory, 8);
     for (unsigned i = 0; i < 32; i++) {
-      if (test >= 3) {
+      if (loads[test].arity == 2) {
+        call(&check, 0, zx_number(base), zx_number(i), 2);
+      } else if (test >= 3) {
         zx_memory_set_word(&check.memory, base, base + 4);
         zx_memory_set_word(&check.memory, base + 4, i);
         assert(call(&check, 0, zx_number(base), none, 1).number == base + 4 + i);
@@ -820,8 +856,9 @@ int main(void) {
       zx_memory_set_word(&check.memory, base, UINT32_MAX);
       invalid = zx_number(base);
     }
-    assert(
-        !zx_protected_call(&check, zx_direct_closure(&check, 0), &invalid, 1, &result));
+    ZxValue inputs[] = {invalid, zx_number(0)};
+    assert(!zx_protected_call(&check, zx_direct_closure(&check, 0), inputs,
+                              loads[test].arity, &result));
     assert(check.trapped);
     failed_at(&check, result, locations[test]);
     check.program = (ZxProgram){0};
