@@ -34,6 +34,7 @@ enum {
   GATHER,
   ORDERED,
   SCATTERED,
+  FORWARD,
   FUNCTIONS
 };
 
@@ -161,6 +162,15 @@ static ZxInstruction scattered[] = {
     I(ZX_OP_ARRAY, 6, 4, 0, 5, 2), I(ZX_OP_RETURN, 6),
 };
 
+/* Both sides enter jump chains. The failing path must still record the
+   source line attached to the last jump before the invalid call. */
+static ZxInstruction forward[] = {
+    I(ZX_OP_ARGUMENT, 0, 0), I(ZX_OP_ARGUMENT, 1, 1), I(ZX_OP_BRANCH, 0, 4),
+    I(ZX_OP_JUMP, 5),        I(ZX_OP_JUMP, 6),        I(ZX_OP_JUMP, 9),
+    I(ZX_OP_JUMP, 7),        I(ZX_OP_LINE, 71),       I(ZX_OP_JUMP, 10),
+    I(ZX_OP_RETURN, 0),      I(ZX_OP_CALL, 2, 1, 0),  I(ZX_OP_RETURN, 2),
+};
+
 /* The second equality is a taken branch target. Its false path reads the
    boolean result and its true path reads the constant written by the test. */
 static ZxInstruction tests[] = {
@@ -246,6 +256,7 @@ int main(void) {
       [GATHER] = FUNCTION(gather, 2, any),
       [ORDERED] = FUNCTION(ordered, 3, any),
       [SCATTERED] = FUNCTION(scattered, 3, any),
+      [FORWARD] = FUNCTION(forward, 2, any),
   };
   ZxRuntime r = {0};
   ZxValue name = zx_string(&r, u"main", 4);
@@ -315,6 +326,13 @@ int main(void) {
   }
   assert(r.steps->sites[GATHER].steps && r.steps->sites[ORDERED].steps &&
          r.steps->sites[SCATTERED].steps);
+
+  for (unsigned i = 0; i < 20; i++) {
+    assert(call(&r, FORWARD, zx_boolean(1), zx_direct_closure(&r, FIB), 2).number == 1);
+    assert(caught(&r, FORWARD, zx_boolean(0), zx_direct_closure(&r, FIB), 2, &result));
+    failed_at(&r, result, "main:71:");
+  }
+  assert(r.steps->sites[FORWARD].steps);
 
   /* Collect at every chance while each level holds a live array. */
   for (int i = 0; i < 12; i++) {

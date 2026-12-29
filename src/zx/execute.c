@@ -165,7 +165,9 @@ enum {
 #undef ZX_ENTRY
 
 typedef struct {
-  uint32_t op;
+  uint16_t op;
+  /* Distance to the true successor of a conditional step. */
+  uint16_t advance;
   /* Source line to record before the step runs, or zero. */
   uint32_t line;
   uint32_t a, b, c, d;
@@ -630,6 +632,16 @@ static int zx_step_plain(uint32_t op) {
 }
 #endif
 
+static uint32_t zx_step_forward(const ZxSteps *plan, uint32_t i, uint32_t target) {
+  if (target > i && target < plan->count) {
+    const ZxStep *step = &plan->steps[target];
+    if (step->op == STEP_JUMP && !step->line) {
+      return step->a;
+    }
+  }
+  return target;
+}
+
 static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t index,
                                                          ZxInstruction **tidied) {
   const ZxProgram *p = &r->program;
@@ -699,14 +711,18 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
   /* The ordinary loop reports a body that runs off its end. */
   uint32_t end = plan->count ? plan->steps[plan->count - 1].op : STEP_ANY;
   valid = valid && (end == STEP_RETURN || end == STEP_JUMP || end == STEP_REPEAT);
-  for (uint32_t i = 0; valid && i < plan->count; i++) {
+  /* Resolve forward jumps from the end so even a chain takes one pass.
+     Keep jumps with source events and all loop entry and repeat steps. */
+  for (uint32_t i = plan->count; valid && i-- > 0;) {
     ZxStep *s = &plan->steps[i];
     if (s->op == STEP_JUMP || s->op == STEP_REPEAT) {
-      s->a = at[s->b];
+      s->a = zx_step_forward(plan, i, at[s->b]);
     } else if (s->op == STEP_BRANCH || s->op == STEP_TEST_GLOBAL ||
                s->op == STEP_TEST_SAME ||
                (s->op >= STEP_TEST_0 && s->op <= STEP_TEST_9_K)) {
-      s->c = at[s->c];
+      s->c = zx_step_forward(plan, i, at[s->c]);
+      uint32_t next = zx_step_forward(plan, i, i + 1);
+      s->advance = next > i && next - i <= UINT16_MAX ? (uint16_t)(next - i) : 1;
     }
   }
   free(at);
@@ -1138,7 +1154,7 @@ static inline ZxStep *zx_arm_float_steps(ZxStep *s, ZxValue *regs) {
 /* The predicate and the diagnostic line are evaluated in the shared loop.
    Select the already checked target without branching on the guest value. */
 static inline ZxStep *zx_step_branch(int holds, ZxStep *s, ZxStep *steps) {
-  ZxStep *next = s + 1, *target = steps + s->c;
+  ZxStep *next = s + s->advance, *target = steps + s->c;
 #if defined(__ANDROID__) && defined(__aarch64__)
   __asm__("cmp %w1, #0\n\tcsel %0, %0, %2, ne"
           : "+r"(next)
