@@ -1671,18 +1671,25 @@ static void homes01(Decode01 *d, uint32_t *work) {
     }
   }
   uint32_t **homes = alloc(d->count, sizeof *homes), count = 0;
-  uint32_t *live = alloc(words, sizeof *live);
+  uint32_t *live = alloc(words, 2 * sizeof *live);
+  uint32_t *active = live + words;
   for (uint32_t i = 0; i < d->count; i++) {
     Value01 *v = &d->values[i];
     if (!v->saved) {
       continue;
     }
-    memset(live, 0, words * sizeof *live);
+    /* Index each occupied word once, starting with the definition. Most
+       conflicts are local even in functions with thousands of blocks. */
+    uint32_t used = 1;
+    active[0] = v->block / 32;
     uint32_t head = 0, tail = 0;
     live[v->block / 32] |= 1u << (v->block % 32);
     for (uint32_t use = v->uses; use; use = d->uses[use - 1].next) {
       uint32_t b = d->uses[use - 1].block, bit = 1u << (b % 32);
       if (!(live[b / 32] & bit)) {
+        if (!live[b / 32]) {
+          active[used++] = b / 32;
+        }
         live[b / 32] |= bit;
         work[tail++] = b;
       }
@@ -1692,6 +1699,9 @@ static void homes01(Decode01 *d, uint32_t *work) {
       for (uint32_t e = heads[b]; e; e = pred[e - 1].next) {
         uint32_t from = pred[e - 1].block, bit = 1u << (from % 32);
         if (!(live[from / 32] & bit)) {
+          if (!live[from / 32]) {
+            active[used++] = from / 32;
+          }
           live[from / 32] |= bit;
           work[tail++] = from;
         }
@@ -1699,28 +1709,29 @@ static void homes01(Decode01 *d, uint32_t *work) {
     }
     uint32_t home = 0;
     for (; home < count; home++) {
-      uint32_t k = 0;
-      while (k < words && !(live[k] & homes[home][k])) {
-        k++;
+      uint32_t j = 0;
+      for (; j < used; j++) {
+        uint32_t k = active[j];
+        if (live[k] & homes[home][k]) {
+          break;
+        }
       }
-      if (k == words) {
+      if (j == used) {
         break;
       }
     }
     if (home == count) {
       homes[count++] = alloc(2 * words + 1, sizeof **homes);
     }
-    for (uint32_t k = 0; k < words; k++) {
-      homes[home][k] |= live[k];
-    }
-    /* The second half has the blocks that the value enters. A parameter
-       arrives in its home before the incoming scope exit clears dead homes. */
+    /* Only a parameter enters the defining block in its home. Clear the
+       scratch bitmap as we merge both halves for the next definition. */
     Block01 *block = &d->cfg[v->block];
-    if (i - block->first >= block->params) {
-      live[v->block / 32] &= ~(1u << (v->block % 32));
-    }
-    for (uint32_t k = 0; k < words; k++) {
-      homes[home][words + k] |= live[k];
+    uint32_t local = i - block->first >= block->params ? 1u << (v->block % 32) : 0;
+    for (uint32_t j = 0; j < used; j++) {
+      uint32_t k = active[j];
+      homes[home][k] |= live[k];
+      homes[home][words + k] |= j ? live[k] : live[k] & ~local;
+      live[k] = 0;
     }
     require01(d->in, home < UINT32_MAX - d->fn->registers, "shared register limit");
     v->saved = d->first_home + home + 1;

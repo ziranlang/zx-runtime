@@ -397,6 +397,29 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
         *out = !v[s->left];
         break;
       case ZX_TRACE_I32:
+        /* Frequent word operations have no dynamic error edges. Keep the
+           operands in the scalar array and avoid boxing intermediate values. */
+        switch ((unsigned)s->bits >> 8) {
+        case ZX01_ADD:
+          *out = (uint32_t)v[s->left] + (uint32_t)v[s->right];
+          continue;
+        case ZX01_MUL:
+          *out = (uint32_t)v[s->left] * (uint32_t)v[s->right];
+          continue;
+        case ZX01_BAND:
+          *out = (uint32_t)v[s->left] & (uint32_t)v[s->right];
+          continue;
+        case ZX01_COMPARE:
+          *out = (uint32_t)v[s->left] == (uint32_t)v[s->right];
+          continue;
+        case ZX01_COMPARE | (1 << 8):
+          *out = (uint32_t)v[s->left] != (uint32_t)v[s->right];
+          continue;
+        case ZX01_COMPARE | (6 << 8):
+          *out = (uint32_t)v[s->left] < (uint32_t)v[s->right];
+          continue;
+        }
+        /* fall through */
       case ZX_TRACE_TYPED_STEP:
       case ZX_TRACE_TYPED_CMP: {
         /* Typed scalar steps. The plan whitelisted the portable results;
@@ -476,6 +499,17 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
             s->bits < sizeof widths && widths[s->bits] ? widths[s->bits] : 0;
         if (!width || at >= r->memory.size || width > r->memory.size - at) {
           goto done;
+        }
+        if (s->bits == ZX_LOAD_U8 || s->bits == ZX_LOAD_S8) {
+          unsigned char byte = r->memory.base[at];
+          *out = s->bits == ZX_LOAD_U8 ? byte : (uint32_t)(int32_t)(int8_t)byte;
+          break;
+        }
+        if (s->bits == ZX_LOAD_I32 || s->bits == ZX_LOAD_POINTER) {
+          uint32_t word;
+          memcpy(&word, r->memory.base + at, sizeof word);
+          *out = word;
+          break;
         }
         ZxValue loaded = zx_typed_load(r, (unsigned)s->bits,
                                        (ZxValue){ZX_NUMBER, .number = v[s->left]});

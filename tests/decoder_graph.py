@@ -36,7 +36,7 @@ def main():
     body += function_record(1, 0, [block([], op(5, 8), op(37, 4, 2051), op(82, 0, 1))])
     # Later block dominates an earlier serialized use, requiring declaration
     # indexing, dominance validation, shared re-emission and scratch clearing.
-    for count in (3, 1, 9):
+    for count in (3, 1, 97):
         blocks = [block([], op(1, 4, 43), op(82, 0, 0))]
         if count > 1:
             blocks = [block([], op(80, 0, 2, 0)),
@@ -54,10 +54,11 @@ def main():
         block([], op(80, 0, 1, 0)), block([], *operations),
         block([4], op(12, 4, 68, 0), op(82, 0, 69))])
     # Adjacent live regions overlap, but nonadjacent definitions can share
-    # homes. Keeping one permanent slot per definition would need 16 slots.
+    # homes. Keeping one permanent slot per definition would need 96 slots.
+    # Cross several bitmap words to exercise sparse reuse.
     blocks = [block([], op(80, 0, 1, 0))]
     previous, next_id = None, 0
-    for b in range(1, 17):
+    for b in range(1, 97):
         operations = []
         if previous is not None:
             operations.append(op(12, 4, previous, previous))

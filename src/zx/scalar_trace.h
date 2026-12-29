@@ -64,7 +64,7 @@ enum {
   /* Typed scalar steps: the plan whitelists the operations whose portable
      results stay numeric or boolean, and the batch re-checks every dynamic
      error edge (divisor zero, conversion range) before replaying it. */
-  ZX_TRACE_I32,        /* left, right; bits = ZX01 op | mode << 8 */
+  ZX_TRACE_I32,        /* left, right; bits = type | op << 8 | mode << 16 */
   ZX_TRACE_TYPED_STEP, /* left, right; bits = type | op << 8 | mode << 16 */
   ZX_TRACE_TYPED_CMP,  /* left, right; bits = type | predicate << 8 */
   ZX_TRACE_TYPED_CONV, /* left; bits = mode | operand type << 8 | result type << 16 */

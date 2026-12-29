@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 - Pass block arguments directly to their final registers and combine literal frame sizes with stack entry.
-- Check fixed-width memory accesses with one end comparison and reject oversized ranges before addition.
+- Skip empty liveness words when allocating shared registers. Run common word arithmetic and checked byte and pointer reads directly in loop batches. Check fixed-width memory accesses with one end comparison and reject oversized ranges before addition.
 - Skip clearing dead numeric and boolean registers at scope exits while releasing possible heap references.
 - Run consecutive 64-bit integer operations together. Compare loaded words directly with integer constants or array indices when the loaded value and predicate have no later readers.
 - Bind step handlers once on x86-64 ELF, combine constant additions with jumps and carry pointers between adjacent loads. Handle signed byte indexing directly and skip overwritten array strides. Use byte-wide dispatch tables on Android ARM. Combine register moves and forward jumps. Avoid wide reads after separate tag and payload writes on x86-64 ELF.
