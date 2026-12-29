@@ -1875,13 +1875,11 @@ static void decode_body01(void *state) {
 
 /* The function an arithmetic operation names runs like a direct callee. */
 static void check_operand01(Reader *in, const ZxProgram *p, const ZxInstruction *op) {
-  if (op->op == ZX_OP_ARITH || op->op == ZX_OP_UNARY) {
-    const uint32_t *id = zx_function_operand(op->op, op->args, op->count);
-    if (id) {
-      const ZxFunction *target = &p->functions[*id];
-      require01(in, p->modules[target->module].init != *id && !target->captures,
-                "invalid function operand");
-    }
+  const uint32_t *id = zx_function_operand(op->op, op->args, op->count);
+  if (id) {
+    const ZxFunction *target = &p->functions[*id];
+    require01(in, p->modules[target->module].init != *id && !target->captures,
+              "invalid function operand");
   }
 }
 
@@ -1953,30 +1951,25 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
          decoded yet keeps the plain call and skips the accessor inline. */
       resolve_call01(&in, p, op,
                      &reader->sig[p->functions[op->args[1]].wire_signature]);
-    }
-    if (op->op == ZX_OP_CLOSURE) {
+      /* An accessor may now be a global read or write. Only remaining
+         calls require an already decoded scalar target. */
+      if (f->types && op->op == ZX_OP_DIRECT) {
+        const ZxFunction *target = &p->functions[op->args[1]];
+        if ((target != f && __atomic_load_n(&target->body, __ATOMIC_ACQUIRE)) ||
+            !target->types) {
+          free(f->types);
+          f->types = NULL;
+        }
+      }
+    } else if (op->op == ZX_OP_CLOSURE) {
       ZxFunction *target = &p->functions[op->args[1]];
       require01(&in, p->modules[target->module].init != op->args[1],
                 "cannot capture a module initializer");
       require01(&in, target->captures == op->count - 2, "capture count mismatch");
-    }
-    check_operand01(&in, p, op);
-    if (op->op == ZX_OP_RESOURCE) {
+    } else if (op->op == ZX_OP_ARITH || op->op == ZX_OP_UNARY) {
+      check_operand01(&in, p, op);
+    } else if (op->op == ZX_OP_RESOURCE) {
       require01(&in, op->args[1] < p->resource_count, "invalid resource index");
-    }
-  }
-  /* A scalar function stays scalar only while each direct callee is too; a
-     callee still undecoded keeps this one non-scalar until both exist. */
-  for (uint32_t j = 0; f->types && j < f->length; j++) {
-    const ZxInstruction *op = &f->code[j];
-    if (op->op != ZX_OP_DIRECT) {
-      continue;
-    }
-    const ZxFunction *target = &p->functions[op->args[1]];
-    int decoded = target == f || !__atomic_load_n(&target->body, __ATOMIC_ACQUIRE);
-    if (!decoded || !target->types) {
-      free(f->types);
-      f->types = NULL;
     }
   }
 }
@@ -1985,26 +1978,7 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
  * candidate is removed once, including cycles that reach a dynamic callee;
  * scalar-only recursive components retain their metadata. Build scratch only
  * if a candidate actually calls a non-scalar function. */
-static void scalar_calls01(ZxProgram *p) {
-  size_t calls = 0;
-  int any = 0;
-  for (uint32_t i = 0; i < p->function_count; i++) {
-    const ZxFunction *f = &p->functions[i];
-    for (uint32_t j = 0; f->types && j < f->length; j++) {
-      const ZxInstruction *op = &f->code[j];
-      if (op->op == ZX_OP_DIRECT) {
-        if (calls == SIZE_MAX) {
-          zx_error("ZX01 call graph limit");
-        }
-        calls++;
-        any |= !p->functions[op->args[1]].types;
-      }
-    }
-  }
-  if (!any) {
-    return;
-  }
-
+static void scalar_calls01(ZxProgram *p, size_t calls) {
   typedef struct {
     size_t next;
     uint32_t caller;
@@ -2466,6 +2440,11 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     ZxFunction *f = &p->functions[id];
     require01(in, f->module == i, "initializer belongs to another module");
   }
+  /* Collect call graph sizes and the largest resource reference while
+     resolving operands. Resource records follow the function table. */
+  size_t scalar_calls = 0;
+  int dynamic_target = 0, uses_resources = 0;
+  uint32_t max_resource = 0;
   for (uint32_t i = 0; i < p->function_count; i++) {
     ZxFunction *f = &p->functions[i];
     for (uint32_t j = 0; j < f->length; j++) {
@@ -2476,17 +2455,31 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
         resolve_call01(in, p, op,
                        lazy ? &sig[p->functions[op->args[1]].wire_signature]
                             : signatures[op->args[1]]);
-      }
-      if (op->op == ZX_OP_CLOSURE) {
+        if (f->types && op->op == ZX_OP_DIRECT) {
+          if (scalar_calls == SIZE_MAX) {
+            zx_error("ZX01 call graph limit");
+          }
+          scalar_calls++;
+          dynamic_target |= !p->functions[op->args[1]].types;
+        }
+      } else if (op->op == ZX_OP_CLOSURE) {
         ZxFunction *target = &p->functions[op->args[1]];
         require01(in, p->modules[target->module].init != op->args[1],
                   "cannot capture a module initializer");
         require01(in, target->captures == op->count - 2, "capture count mismatch");
+      } else if (op->op == ZX_OP_ARITH || op->op == ZX_OP_UNARY) {
+        check_operand01(in, p, op);
+      } else if (op->op == ZX_OP_RESOURCE) {
+        uses_resources = 1;
+        if (op->args[1] > max_resource) {
+          max_resource = op->args[1];
+        }
       }
-      check_operand01(in, p, op);
     }
   }
-  scalar_calls01(p);
+  if (dynamic_target) {
+    scalar_calls01(p, scalar_calls);
+  }
   if (lazy) {
     /* Keep the decode tables for first-call decoding. */
     ZxImageReader *reader = alloc(1, sizeof *reader);
@@ -2545,14 +2538,8 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     }
   }
   /* Undecoded functions check their resource indices when they decode. */
-  for (uint32_t i = 0; i < p->function_count; i++) {
-    ZxFunction *f = &p->functions[i];
-    for (uint32_t j = 0; j < f->length; j++) {
-      if (f->code[j].op == ZX_OP_RESOURCE) {
-        require01(in, f->code[j].args[1] < p->resource_count, "invalid resource index");
-      }
-    }
-  }
+  require01(in, !uses_resources || max_resource < p->resource_count,
+            "invalid resource index");
   if (layout) {
     layout->entries = in->at;
   }

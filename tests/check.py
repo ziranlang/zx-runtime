@@ -33,3 +33,16 @@ with tempfile.TemporaryDirectory() as directory:
     if not executed:
         sys.exit('Missing reference vector')
     print(f'PASS {len(cases)} matching loader decisions and reference execution')
+
+    # Resource indices precede the resource count. Both zero and the largest
+    # possible index must fail against an empty table, even in a cold body.
+    sys.path.insert(0, str(SPEC / 'tests'))
+    from ssa_fixtures import block, image, op
+    path = root / 'missing-resource.zx'
+    for index in (0, 0xffffffff):
+        path.write_bytes(image([block([], op(40, 10, index), op(1, 4, 42), op(82, 0, 1))]))
+        for mode in ([], ['--static'], ['--indexed-decode']):
+            result = subprocess.run([BUILD / 'reader', path, *mode], capture_output=True, timeout=15)
+            if result.returncode != 1 or b'invalid resource index' not in result.stderr:
+                sys.exit(f'resource {index} {mode}: {result.returncode}, {result.stderr[-512:]!r}')
+    print('PASS resource bounds in eager, static and indexed bodies')
