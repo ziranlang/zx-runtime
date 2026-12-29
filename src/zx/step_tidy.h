@@ -24,7 +24,7 @@ enum { TIDY_ANY, TIDY_NUMBER, TIDY_WORD, TIDY_SMALL };
 #define TIDY_NONE UINT32_MAX
 
 typedef struct {
-  uint32_t copy, builtin;
+  uint32_t copy, builtin, written;
   uint8_t kind, constant;
   double value;
 } TidyFact;
@@ -128,6 +128,10 @@ static TidyShape tidy_shape(const ZxInstruction *code) {
   case ZX_OP_TYPED_UNBOX:
   case ZX_OP_TYPED_LOAD:
     WRITES(2, 3, 0);
+  case ZX_OP_TYPED_MEMORY:
+    /* The decoder repeats the first input in unused operand slots. The
+       operation can allocate, mutate memory or trap even for a dead result. */
+    WRITES(2, 5, 0);
   case ZX_OP_TYPED_STORE:
     READS(1, 3);
   case TIDY_INTRINSIC:
@@ -152,15 +156,18 @@ static TidyShape tidy_shape(const ZxInstruction *code) {
   return s;
 }
 
-static void tidy_forget(Tidy *t, uint32_t target) {
-  if (target >= t->f->registers) {
-    return;
-  }
-  t->facts[target] = (TidyFact){.copy = TIDY_NONE, .builtin = TIDY_NONE};
-  for (uint32_t i = 0; i < t->f->registers; i++) {
-    if (t->facts[i].copy == target) {
-      t->facts[i].copy = TIDY_NONE;
-    }
+/* Copies are local to a straight run. A newer assignment to the source
+   invalidates a copy without scanning every register at each write. */
+static uint32_t tidy_source(const Tidy *t, uint32_t reg) {
+  const TidyFact *fact = &t->facts[reg];
+  uint32_t from = fact->copy;
+  return from != TIDY_NONE && t->facts[from].written <= fact->written ? from : reg;
+}
+
+static void tidy_forget(Tidy *t, uint32_t target, uint32_t pc) {
+  if (target < t->f->registers) {
+    t->facts[target] =
+        (TidyFact){.copy = TIDY_NONE, .builtin = TIDY_NONE, .written = pc};
   }
 }
 
@@ -584,26 +591,26 @@ static ZxInstruction *zx_steps_tidy(const ZxFunction *f) {
       }
       if (code->op == ZX_OP_CLEAR) {
         for (uint32_t i = 0; i < code->args[1]; i++) {
-          tidy_forget(&t, code->args[0] + i);
+          tidy_forget(&t, code->args[0] + i, pc);
         }
         continue;
       }
       TidyShape s = tidy_shape(code);
       if (!s.known) {
-        tidy_forget(&t, s.target);
+        tidy_forget(&t, s.target, pc);
         continue;
       }
       for (uint32_t i = s.first; i < s.end; i++) {
-        if (i != s.skip && t.facts[code->args[i]].copy != TIDY_NONE) {
-          code->args[i] = t.facts[code->args[i]].copy;
+        if (i != s.skip) {
+          code->args[i] = tidy_source(&t, code->args[i]);
         }
       }
-      if (s.extra >= 0 && t.facts[code->args[s.extra]].copy != TIDY_NONE) {
-        code->args[s.extra] = t.facts[code->args[s.extra]].copy;
+      if (s.extra >= 0) {
+        code->args[s.extra] = tidy_source(&t, code->args[s.extra]);
       }
       TidyFact fact = tidy_rewrite(&t, code);
       if (s.target != TIDY_NONE && code->op != TIDY_NOTHING) {
-        tidy_forget(&t, s.target);
+        fact.written = pc;
         if (fact.copy == s.target) {
           fact.copy = TIDY_NONE;
         }

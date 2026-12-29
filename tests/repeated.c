@@ -30,6 +30,7 @@ enum {
   OFFSET,
   MOVES,
   TESTS,
+  FILL,
   FUNCTIONS
 };
 
@@ -122,6 +123,20 @@ static ZxInstruction moves[] = {
     I(ZX_OP_RETURN, 1),
 };
 
+/* Preserve both original arguments across overwriting and clearing their
+   sources. The fill has no result reader, but all three inputs matter. */
+static ZxInstruction fill[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_MOVE, 2, 0),
+    I(ZX_OP_MOVE, 3, 1),
+    I(ZX_OP_NUMBER, 0, 0, TWO),
+    I(ZX_OP_CLEAR, 1, 1),
+    I(ZX_OP_TYPED_MEMORY, 4, ZX_MEMORY_FILL, 2, 3, 0),
+    I(ZX_OP_TYPED_LOAD, 5, ZX_LOAD_U16, 2),
+    I(ZX_OP_RETURN, 5),
+};
+
 /* The second equality is a taken branch target. Its false path reads the
    boolean result and its true path reads the constant written by the test. */
 static ZxInstruction tests[] = {
@@ -198,6 +213,7 @@ int main(void) {
       [KEEP] = FUNCTION(keep, 1, number),       [REASSIGN] = FUNCTION(reassign, 1, any),
       [ENDLESS] = FUNCTION(endless, 1, number), [OFFSET] = FUNCTION(offset, 1, number),
       [MOVES] = FUNCTION(moves, 1, any),        [TESTS] = FUNCTION(tests, 1, number),
+      [FILL] = FUNCTION(fill, 2, any),
   };
   ZxRuntime r = {0};
   ZxValue name = zx_string(&r, u"main", 4);
@@ -235,6 +251,11 @@ int main(void) {
     assert(result.number == zx_memory_word(&r.memory, base + (i % 4 ? 2 : 0)));
   }
   assert(r.steps->sites[OFFSET].steps);
+  for (unsigned i = 0; i < 32; i++) {
+    result = call(&r, FILL, zx_number(base), zx_number(i), 2);
+    assert(result.type == ZX_NUMBER && result.number == i * 257);
+  }
+  assert(r.steps->sites[FILL].tidied);
 
   for (unsigned i = 0; i < 32; i++) {
     ZxValue input = i & 1 ? name : zx_number(i);
@@ -283,6 +304,10 @@ int main(void) {
     assert(caught(&r, ENDLESS, zx_number(0), none, 1, &result));
     assert(call(&r, FIB, zx_number(15), none, 1).number == 610);
   }
+  /* Out-of-bounds writes trap even when the result is unused. */
+  ZxValue bad[] = {zx_number(UINT32_MAX), zx_number(3)};
+  assert(!zx_protected_call(&r, zx_direct_closure(&r, FILL), bad, 2, &result));
+  assert(r.trapped);
   r.program = (ZxProgram){0};
   zx_dispose(&r);
   puts("PASS repeated functions, loops, collection, errors and call limits");
