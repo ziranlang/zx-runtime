@@ -406,6 +406,9 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
         case ZX01_MUL:
           *out = (uint32_t)v[s->left] * (uint32_t)v[s->right];
           continue;
+        case ZX01_XOR:
+          *out = (uint32_t)v[s->left] ^ (uint32_t)v[s->right];
+          continue;
         case ZX01_BAND:
           *out = (uint32_t)v[s->left] & (uint32_t)v[s->right];
           continue;
@@ -503,6 +506,12 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
         if (s->bits == ZX_LOAD_U8 || s->bits == ZX_LOAD_S8) {
           unsigned char byte = r->memory.base[at];
           *out = s->bits == ZX_LOAD_U8 ? byte : (uint32_t)(int32_t)(int8_t)byte;
+          break;
+        }
+        if (s->bits == ZX_LOAD_U16 || s->bits == ZX_LOAD_S16) {
+          uint16_t half;
+          memcpy(&half, r->memory.base + at, sizeof half);
+          *out = s->bits == ZX_LOAD_U16 ? half : (uint32_t)(int32_t)(int16_t)half;
           break;
         }
         if (s->bits == ZX_LOAD_I32 || s->bits == ZX_LOAD_POINTER) {

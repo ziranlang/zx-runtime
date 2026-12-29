@@ -1,11 +1,9 @@
 # Changelog
-
 ## [Unreleased]
-- Batch contiguous word fills and masked byte and word sums after checking their full memory range.
+- Loop batches handle word XOR, checked byte, 16-bit and pointer reads, contiguous word fills and masked byte and word sums directly.
 - Reuse completed calls in pure recursive word functions while preserving call depth limits.
 - Preserve negated conditions used after a branch. Pass block arguments directly to their final registers and combine literal frame sizes with stack entry.
-- Skip empty liveness words when allocating shared registers. Run common word arithmetic and checked byte and pointer reads directly in loop batches. Check fixed-width memory accesses with one end comparison and reject oversized ranges before addition.
-- Skip clearing dead numeric and boolean registers at scope exits while releasing possible heap references.
+- Skip empty liveness words and dead numeric slots while releasing live references. Check memory ranges before adding offsets.
 - Run consecutive 64-bit integer operations together. Compare loaded words directly with integer constants or array indices when the loaded value and predicate have no later readers.
 - Bind step handlers once on x86-64 ELF, combine constant additions with jumps and carry pointers between adjacent loads. Handle signed byte indexing directly and skip overwritten array strides. Use byte-wide dispatch tables on Android ARM. Combine register moves and forward jumps. Avoid wide reads after separate tag and payload writes on x86-64 ELF.
 - Check call targets and resource bounds in the same instruction pass. Resolve operand slots directly and read full results only when decoding needs their flags. Avoid a third decoding pass for functions with shared values. Plan bulk memory operations once and skip reference bookkeeping for plain byte copies. Write shared results directly to their registers. Combine address addition and checked loads in one interpreter step. Run jumps and adjacent register moves together. Batch word loads with array indexing, bound checks, sentinel tests and trailing register moves. Skip temporary address writes for fixed-offset word loads when the address has no later readers.
