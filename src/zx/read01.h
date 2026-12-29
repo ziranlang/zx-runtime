@@ -14,8 +14,16 @@ typedef struct {
 } Signature01;
 
 typedef struct {
-  uint32_t type, slot, block, known, saved, last, uses;
-  unsigned char capture, undefined;
+  uint32_t slot;
+  /* Block tags occupy one byte and instruction tags occupy five bits. */
+  unsigned char type, known, capture, undefined;
+} Result01;
+
+/* Keep lifetime information in the SSA table across decoder passes. Only
+   the result description travels between producers and consumers. */
+typedef struct {
+  Result01 result;
+  uint32_t block, saved, last, uses;
 } Value01;
 
 typedef struct {
@@ -374,46 +382,45 @@ static int constant01(uint32_t op) {
          op == ZX_OP_UNDEFINED || op == ZX_OP_NATIVE || op == ZX_OP_BUILTIN;
 }
 
-static void define01(Decode01 *d, Value01 v) {
+static void define01(Decode01 *d, Result01 v) {
   if (d->count == d->capacity) {
     d->values = grow01(d->values, &d->capacity, sizeof *d->values);
   }
   if (d->fn->length > d->op_start) {
     d->result_types[d->fn->length - 1] = (unsigned char)v.type;
   }
-  if (d->count < d->declared) {
-    v.saved = d->values[d->count].saved;
-    v.last = d->values[d->count].last;
-    v.uses = d->values[d->count].uses;
-    if (d->dom && v.saved) {
-      uint32_t made = ZX_OP_MOVE;
-      /* An emitted definition writes its result in operand zero of the last
-         instruction. The home is disjoint from every input live here. Block
-         parameters and aliases have no producer and still need a copy. */
-      if (d->fn->length > d->op_start) {
-        const ZxInstruction *last = &d->fn->code[d->fn->length - 1];
-        made = last->op;
-        d->operands->words[d->used - last->count] = v.saved - 1;
-      } else {
-        move01(d, v.saved - 1, v.slot, v.type);
-      }
-      if (!zx01_scalar(v.type) && !constant01(made)) {
-        uint32_t home = v.saved - 1 - d->first_home;
-        d->homes[home][2 * ((d->blocks + 31) / 32)] = 1;
-      }
+  Value01 *entry = &d->values[d->count];
+  if (d->count >= d->declared) {
+    entry->saved = entry->last = entry->uses = 0;
+  } else if (d->dom && entry->saved) {
+    uint32_t made = ZX_OP_MOVE;
+    /* An emitted definition writes its result in operand zero of the last
+       instruction. The home is disjoint from every input live here. Block
+       parameters and aliases have no producer and still need a copy. */
+    if (d->fn->length > d->op_start) {
+      const ZxInstruction *last = &d->fn->code[d->fn->length - 1];
+      made = last->op;
+      d->operands->words[d->used - last->count] = entry->saved - 1;
+    } else {
+      move01(d, entry->saved - 1, v.slot, v.type);
+    }
+    if (!zx01_scalar(v.type) && !constant01(made)) {
+      uint32_t home = entry->saved - 1 - d->first_home;
+      d->homes[home][2 * ((d->blocks + 31) / 32)] = 1;
     }
   }
   if (d->ends && v.type != ZX01_CELL && v.slot >= (d->block ? d->base : 0) &&
       v.slot < d->reg) {
     /* BOX and proven UNBOX can alias an existing slot. Extend its lifetime
        rather than replacing the lifetime of the original definition. */
-    uint32_t end = v.saved ? d->position : v.last;
+    uint32_t end = entry->saved ? d->position : entry->last;
     if (end > d->ends[v.slot]) {
       d->ends[v.slot] = end;
     }
   }
-  v.block = d->block;
-  d->values[d->count++] = v;
+  entry->block = d->block;
+  entry->result = v;
+  d->count++;
   /* An encoder's undefined constant is unused or only a void return. */
   d->nonscalar |= !zx01_scalar(v.type) && !v.undefined;
 }
@@ -435,7 +442,7 @@ static void declarations01(Decode01 *d) {
       if (id == d->capacity) {
         d->values = grow01(d->values, &d->capacity, sizeof *d->values);
       }
-      d->values[id] = (Value01){.type = type, .block = b};
+      d->values[id] = (Value01){.result.type = type, .block = b};
     }
     uint32_t ops = block.count;
     for (uint32_t i = 0; i < ops; ++i) {
@@ -447,14 +454,14 @@ static void declarations01(Decode01 *d) {
           d->values = grow01(d->values, &d->capacity, sizeof *d->values);
         }
         Value01 *v = d->values + id - 1;
-        *v = (Value01){.type = type, .block = b};
+        *v = (Value01){.result.type = type, .block = b};
         if (op == ZX01_BOX && n == 1) {
-          v->known = UINT32_MAX;
-          v->slot = zx01_operand(&item, 0, 0);
+          v->result.known = UINT8_MAX;
+          v->result.slot = zx01_operand(&item, 0, 0);
         } else if (op == ZX01_INTRINSIC && n) {
           uint32_t operation = zx01_operand(&item, 0, 0);
           uint32_t selector = n > 1 ? zx01_operand(&item, 1, 0) : 0;
-          v->known = zx01_intrinsic_type(operation, selector);
+          v->result.known = zx01_intrinsic_type(operation, selector);
         }
       }
     }
@@ -462,10 +469,10 @@ static void declarations01(Decode01 *d) {
   }
   for (uint32_t i = d->count; i < id; ++i) {
     Value01 *v = d->values + i;
-    if (v->known == UINT32_MAX) {
-      require01(d->in, v->slot < id, "undefined box input");
-      v->known = d->values[v->slot].type;
-      v->slot = 0;
+    if (v->result.known == UINT8_MAX) {
+      require01(d->in, v->result.slot < id, "undefined box input");
+      v->result.known = d->values[v->result.slot].result.type;
+      v->result.slot = 0;
     }
   }
   d->declared = id;
@@ -478,41 +485,38 @@ static uint32_t value_type01(Decode01 *d, uint32_t i, const char *message) {
     }
     require01(d->in, i < d->declared && d->values[i].block > d->block, message);
   }
-  return d->values[i].type;
+  return d->values[i].result.type;
 }
 
-static Value01 input01(Decode01 *d, uint32_t i, uint32_t type) {
+static Result01 input01(Decode01 *d, uint32_t i, uint32_t type) {
   value_type01(d, i, "undefined SSA input");
-  if (!d->ends) {
-    d->values[i].last = d->position;
-  }
-  Value01 v = d->values[i];
-  if (d->dom) {
-    require01(d->in, zx_ssa_use(d->dom, d->blocks, v.block, d->block, i, d->count),
-              "non-dominating SSA input");
-  }
+  Value01 *entry = &d->values[i];
+  Result01 v = entry->result;
   require01(d->in, v.slot != UINT32_MAX, "argument pack requires projection");
-  if (v.block && v.block != d->block) {
-    if (!d->dom) {
+  if (d->dom) {
+    /* The entry dominates every reachable block. value_type01 already
+       checked that a same-block definition precedes this use. */
+    if (entry->block && entry->block != d->block) {
+      require01(d->in, zx_ssa_dominates(d->dom, d->blocks, entry->block, d->block),
+                "non-dominating SSA input");
+    }
+    if (entry->saved) {
+      /* Even local uses read the stable home after the defining operation. */
+      v.slot = entry->saved - 1;
+    }
+  } else {
+    entry->last = d->position;
+    if (entry->block && entry->block != d->block) {
       d->shared = 1;
       if (v.type != ZX01_CELL) {
-        d->values[i].saved = 1;
+        entry->saved = 1;
         if (d->use_count == d->use_capacity) {
           d->uses = grow01(d->uses, &d->use_capacity, sizeof *d->uses);
         }
-        d->uses[d->use_count++] = (Use01){d->block, d->values[i].uses};
-        d->values[i].uses = d->use_count;
-      }
-    } else {
-      if (v.saved) {
-        v.slot = v.saved - 1;
+        d->uses[d->use_count++] = (Use01){d->block, entry->uses};
+        entry->uses = d->use_count;
       }
     }
-  }
-  if (d->ends && v.saved) {
-    /* Use the stable home even within the defining block so its temporary
-       can die immediately after define01. */
-    v.slot = v.saved - 1;
   }
   require01(d->in, v.type == type, "wrong operand type");
   return v;
@@ -543,7 +547,7 @@ static uint32_t reg01(Decode01 *d) {
    bit casts use the typed register operations. i32 and f64 keep the forms
    shared with existing i32 and Number operations. */
 static int typed01(Decode01 *d, uint32_t op, uint32_t type, const uint32_t *a,
-                   uint32_t n, Value01 *v) {
+                   uint32_t n, Result01 *v) {
   Reader *in = d->in;
   uint32_t *out;
   if (op == ZX01_COMPARE) {
@@ -643,7 +647,7 @@ static int typed01(Decode01 *d, uint32_t op, uint32_t type, const uint32_t *a,
   return 1;
 }
 
-static void primitive01(Decode01 *d, uint32_t *a, uint32_t n, Value01 *v) {
+static void primitive01(Decode01 *d, uint32_t *a, uint32_t n, Result01 *v) {
   Reader *in = d->in;
   require01(in, n > 0, "missing intrinsic");
   uint32_t op = a[0];
@@ -782,7 +786,7 @@ static void edge01(Decode01 *d, uint32_t *edge) {
   for (unsigned i = 0; i < edge[1]; i++) {
     uint32_t id = edge[2 + i];
     uint32_t type = value_type01(d, id, "undefined edge argument");
-    Value01 value = input01(d, id, type);
+    Result01 value = input01(d, id, type);
     parameter_type01(d, dest, i, value.type);
     edge[2 + i] = value.slot;
   }
@@ -931,9 +935,9 @@ static void decode_op01(Decode01 *d, int last) {
     d->base = d->home_count ? d->first_home + d->home_count : 0;
     for (uint32_t i = 0; i < d->count; i++) {
       Value01 *value = &d->values[i];
-      if (value->type != ZX01_CELL && value->slot != UINT32_MAX &&
-          value->last > d->position && value->slot >= d->base) {
-        d->base = value->slot + 1;
+      if (value->result.type != ZX01_CELL && value->result.slot != UINT32_MAX &&
+          value->last > d->position && value->result.slot >= d->base) {
+        d->base = value->result.slot + 1;
       }
     }
   }
@@ -941,7 +945,7 @@ static void decode_op01(Decode01 *d, int last) {
   uint32_t small[8], *a = n <= 8 ? small : alloc(n, sizeof *a);
   d->pending_operands = a == small ? NULL : a;
   zx01_operands(&item, d->count, a);
-  Value01 v = {.type = type};
+  Result01 v = {.type = type};
   uint32_t *out;
 #define SHAPE(t, len)                                                                  \
   require01(in, type == ZX01_##t && n == (len), "instruction signature mismatch")
@@ -970,7 +974,7 @@ static void decode_op01(Decode01 *d, int last) {
     uint32_t *scope = alloc(n, sizeof *scope);
     memcpy(scope, a, (size_t)n * sizeof *a);
     for (uint32_t i = 2; i < n; i += 2) {
-      Value01 cell = input01(d, a[i + 1], ZX01_CELL);
+      Result01 cell = input01(d, a[i + 1], ZX01_CELL);
       require01(in, a[i] < d->text && !cell.capture && cell.slot <= UINT32_MAX / 2,
                 "invalid debug local");
       scope[i + 1] = (cell.slot << 1) | 1;
@@ -1068,7 +1072,7 @@ static void decode_op01(Decode01 *d, int last) {
     break;
   case ZX01_RENEW: {
     SHAPE(VOID, 2);
-    Value01 cell = VALUE(0, CELL);
+    Result01 cell = VALUE(0, CELL);
     require01(in, !cell.capture, "cannot renew a capture");
     out = emit01(d, ZX_OP_LOCAL_NEW, 2);
     out[0] = cell.slot;
@@ -1082,22 +1086,21 @@ static void decode_op01(Decode01 *d, int last) {
               "invalid box");
     v.slot = input01(d, a[0], v.known).slot;
     break;
-  case ZX01_UNBOX:
+  case ZX01_UNBOX: {
     require01(in, n == 1 && type, "invalid unbox");
-    if (VALUE(0, DYN).known == type) {
-      v.slot = VALUE(0, DYN).slot;
+    Result01 boxed = VALUE(0, DYN);
+    if (boxed.known == type) {
+      v.slot = boxed.slot;
       break;
     }
     /* An unproven input keeps the exact tag check at run time. */
     require01(in, type == ZX01_F64 || type == ZX01_BOOL, "unproven unbox");
-    {
-      uint32_t x = VALUE(0, DYN).slot;
-      out = emit01(d, ZX_OP_TYPED_UNBOX, 3);
-      out[0] = v.slot = reg01(d);
-      out[1] = type;
-      out[2] = x;
-    }
+    out = emit01(d, ZX_OP_TYPED_UNBOX, 3);
+    out[0] = v.slot = reg01(d);
+    out[1] = type;
+    out[2] = boxed.slot;
     break;
+  }
   case ZX01_BITS:
     require01(in, typed01(d, op, type, a, n, &v), "invalid bit cast");
     break;
@@ -1274,18 +1277,20 @@ static void decode_op01(Decode01 *d, int last) {
     }
     break;
   }
-  case ZX01_NEW:
+  case ZX01_NEW: {
     SHAPE(CELL, 1);
     v.slot = d->fn->locals++;
+    Result01 initial = VALUE(0, DYN);
     /* Entry executes once. Frame allocation has already cleared all slots
      * above the positional parameters to the undefined value. */
-    if (!d->block && VALUE(0, DYN).undefined) {
+    if (!d->block && initial.undefined) {
       break;
     }
     out = emit01(d, ZX_OP_LOCAL_NEW, 2);
     out[0] = v.slot;
-    out[1] = VALUE(0, DYN).slot;
+    out[1] = initial.slot;
     break;
+  }
   case ZX01_CAPTURE:
     SHAPE(CELL, 1);
     require01(in, a[0] < d->fn->captures, "invalid capture");
@@ -1297,7 +1302,7 @@ static void decode_op01(Decode01 *d, int last) {
     int set = op == ZX01_SET;
     require01(in, n == (set ? 2 : 1) && type == (set ? ZX01_VOID : ZX01_DYN),
               "invalid cell operation");
-    Value01 cell = VALUE(0, CELL);
+    Result01 cell = VALUE(0, CELL);
     out = emit01(d,
                  cell.capture ? (set ? ZX_OP_CAPTURE_SET : ZX_OP_CAPTURE_GET)
                               : (set ? ZX_OP_LOCAL_SET : ZX_OP_LOCAL_GET),
@@ -1315,7 +1320,7 @@ static void decode_op01(Decode01 *d, int last) {
     require01(in, n && type == ZX01_FN && a[0] < d->program->function_count,
               "invalid closure");
     for (uint32_t i = 1; i < n; i++) {
-      Value01 cell = VALUE(i, CELL);
+      Result01 cell = VALUE(i, CELL);
       out = emit01(d, cell.capture ? ZX_OP_CELL_CAPTURE : ZX_OP_CELL_LOCAL, 2);
       out[0] = a[i] = reg01(d);
       out[1] = cell.slot;
@@ -1516,7 +1521,7 @@ static void blocks01(Decode01 *d) {
         if (d->ends) {
           d->ends[slot] = d->position;
         }
-        define01(d, (Value01){.type = type, .slot = slot});
+        define01(d, (Result01){.type = type, .slot = slot});
         continue;
       }
       require01(in, type == zx_image_word(d->signature.types + 4 * i),
@@ -1524,7 +1529,7 @@ static void blocks01(Decode01 *d) {
       /* Argument projections read the incoming vector directly. Creating a
        * second pack here allocates an unused array on each variadic call. */
       if (d->signature.pack) {
-        define01(d, (Value01){.type = ZX01_DYN, .slot = UINT32_MAX});
+        define01(d, (Result01){.type = ZX01_DYN, .slot = UINT32_MAX});
         continue;
       }
       if (type == ZX01_I64 || type == ZX01_F32) {
@@ -1532,14 +1537,14 @@ static void blocks01(Decode01 *d) {
         arg[0] = reg01(d);
         arg[1] = i;
         arg[2] = type;
-        define01(d, (Value01){.type = type, .slot = arg[0]});
+        define01(d, (Result01){.type = type, .slot = arg[0]});
         continue;
       }
       uint32_t *arg =
           emit01(d, type == ZX01_I32 ? ZX_OP_I32_ARGUMENT : ZX_OP_ARGUMENT, 2);
       arg[0] = reg01(d);
       arg[1] = i;
-      define01(d, (Value01){.type = type, .slot = arg[0]});
+      define01(d, (Result01){.type = type, .slot = arg[0]});
     }
     if (!d->block && d->home_count) {
       /* Keep ordered argument registers first. The shared slots after them
