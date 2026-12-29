@@ -1784,20 +1784,6 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     zx_memory_stack_leave(&r->memory, zx_typed_address(regs[s->b]));
     regs[s->a] = zx_void();
     NEXT()
-    ZX_STEP_CASE(STEP_SCALE_LOAD_WORD)
-    ZX_STEP_CASE(STEP_SCALE_ADD) {
-      uint32_t offset = (uint32_t)regs[s->b].number * s->words[0];
-      NUMBER(s->d, s->words[0]);
-      NUMBER(s->a, offset);
-      /* The base may alias either preceding destination. */
-      uint32_t address = offset + (uint32_t)regs[s->c].number;
-      NUMBER(s->words[1], address);
-      if (s->op == STEP_SCALE_LOAD_WORD) {
-        SEEN()
-        NUMBER(s->loaded, zx_memory_word(&r->memory, address));
-      }
-      NEXT()
-    }
     ZX_STEP_CASE(STEP_LOAD_U8) {
       SEEN()
       uint32_t address = (uint32_t)regs[s->b].number;
@@ -1815,14 +1801,44 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       NUMBER(s->c, zx_memory_word(&r->memory, (uint32_t)address));
       NEXT()
     }
+    ZX_STEP_CASE(STEP_SCALE_LOAD_WORD)
+    ZX_STEP_CASE(STEP_SCALE_ADD)
     ZX_STEP_CASE(STEP_LOAD_WORD) {
-      /* Each load may supply the base of the next one. Keep the checks and
-         line updates in order while skipping dispatch between field reads. */
+      /* Keep chains of field reads, array indices and their bound or sentinel
+         tests together. Each step can consume the preceding result. Preserve
+         the individual checks, source lines and writes even for aliased slots. */
       do {
-        SEEN()
-        NUMBER(s->a, zx_memory_word(&r->memory, (uint32_t)regs[s->b].number + s->d));
+        if (s->op == STEP_LOAD_WORD) {
+          SEEN()
+          NUMBER(s->a, zx_memory_word(&r->memory, (uint32_t)regs[s->b].number + s->d));
+        } else {
+          uint32_t offset = (uint32_t)regs[s->b].number * s->words[0];
+          NUMBER(s->d, s->words[0]);
+          NUMBER(s->a, offset);
+          /* The base may alias either preceding destination. */
+          uint32_t address = offset + (uint32_t)regs[s->c].number;
+          NUMBER(s->words[1], address);
+          if (s->op == STEP_SCALE_LOAD_WORD) {
+            SEEN()
+            NUMBER(s->loaded, zx_memory_word(&r->memory, address));
+          }
+        }
         ++s;
-      } while (s->op == STEP_LOAD_WORD);
+        if (s->op == STEP_TEST_6) {
+          SEEN()
+          int holds = regs[s->b].number < regs[s->d].number;
+          regs[s->a] = (ZxValue){ZX_BOOLEAN, .number = holds};
+          s = zx_step_branch(holds, s, plan->steps);
+        } else if (s->op == STEP_TEST_0_K || s->op == STEP_TEST_1_K) {
+          SEEN()
+          double x = regs[s->b].number, y = s->number;
+          NUMBER(s->d, y);
+          int holds = s->op == STEP_TEST_0_K ? x == y : x != y;
+          regs[s->a] = (ZxValue){ZX_BOOLEAN, .number = holds};
+          s = zx_step_branch(holds, s, plan->steps);
+        }
+      } while (s->op == STEP_LOAD_WORD || s->op == STEP_SCALE_LOAD_WORD ||
+               s->op == STEP_SCALE_ADD);
       continue;
     }
     ZX_STEP_CASE(STEP_LOAD)

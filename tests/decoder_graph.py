@@ -26,7 +26,7 @@ def main():
     args = parser.parse_args()
     output = args.build_dir.resolve(strict=True)
     body = words(1, 2) + b'm\0\0\0' + words(0, 2, 0, 0, 0, 0, 4, 0)
-    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 54 + 1)
+    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 54 + 1 + 6)
     body += function_record(0, 0, [block([], op(82))])
     for i in range(1, 2048):
         body += function_record(1, 0, [block([], op(37, 4, i + 1), op(82, 0, 0))])
@@ -95,6 +95,18 @@ def main():
         # consumes the first load's result on both cold and planned paths.
         op(1, 4, 4), op(12, 4, 1, 9), op(48, 0, 2, 10, 1),
         op(47, 4, 4, 10), op(47, 4, 4, 11), op(65, 0, 9, 0), op(82, 0, 12))])
+    # Test both successors of loaded equality, inequality and unsigned bounds.
+    # For the bound, load both operands so the comparison uses registers.
+    for predicate in (0, 1, 6):
+        for value in (27, 0xffffffff):
+            ops = [op(1, 4, 16), op(65, 4, 8, 0), op(1, 4, value),
+                   op(48, 0, 2, 1, 2), op(1, 4, 4), op(12, 4, 1, 3),
+                   op(1, 4, 28), op(48, 0, 2, 4, 5), op(47, 4, 4, 1),
+                   op(47, 4, 4, 4) if predicate == 6 else op(1, 4, 27),
+                   op(27, 1, predicate, 6, 7), op(81, 0, 8, 1, 0, 2, 0)]
+            body += function_record(1, 0, [block([], *ops),
+                block([], op(65, 0, 9, 0), op(1, 4, 31), op(82, 0, 9)),
+                block([], op(65, 0, 9, 0), op(1, 4, 37), op(82, 0, 10))])
     body += words(0, 0, 0xffffffff, 0xffffffff, 0)
     image = output / 'decoder-graph.zx'
     image.write_bytes(envelope(1, body))
@@ -107,7 +119,7 @@ def main():
         objects = []
         if args.sanitize:
             flags += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-g']
-            for name in ('load', 'protect'):
+            for name in ('load', 'protect', 'execute'):
                 target = str(output / (name + '-sanitize.o'))
                 objects.append(target)
                 subprocess.run([*flags, '-c', 'src/zx/' + name + '.c', '-o', target],

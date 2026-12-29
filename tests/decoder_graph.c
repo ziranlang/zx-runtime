@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
     } else {
       zx_load(&r, bytes, (size_t)size);
     }
-    assert(r.program.function_count == 2058 + 54 + 1);
+    assert(r.program.function_count == 2058 + 54 + 1 + 6);
     for (uint32_t i = 1; i < r.program.function_count; i++) {
       if (mode & 1) {
         assert(!r.program.functions[i].decoded);
@@ -79,8 +79,9 @@ int main(int argc, char **argv) {
     for (uint32_t i = 2053; i < r.program.function_count; i++) {
       ZxValue result = zx_call(&r, zx_closure(&r, i, NULL, 0), NULL, 0);
       unsigned expected = i == 2056 ? 50 : 43;
-      if (i == 2058 + 54) {
-        expected = 27;
+      if (i >= 2058 + 54) {
+        static const unsigned answers[] = {27, 31, 37, 37, 31, 31, 37};
+        expected = answers[i - (2058 + 54)];
         uint32_t top = r.memory.stack;
         for (int repeat = 0; repeat < 16; repeat++) {
           assert(result.type == ZX_NUMBER && result.number == expected);
