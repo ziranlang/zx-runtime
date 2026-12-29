@@ -35,6 +35,7 @@ enum {
   ORDERED,
   SCATTERED,
   FORWARD,
+  TRANSFER,
   FUNCTIONS
 };
 
@@ -162,6 +163,16 @@ static ZxInstruction scattered[] = {
     I(ZX_OP_ARRAY, 6, 4, 0, 5, 2), I(ZX_OP_RETURN, 6),
 };
 
+/* Both moves read slots the range then releases. A branch directly to
+   the final clear must skip the preceding move. */
+static ZxInstruction transfer[] = {
+    I(ZX_OP_ARGUMENT, 0, 0), I(ZX_OP_ARGUMENT, 1, 1), I(ZX_OP_MOVE, 2, 0),
+    I(ZX_OP_MOVE, 3, 1),     I(ZX_OP_CLEAR, 0, 2),    I(ZX_OP_MOVE, 4, 2),
+    I(ZX_OP_CLEAR, 2, 1),    I(ZX_OP_BRANCH, 3, 9),   I(ZX_OP_MOVE, 5, 4),
+    I(ZX_OP_CLEAR, 4, 1),    I(ZX_OP_ARRAY, 6, 0, 1, 2, 3, 4, 5),
+    I(ZX_OP_RETURN, 6),
+};
+
 /* Both sides enter jump chains. The failing path must still record the
    source line attached to the last jump before the invalid call. */
 static ZxInstruction forward[] = {
@@ -257,6 +268,7 @@ int main(void) {
       [ORDERED] = FUNCTION(ordered, 3, any),
       [SCATTERED] = FUNCTION(scattered, 3, any),
       [FORWARD] = FUNCTION(forward, 2, any),
+      [TRANSFER] = FUNCTION(transfer, 2, any),
   };
   ZxRuntime r = {0};
   ZxValue name = zx_string(&r, u"main", 4);
@@ -306,6 +318,17 @@ int main(void) {
     assert(result.type == input.type && result.word == input.word);
   }
   assert(r.steps->sites[MOVES].steps);
+
+  for (unsigned i = 0; i < 32; i++) {
+    result = call(&r, TRANSFER, name, zx_boolean(i & 1), 2);
+    assert(result.type == ZX_ARRAY && result.heap->length == 6);
+    ZxValue *slots = result.heap->items;
+    assert(slots[0].type == ZX_VOID && slots[1].type == ZX_VOID);
+    assert(slots[2].type == ZX_VOID && slots[4].type == ZX_VOID);
+    assert(slots[3].type == ZX_BOOLEAN && slots[3].number == (i & 1));
+    assert(i & 1 ? slots[5].heap == name.heap : slots[5].type == ZX_VOID);
+  }
+  assert(r.steps->sites[TRANSFER].steps);
 
   for (unsigned i = 0; i < 36; i++) {
     result = call(&r, TESTS, zx_number(i % 3), none, 1);

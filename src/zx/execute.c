@@ -104,6 +104,8 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_MOVE)                                                                         \
   X(STEP_MOVE2)                                                                        \
   X(STEP_MOVE3)                                                                        \
+  X(STEP_MOVE_CLEAR)                                                                   \
+  X(STEP_MOVE2_CLEAR)                                                                  \
   X(STEP_CLEAR)                                                                        \
   X(STEP_GLOBAL_GET)                                                                   \
   X(STEP_GLOBAL_SET)                                                                   \
@@ -397,7 +399,16 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
       return 0;
     }
     if (a[1]) {
-      zx_step_add(w, STEP_CLEAR, a[0], a[1], 0, 0);
+      /* Scope exits transfer their live values before releasing scratch
+         registers. The remaining pair of words fits the entire range. */
+      ZxStep *last = zx_step_last(w);
+      if (last && (last->op == STEP_MOVE || last->op == STEP_MOVE2)) {
+        last->op = last->op == STEP_MOVE ? STEP_MOVE_CLEAR : STEP_MOVE2_CLEAR;
+        last->words[0] = a[0];
+        last->words[1] = a[1];
+      } else {
+        zx_step_add(w, STEP_CLEAR, a[0], a[1], 0, 0);
+      }
     }
     return 1;
   case ZX_OP_GLOBAL_GET:
@@ -1332,6 +1343,15 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
 #endif
     ZX_STEP_CASE(STEP_MOVE)
     regs[s->a] = regs[s->b];
+    NEXT()
+    ZX_STEP_CASE(STEP_MOVE2_CLEAR)
+    regs[s->a] = regs[s->b];
+    regs[s->c] = regs[s->d];
+    goto clear_tail;
+    ZX_STEP_CASE(STEP_MOVE_CLEAR)
+    regs[s->a] = regs[s->b];
+  clear_tail:
+    zx_clear_values(regs + s->words[0], s->words[1]);
     NEXT()
     ZX_STEP_CASE(STEP_CLEAR)
     zx_clear_values(regs + s->a, s->b);
