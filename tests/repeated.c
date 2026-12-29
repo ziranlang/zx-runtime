@@ -39,6 +39,8 @@ enum {
   FILL,
   COPY_BYTES,
   SHADOW,
+  FIXED_FRAME,
+  FRAME_TARGET,
   GATHER,
   ORDERED,
   SCATTERED,
@@ -213,6 +215,25 @@ static ZxInstruction shadow[] = {
     I(ZX_OP_ARRAY, 2, 0, 1), I(ZX_OP_RETURN, 2),
 };
 
+/* Keep the size live across a fixed allocation. A branch to the allocation
+   itself must use its incoming size instead of the preceding literal. */
+static ZxInstruction fixed_frame[] = {
+    I(ZX_OP_NUMBER, 0, 0, NINE),
+    I(ZX_OP_TYPED_MEMORY, 1, ZX_MEMORY_ENTER, 0, 0, 0),
+    I(ZX_OP_TYPED_MEMORY, 2, ZX_MEMORY_LEAVE, 0, 0, 0),
+    I(ZX_OP_ARRAY, 3, 0, 1),
+    I(ZX_OP_RETURN, 3),
+};
+static ZxInstruction frame_target[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_BRANCH, 1, 4),
+    I(ZX_OP_NUMBER, 0, 0, NINE),
+    I(ZX_OP_TYPED_MEMORY, 2, ZX_MEMORY_ENTER, 0, 0, 0),
+    I(ZX_OP_TYPED_MEMORY, 3, ZX_MEMORY_LEAVE, 0, 0, 0),
+    I(ZX_OP_RETURN, 2),
+};
+
 /* Both calls read the same source twice. The first callee overwrites an
    argument register, then projects the original argument again. The second
    uses nonconsecutive destinations and reads an untouched register. */
@@ -371,6 +392,8 @@ int main(void) {
       [FILL] = FUNCTION(fill, 2, any),
       [COPY_BYTES] = FUNCTION(copy_bytes, 2, any),
       [SHADOW] = FUNCTION(shadow, 1, number),
+      [FIXED_FRAME] = FUNCTION(fixed_frame, 0, any),
+      [FRAME_TARGET] = FUNCTION(frame_target, 2, any),
       [GATHER] = FUNCTION(gather, 2, any),
       [ORDERED] = FUNCTION(ordered, 3, any),
       [SCATTERED] = FUNCTION(scattered, 3, any),
@@ -470,6 +493,17 @@ int main(void) {
     assert(r.memory.stack == top && !zx_memory_word(&r.memory, address));
   }
   assert(r.steps->sites[SHADOW].steps);
+  for (unsigned i = 0; i < 32; i++) {
+    memset(r.memory.base + top - 16, 0xa5, 16);
+    result = call(&r, FIXED_FRAME, none, none, 0);
+    assert(result.heap->items[0].number == 9 &&
+           result.heap->items[1].number == top - 16);
+    assert(r.memory.stack == top && !r.memory.base[top - 8] &&
+           r.memory.base[top - 7] == 0xa5);
+    result = call(&r, FRAME_TARGET, zx_number(17), zx_boolean(i & 1), 2);
+    assert(result.number == top - ((i & 1) ? 16 : 32) && r.memory.stack == top);
+  }
+  assert(r.steps->sites[FIXED_FRAME].steps && r.steps->sites[FRAME_TARGET].steps);
 
   for (unsigned i = 0; i < 32; i++) {
     ZxValue input = i & 1 ? name : zx_number(i);

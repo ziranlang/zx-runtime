@@ -137,6 +137,7 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_ARITHMETIC)                                                                   \
   X(STEP_NUMERIC)                                                                      \
   X(STEP_MEMORY)                                                                       \
+  X(STEP_STACK_ENTER_K)                                                                \
   X(STEP_STACK_ENTER)                                                                  \
   X(STEP_STACK_LEAVE)                                                                  \
   X(STEP_WHOLE)                                                                        \
@@ -634,6 +635,18 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
       return 1;
     }
     if (a[1] == ZX_MEMORY_ENTER || a[1] == ZX_MEMORY_LEAVE) {
+      /* Keep the size write visible at the safepoint, but resolve a literal
+         frame size once. The barrier excludes jumps directly to the enter. */
+      ZxStep *last = zx_step_last(w);
+      if (a[1] == ZX_MEMORY_ENTER && last && last->op == STEP_NUMBER &&
+          last->a == a[2] && last->number >= 0 && last->number <= UINT32_MAX) {
+        last->op = STEP_STACK_ENTER_K;
+        last->b = last->a;
+        last->a = a[0];
+        last->c = (uint32_t)last->number;
+        zx_step_seen(w, last);
+        return 1;
+      }
       op = a[1] == ZX_MEMORY_ENTER ? STEP_STACK_ENTER : STEP_STACK_LEAVE;
       zx_step_seen(w, zx_step_add(w, op, a[0], a[2], 0, 0));
       return 1;
@@ -1870,6 +1883,12 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       regs[s->a] = s->words[1] ? zx_typed_value(ZX01_I32, value) : zx_void();
       NEXT()
     }
+    ZX_STEP_CASE(STEP_STACK_ENTER_K)
+    NUMBER(s->b, s->number);
+    SEEN()
+    zx_heap_safepoint(r);
+    NUMBER(s->a, zx_memory_stack_enter(&r->memory, s->c));
+    NEXT()
     ZX_STEP_CASE(STEP_STACK_ENTER)
     SEEN()
     zx_heap_safepoint(r);

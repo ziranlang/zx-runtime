@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Combine literal frame sizes with stack entry in repeated functions.
 - Check fixed-width memory accesses with one end comparison and reject oversized ranges before addition.
 - Skip clearing dead numeric and boolean registers at scope exits while releasing possible heap references.
 - Test numeric conditions directly in repeated ZX branches and selections.
