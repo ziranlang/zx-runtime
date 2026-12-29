@@ -1479,6 +1479,15 @@ static inline int zx_step_same(const ZxValue *a, const ZxValue *b) {
   return zx_same_value(*a, *b);
 }
 
+#ifdef ZX_THREADED
+/* Both operands precede the writes, even if the register is reused. */
+static inline void zx_step_add_constant(const ZxStep *s, ZxValue *regs) {
+  double x = regs[s->b].number, y = s->number;
+  regs[s->d] = (ZxValue){ZX_NUMBER, .number = y};
+  regs[s->a] = (ZxValue){ZX_NUMBER, .number = zx_word_add(x, y)};
+}
+#endif
+
 /* Runs FRAME from step S on, and then its callers up to BASE. On x86-64 ELF
    a null runtime binds the labels once while building the plan. Keep the
    static label table here so GCC cannot clone the function and change the
@@ -1511,6 +1520,15 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
   if (!r) {
     for (uint32_t i = 0; i < plan->count; i++) {
       ZxStep *step = &plan->steps[i];
+      /* Loop rewriting is complete. Keep the back edge independently
+         addressable for paths that skip the induction update. */
+      if (i && step[-1].op == STEP_I32_ADD_K) {
+        if (step->op == STEP_REPEAT) {
+          step[-1].handler = &&add_repeat;
+        } else if (step->op == STEP_JUMP) {
+          step[-1].handler = &&add_jump;
+        }
+      }
       step->handler = (char *) && bad_opcode + offsets[step->op];
     }
     return zx_void();
@@ -1679,6 +1697,13 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       s->d = ZX_STEP_COLD;
     }
     NEXT()
+#ifdef ZX_THREADED
+  add_jump:
+    zx_step_add_constant(s++, regs);
+    goto transfer_jump;
+  add_repeat:
+    zx_step_add_constant(s++, regs);
+#endif
     ZX_STEP_CASE(STEP_REPEAT) {
       SEEN()
       TURN()

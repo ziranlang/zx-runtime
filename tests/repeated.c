@@ -50,6 +50,7 @@ enum {
   SCATTERED,
   FORWARD,
   TRANSFER,
+  ADD_TARGET,
   MOVE_TARGET,
   FUNCTIONS
 };
@@ -340,6 +341,29 @@ static ZxInstruction transfer[] = {
     I(ZX_OP_RETURN, 6),
 };
 
+/* Both jumps have an entry that skips the addition. Check the loop counter,
+   the wrapped sum and the separate literal register after either path. */
+static ZxInstruction add_target[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_NUMBER, 2, 0, TWO),
+    I(ZX_OP_NUMBER, 3, 0, NINE),
+    I(ZX_OP_BRANCH, 2, 11),
+    I(ZX_OP_NUMBER, 4, 0, ONE),
+    I(ZX_OP_I32, 2, ZX01_SUB, 0, 2, 4),
+    I(ZX_OP_BRANCH, 1, 10),
+    I(ZX_OP_NUMBER, 4, 0, ONE),
+    I(ZX_OP_I32, 0, ZX01_ADD, 0, 0, 4),
+    I(ZX_OP_JUMP, 4),
+    I(ZX_OP_BRANCH, 1, 14),
+    I(ZX_OP_NUMBER, 3, 0, TWO),
+    I(ZX_OP_I32, 0, ZX01_ADD, 0, 0, 3),
+    I(ZX_OP_JUMP, 16),
+    I(ZX_OP_NUMBER, 0, 0, NINE),
+    I(ZX_OP_ARRAY, 5, 0, 2, 3),
+    I(ZX_OP_RETURN, 5),
+};
+
 /* The first jump is also a branch target. The later pairs must preserve
    their register dependencies and skip the intervening writes. */
 static ZxInstruction move_target[] = {
@@ -488,6 +512,7 @@ int main(void) {
       [SCATTERED] = FUNCTION(scattered, 3, any),
       [FORWARD] = FUNCTION(forward, 2, any),
       [TRANSFER] = FUNCTION(transfer, 2, any),
+      [ADD_TARGET] = FUNCTION(add_target, 2, any),
       [MOVE_TARGET] = FUNCTION(move_target, 2, any),
   };
   ZxRuntime r = {0};
@@ -633,10 +658,16 @@ int main(void) {
     assert(i & 1 ? slots[5].heap == name.heap : slots[5].type == ZX_VOID);
   }
   for (unsigned i = 0; i < 32; i++) {
+    result = call(&r, ADD_TARGET, zx_number(UINT32_MAX), zx_boolean(i & 1), 2);
+    assert(result.type == ZX_ARRAY && result.heap->length == 3);
+    assert(result.heap->items[0].number == (i & 1 ? 3 : UINT32_MAX));
+    assert(result.heap->items[1].number == 0);
+    assert(result.heap->items[2].number == (i & 1 ? 2 : 9));
     result = call(&r, MOVE_TARGET, name, zx_boolean(i & 1), 2);
     assert(i & 1 ? result.heap == name.heap
                  : result.type == ZX_NUMBER && result.number == 2);
   }
+  assert(r.steps->sites[ADD_TARGET].steps);
   assert(r.steps->sites[MOVE_TARGET].steps);
   assert(r.steps->sites[TRANSFER].steps);
 
