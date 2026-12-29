@@ -1963,6 +1963,34 @@ static void parents01(Reader *in, ZxProgram *p, const Signature01 *sig, uint32_t
   }
 }
 
+/* A visitor needs all builtins. Provider discovery only needs to know if
+   this function contains a host reference, then reads its decoded code. */
+static int scan_bindings01(Reader scan, ZxRuntime *r, const ZxImageBindings *bindings) {
+  uint32_t blocks = vector01(&scan, 4);
+  for (uint32_t b = 0; b < blocks; b++) {
+    Zx01Block block = block01(&scan);
+    for (uint32_t k = 0; k < block.count; k++) {
+      Zx01Instruction item;
+      instruction01(&scan, &item);
+      if (!bindings && item.op == ZX01_HOST_BIND) {
+        return 1;
+      }
+      if (item.op == ZX01_INTRINSIC && item.count >= 2 &&
+          zx01_operand(&item, 0, 0) == ZX_OP_BUILTIN) {
+        if (!bindings) {
+          return 1;
+        }
+        bindings->visit(bindings->host, r, ZX_OP_BUILTIN, zx01_operand(&item, 1, 0));
+      }
+    }
+    pad01(&scan);
+  }
+  function_end01(&scan);
+  return 0;
+}
+
+enum { DECODE_ALL01, DECODE_INITIALIZERS01, DECODE_PROVIDERS01 };
+
 static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
                    const ZxImageBindings *bindings, int lazy) {
   in->at = 4;
@@ -2200,7 +2228,8 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
       require01(in, !f->captures && !s.arity && !s.result && !s.pack && !s.async,
                 "initializer must be () -> void");
     }
-    if (lazy && !initializer) {
+    if (lazy && !initializer &&
+        (lazy != DECODE_PROVIDERS01 || !scan_bindings01(*in, r, NULL))) {
       /* Decode on first call: jump straight to the next length-prefixed record.
          Initializers stay eager — library probes read their code directly. */
       f->body = in->at;
@@ -2396,22 +2425,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
         /* Undecoded bodies: the header walk yields the full operand count,
            so scanning the wire finds every intrinsic without decoding. */
         Reader scan = resident_body01(in->data, in->length, f->body);
-        uint32_t blocks = vector01(&scan, 4);
-        for (uint32_t b = 0; b < blocks; b++) {
-          Zx01Block block = block01(&scan);
-          uint32_t ops = block.count;
-          for (uint32_t k = 0; k < ops; k++) {
-            Zx01Instruction item;
-            instruction01(&scan, &item);
-            if (item.op == ZX01_INTRINSIC && item.count >= 2 &&
-                zx01_operand(&item, 0, 0) == ZX_OP_BUILTIN) {
-              bindings->visit(bindings->host, r, ZX_OP_BUILTIN,
-                              zx01_operand(&item, 1, 0));
-            }
-          }
-          pad01(&scan);
-        }
-        function_end01(&scan);
+        scan_bindings01(scan, r, bindings);
         continue;
       }
       for (uint32_t j = 0; j < f->length; j++) {

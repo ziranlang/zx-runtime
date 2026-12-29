@@ -94,7 +94,7 @@ void zx_load_image(ZxRuntime *r, const unsigned char *bytes, size_t size,
   }
   check_magic(bytes, size);
   trusted01 = 0;
-  load01(r, &in, layout, bindings, 0);
+  load01(r, &in, layout, bindings, DECODE_ALL01);
 }
 
 static void load_resident(ZxRuntime *r, const unsigned char *bytes, size_t size,
@@ -115,17 +115,21 @@ static void load_resident(ZxRuntime *r, const unsigned char *bytes, size_t size,
 }
 
 void zx_load_static(ZxRuntime *r, const unsigned char *bytes, size_t size) {
-  load_resident(r, bytes, size, NULL, 0, 0);
+  load_resident(r, bytes, size, NULL, 0, DECODE_ALL01);
+}
+
+void zx_load_providers(ZxRuntime *r, const unsigned char *bytes, size_t size) {
+  load_resident(r, bytes, size, NULL, 0, DECODE_PROVIDERS01);
 }
 
 void zx_load_resident(ZxRuntime *r, const unsigned char *bytes, size_t size,
                       const ZxImageBindings *bindings) {
-  load_resident(r, bytes, size, bindings, 0, 1);
+  load_resident(r, bytes, size, bindings, 0, DECODE_INITIALIZERS01);
 }
 
 void zx_load_resident_trusted(ZxRuntime *r, const unsigned char *bytes, size_t size,
                               const ZxImageBindings *bindings) {
-  load_resident(r, bytes, size, bindings, 1, 1);
+  load_resident(r, bytes, size, bindings, 1, DECODE_INITIALIZERS01);
 }
 
 #ifndef ZX_PORTABLE

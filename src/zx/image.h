@@ -42,6 +42,11 @@ void zx_load_static(struct ZxRuntime *, const unsigned char *, size_t);
 void zx_load_resident(struct ZxRuntime *, const unsigned char *, size_t,
                       const ZxImageBindings *);
 
+/* For provider discovery on a previously verified resident image. Decode
+   initializers and every body with a host binding or builtin, including cold
+   paths. Other bodies retain normal first-call checks. Keep BYTES alive. */
+void zx_load_providers(struct ZxRuntime *, const unsigned char *, size_t);
+
 /* Check all bodies before returning. The caller keeps the immutable image
    alive through disposal. Only invoked bodies retain decoded storage. */
 int zx_protected_load_borrowed(struct ZxRuntime *, const unsigned char *, size_t,
