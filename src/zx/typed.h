@@ -345,10 +345,9 @@ static inline uint32_t zx_typed_address(ZxValue v) {
   return (uint32_t)v.number;
 }
 
-static inline ZxValue zx_typed_load(ZxRuntime *r, unsigned kind, ZxValue address) {
+static inline ZxValue zx_typed_load_at(ZxRuntime *r, unsigned kind, uint32_t at) {
   static const unsigned char widths[] = {1, 1, 2, 2, 4, 8, 4, 8, 4, 4};
   ZxMemory *m = &r->memory;
-  uint32_t at = zx_typed_address(address);
   zx_memory_check(m, at, kind < sizeof widths ? widths[kind] : 0);
   const unsigned char *p = m->base + at;
   switch (kind) {
@@ -389,6 +388,10 @@ static inline ZxValue zx_typed_load(ZxRuntime *r, unsigned kind, ZxValue address
   default:
     zx_error("invalid load");
   }
+}
+
+static inline ZxValue zx_typed_load(ZxRuntime *r, unsigned kind, ZxValue address) {
+  return zx_typed_load_at(r, kind, zx_typed_address(address));
 }
 
 static inline void zx_typed_store(ZxRuntime *r, unsigned kind, ZxValue address,

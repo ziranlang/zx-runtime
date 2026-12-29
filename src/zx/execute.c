@@ -143,6 +143,9 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_WHOLE)                                                                        \
   X(STEP_SCALE_ADD)                                                                    \
   X(STEP_LOAD_U8)                                                                      \
+  X(STEP_LOAD_F32)                                                                     \
+  X(STEP_LOAD_U16)                                                                     \
+  X(STEP_LOAD_S16)                                                                     \
   X(STEP_LOAD_OFFSET_WORD)                                                             \
   X(STEP_LOAD_WORD)                                                                    \
   X(STEP_LOAD)                                                                         \
@@ -795,7 +798,10 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     if (n != 3 || a[0] >= f->registers || a[2] >= f->registers) {
       return 0;
     }
-    op = a[1] == ZX_LOAD_U8                               ? STEP_LOAD_U8
+    op = a[1] == ZX_LOAD_F32                              ? STEP_LOAD_F32
+         : a[1] == ZX_LOAD_U16                            ? STEP_LOAD_U16
+         : a[1] == ZX_LOAD_S16                            ? STEP_LOAD_S16
+         : a[1] == ZX_LOAD_U8                             ? STEP_LOAD_U8
          : a[1] == ZX_LOAD_I32 || a[1] == ZX_LOAD_POINTER ? STEP_LOAD_WORD
                                                           : STEP_LOAD;
     ZxStep *last = zx_step_last(w);
@@ -2574,11 +2580,29 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
         NUMBER(s->c, s->words[0] == ZX_LOAD_U8 ? byte : (uint32_t)(int8_t)byte);
       } else if (s->words[0] == ZX_LOAD_I32 || s->words[0] == ZX_LOAD_POINTER) {
         NUMBER(s->c, zx_memory_word(&r->memory, address));
+      } else if (s->words[0] == ZX_LOAD_F32) {
+        regs[s->c] = zx_typed_load_at(r, ZX_LOAD_F32, address);
+      } else if (s->words[0] == ZX_LOAD_U16) {
+        regs[s->c] = zx_typed_load_at(r, ZX_LOAD_U16, address);
+      } else if (s->words[0] == ZX_LOAD_S16) {
+        regs[s->c] = zx_typed_load_at(r, ZX_LOAD_S16, address);
       } else {
-        regs[s->c] = zx_typed_load(r, s->words[0], zx_number(address));
+        regs[s->c] = zx_typed_load_at(r, s->words[0], address);
       }
       NEXT()
     }
+    ZX_STEP_CASE(STEP_LOAD_F32)
+    SEEN()
+    regs[s->a] = zx_typed_load(r, ZX_LOAD_F32, regs[s->b]);
+    NEXT()
+    ZX_STEP_CASE(STEP_LOAD_U16)
+    SEEN()
+    regs[s->a] = zx_typed_load(r, ZX_LOAD_U16, regs[s->b]);
+    NEXT()
+    ZX_STEP_CASE(STEP_LOAD_S16)
+    SEEN()
+    regs[s->a] = zx_typed_load(r, ZX_LOAD_S16, regs[s->b]);
+    NEXT()
     ZX_STEP_CASE(STEP_LOAD_U8) {
       SEEN()
       uint32_t address = (uint32_t)regs[s->b].number;
