@@ -313,6 +313,24 @@ static ZxInstruction signed_index[] = {
     I(ZX_OP_RETURN, 0),
 };
 
+/* Both address inputs are variable. The load must retain its own line
+   when its dead result feeds an immediate branch. */
+static ZxInstruction byte_test[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_I32, 0, ZX01_ADD, 0, 0, 1),
+    I(ZX_OP_LINE, 94),
+    I(ZX_OP_TYPED_LOAD, 2, ZX_LOAD_S8, 0),
+    I(ZX_OP_NUMBER, 3, 0, NINE),
+    I(ZX_OP_I32, 3, ZX01_COMPARE, 0, 2, 3),
+    I(ZX_OP_LINE, 95),
+    I(ZX_OP_BRANCH, 3, 11),
+    I(ZX_OP_NUMBER, 4, 0, ONE),
+    I(ZX_OP_RETURN, 4),
+    I(ZX_OP_NUMBER, 4, 0, TWO),
+    I(ZX_OP_RETURN, 4),
+};
+
 /* One successor still needs the computed address. */
 static ZxInstruction live_address[] = {
     I(ZX_OP_ARGUMENT, 0, 0),
@@ -1026,9 +1044,9 @@ int main(void) {
       FUNCTION(wrapped_load, 1, number), FUNCTION(word_test, 1, number),
       FUNCTION(bound_test, 1, number),   FUNCTION(chained_load, 1, number),
       FUNCTION(chained_load, 1, number), FUNCTION(add_bounds, 2, any),
-      FUNCTION(index_word, 2, any)};
+      FUNCTION(index_word, 2, any),      FUNCTION(byte_test, 2, any)};
   const char *locations[] = {"main:83:", "main:84:", "main:86:", "main:88:",
-                             "main:89:", "main:91:", "main:92:"};
+                             "main:89:", "main:91:", "main:92:", "main:94:"};
   for (unsigned test = 0; test < sizeof loads / sizeof *loads; test++) {
     ZxRuntime check = {0};
     name = zx_string(&check, u"main", 4);
@@ -1041,7 +1059,11 @@ int main(void) {
                                 .function_count = 1};
     base = zx_memory_alloc(&check.memory, 8);
     for (unsigned i = 0; i < 32; i++) {
-      if (loads[test].arity == 2) {
+      if (test == 7) {
+        check.memory.base[base] = i & 1 ? 9 : 255;
+        result = call(&check, 0, zx_number(base + 1), zx_number(UINT32_MAX), 2);
+        assert(result.number == (i & 1 ? 1 : 2));
+      } else if (loads[test].arity == 2) {
         call(&check, 0, zx_number(base), zx_number(test == 6 ? i & 1 : i), 2);
       } else if (test >= 3) {
         zx_memory_set_word(&check.memory, base, base + 4);

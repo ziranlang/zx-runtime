@@ -159,6 +159,8 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_I64_LITERAL)                                                                  \
   X(STEP_I64_OP)                                                                       \
   X(STEP_I64_OP_K)                                                                     \
+  X(STEP_BYTE_EQ)                                                                      \
+  X(STEP_BYTE_NE)                                                                      \
   X(STEP_ADD_LOAD)
 
 #define ZX_ENTRY(id) id,
@@ -193,7 +195,7 @@ _Static_assert(STEP_COUNT <= UINT8_MAX + 1, "step opcode must fit in one byte");
 
 typedef struct {
   uint8_t op;
-  uint8_t omitted; /* Dead writes in order: scaled offset, then address. */
+  uint8_t omitted; /* Number of dead intermediate writes in address calculations. */
 
   union {
     uint16_t advance; /* Distance to the true successor of a conditional step. */
@@ -631,16 +633,24 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
          read reports the load, even when the branch has a line of its own. */
       if (discard && last->c &&
           (last->op == STEP_COMPARE_0_K || last->op == STEP_COMPARE_1_K) &&
-          w->plan->count - w->barrier >= 2 && last[-1].op == STEP_LOAD_WORD &&
-          last[-1].a == last->b && last->number >= 0 && last->number <= UINT32_MAX &&
-          (uint32_t)last->number == last->number) {
+          w->plan->count - w->barrier >= 2 && last->number >= 0 &&
+          last->number <= UINT32_MAX && (uint32_t)last->number == last->number) {
         ZxStep *load = last - 1;
-        load->op = last->op == STEP_COMPARE_0_K ? STEP_WORD_EQ : STEP_WORD_NE;
-        load->a = (uint32_t)last->number;
-        load->c = a[1];
-        load->words[0] = zx_step_seen(w, last)->line;
-        w->plan->count--;
-        return 1;
+        int word = load->op == STEP_LOAD_WORD && load->a == last->b;
+        /* Signed and unsigned bytes compare identically to ASCII literals. */
+        int byte = load->op == STEP_ADD_LOAD && load->omitted && load->c == last->b &&
+                   (load->words[0] == ZX_LOAD_U8 ||
+                    (load->words[0] == ZX_LOAD_S8 && last->number <= INT8_MAX));
+        if (word || byte) {
+          int equal = last->op == STEP_COMPARE_0_K;
+          load->op = word ? (equal ? STEP_WORD_EQ : STEP_WORD_NE)
+                          : (equal ? STEP_BYTE_EQ : STEP_BYTE_NE);
+          load->a = (uint32_t)last->number;
+          load->c = a[1];
+          load->words[0] = zx_step_seen(w, last)->line;
+          w->plan->count--;
+          return 1;
+        }
       }
       last->op += (discard ? STEP_IF_0 : STEP_TEST_0) - STEP_COMPARE_0;
       last->c = a[1];
@@ -776,6 +786,7 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     ZxStep *last = zx_step_last(w);
     if (last && last->op == STEP_I32_ADD && last->a == a[2]) {
       last->op = STEP_ADD_LOAD;
+      last->omitted = code->op == TIDY_LAST_LOAD;
       last->c = a[0];
       last->words[0] = a[1];
       zx_step_seen(w, last);
@@ -1320,6 +1331,7 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
     } else if (s->op == STEP_BRANCH || s->op == STEP_TEST_GLOBAL ||
                s->op == STEP_TEST_SAME || s->op == STEP_WORD_EQ ||
                s->op == STEP_WORD_NE || s->op == STEP_WORD_BOUND ||
+               s->op == STEP_BYTE_EQ || s->op == STEP_BYTE_NE ||
                (s->op >= STEP_TEST_0 && s->op <= STEP_IF_9_K)) {
       s->c = zx_step_forward(plan, i, at[s->c]);
       uint32_t next = zx_step_forward(plan, i, i + 1);
@@ -2518,16 +2530,20 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     }
     ZX_STEP_CASE(STEP_ADD_LOAD) {
       /* Both inputs precede the address write, even when a register is reused.
-         The address stays visible if the following checked load traps. */
+         Only materialize the address if it has subsequent readers. */
       uint32_t address = (uint32_t)regs[s->b].number + (uint32_t)regs[s->d].number;
-      NUMBER(s->a, address);
+      if (!s->omitted) {
+        NUMBER(s->a, address);
+      }
       SEEN()
       if (s->words[0] == ZX_LOAD_U8 || s->words[0] == ZX_LOAD_S8) {
         zx_memory_check(&r->memory, address, 1);
         uint32_t byte = r->memory.base[address];
         NUMBER(s->c, s->words[0] == ZX_LOAD_U8 ? byte : (uint32_t)(int8_t)byte);
+      } else if (s->words[0] == ZX_LOAD_I32 || s->words[0] == ZX_LOAD_POINTER) {
+        NUMBER(s->c, zx_memory_word(&r->memory, address));
       } else {
-        regs[s->c] = zx_typed_load(r, s->words[0], regs[s->a]);
+        regs[s->c] = zx_typed_load(r, s->words[0], zx_number(address));
       }
       NEXT()
     }
@@ -2537,6 +2553,18 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       zx_memory_check(&r->memory, address, 1);
       NUMBER(s->a, r->memory.base[address]);
       NEXT()
+    }
+    ZX_STEP_CASE(STEP_BYTE_EQ)
+    ZX_STEP_CASE(STEP_BYTE_NE) {
+      SEEN()
+      uint32_t address = (uint32_t)regs[s->b].number + (uint32_t)regs[s->d].number;
+      zx_memory_check(&r->memory, address, 1);
+      uint32_t byte = r->memory.base[address];
+      if (s->words[0]) {
+        frame->line = s->words[0];
+      }
+      s = zx_step_branch((byte == s->a) == (s->op == STEP_BYTE_EQ), s, plan->steps);
+      continue;
     }
     ZX_STEP_CASE(STEP_WORD_EQ)
     ZX_STEP_CASE(STEP_WORD_NE) {
