@@ -211,6 +211,8 @@ struct ZxSteps {
   unsigned char ordered_arguments;
   /* A call starts a task, which only the ordinary call does. */
   unsigned char async;
+  /* A nonzero global returns directly without running the initializer. */
+  unsigned char guarded_global;
   /* Leading steps that copy the arguments of a verified direct call, and
      those that need no conversion for any other caller either. */
   uint32_t arguments, plain;
@@ -679,6 +681,29 @@ static uint32_t zx_step_forward(const ZxSteps *plan, uint32_t i, uint32_t target
   return target;
 }
 
+/* Follow only the nonzero edge. The comparison writes both its literal
+   and result, so neither may overwrite the value being returned. */
+static int zx_step_guarded_global(const ZxSteps *plan) {
+  if (plan->arity || plan->async || plan->own_arguments || plan->count < 3) {
+    return 0;
+  }
+  const ZxStep *steps = plan->steps, *test = steps + 1;
+  uint32_t value = steps->a;
+  if (steps->op != STEP_GLOBAL_GET || test->op != STEP_TEST_0_K ||
+      test->number != 0 || test->b != value || test->a == value ||
+      test->d == value || test->c <= 1 || test->c >= plan->count) {
+    return 0;
+  }
+  uint32_t i = test->c;
+  if (steps[i].op == STEP_MOVE && steps[i].b == value) {
+    value = steps[i++].a;
+  }
+  if (i < plan->count && steps[i].op == STEP_JUMP && steps[i].a > i) {
+    i = steps[i].a;
+  }
+  return i < plan->count && steps[i].op == STEP_RETURN && steps[i].a == value;
+}
+
 static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t index,
                                                          ZxInstruction **tidied) {
   const ZxProgram *p = &r->program;
@@ -810,6 +835,7 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
     plan->arguments++;
   }
   plan->ordered_arguments &= plan->arguments == f->arity;
+  plan->guarded_global = zx_step_guarded_global(plan);
   ZxSteps *fit = realloc(plan, sizeof *plan + plan->count * sizeof *plan->steps);
   return fit ? fit : plan;
 }
@@ -1507,6 +1533,18 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       const uint32_t *from = s->code->args + 2;
       ZxSteps *callee = s->b < r->steps->count ? r->steps->sites[s->b].steps : NULL;
       ZxStepFrame *next;
+      /* Keep the safepoint above and enter normally on a busy turn, when
+         the host can inspect the active frame or replace the function. */
+      if (!s->c && callee && callee->guarded_global && r->depth < ZX_CALL_DEPTH &&
+          (callee->turns + 1) % ZX_STEP_LOOK) {
+        const ZxStep *get = callee->steps;
+        ZxValue value = r->program.modules[get->b].globals[get->c];
+        if (value.type == ZX_NUMBER && value.number != 0) {
+          callee->turns++;
+          regs[s->a] = value;
+          NEXT()
+        }
+      }
       if (callee && s->c == callee->arity && !callee->own_arguments &&
           (next = zx_step_enter(r, callee, zx_direct_closure(r, s->b), 0,
                                 callee->ordered_arguments ? s->c : 0))) {
