@@ -57,12 +57,12 @@ static void searches(void) {
 }
 
 static void floating_searches(void) {
-  unsigned char raw[640];
+  unsigned char raw[1120];
   const double data[] = {0.0, -0.0, 1.0, -INFINITY, INFINITY, NAN, 0x1p-149, -3.5, 1.0};
   const double keys[] = {-0.0,     1.0,  -INFINITY,     INFINITY, NAN,
                          0x1p-149, -3.5, 1.0 + 0x1p-30, 0x1p128,  0x1p-150};
   for (unsigned width = 4; width <= 8; width *= 2) {
-    for (int n = 1; n <= 69; n++) {
+    for (int n = 1; n <= 137; n++) {
       unsigned char *b = raw + 1 + n % 13;
       NumericView v = {.span.data = b,
                        .length = n,
@@ -77,16 +77,16 @@ static void floating_searches(void) {
           memcpy(b + i * width, &d, width);
         }
       }
-      /* A lone match at each end exercises the overlapping final vector. */
-      for (int step = -1; step <= 1; step += 2) {
-        int end = step > 0 ? n - 1 : 0;
-        unsigned char *slot = b + end * width;
+      /* Exercise each mask bit and partial final vector in both directions. */
+      for (int pos = 0; pos < n; pos++) {
+        unsigned char *slot = b + pos * width;
         unsigned char saved[8];
         memcpy(saved, slot, width);
         float f = 42.5f;
         double d = 42.5;
         memcpy(slot, width == 4 ? (void *)&f : (void *)&d, width);
-        assert(view_search(&v, d, n - 1 - end, step, 0) == end);
+        assert(view_search(&v, d, 0, 1, 0) == pos);
+        assert(view_search(&v, d, n - 1, -1, 0) == pos);
         memcpy(slot, saved, width);
       }
       for (unsigned k = 0; k < sizeof keys / sizeof *keys; k++) {

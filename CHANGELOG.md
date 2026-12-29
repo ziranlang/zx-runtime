@@ -3,7 +3,7 @@
 ## [Unreleased]
 - Pass eight-byte results between instructions and keep lifetime data in the decoder. Avoid a third decoding pass for functions with shared values. Plan bulk memory operations once and skip reference bookkeeping for plain byte copies. Write shared results directly to their registers. Combine address addition and checked loads in one interpreter step. Run jumps and adjacent register moves together. Batch word loads with array indexing, bound checks, sentinel tests and trailing register moves. Skip temporary address writes for fixed-offset word loads when the address has no later readers.
 - Load text literals in blocks and skip copying the text table for images without binary literals.
-- Search integer arrays and reverse numeric arrays in vector blocks on Linux x86-64 and ARM NEON. Search floating-point arrays with AVX and AVX-512 on Linux x86-64.
+- Search integer arrays and reverse numeric arrays in vector blocks on Linux x86-64 and ARM NEON. Search floating-point arrays with AVX or 256-byte AVX-512 batches on Linux x86-64.
 - Preserve large flattened array indices on 32-bit hosts and identify DataView spans explicitly.
 - Repeated functions combine constant-offset word loads and branches on globals into fewer interpreter steps.
 - Provider discovery can read verified images without decoding unrelated functions or module initializers.

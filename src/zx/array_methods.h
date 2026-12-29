@@ -307,10 +307,30 @@ view_scan_float(const unsigned char *data, size_t count, double wanted, unsigned
 __attribute__((target("avx512f"))) static size_t
 view_scan_float512(const unsigned char *data, size_t count, double wanted,
                    unsigned width, int reverse, int nans) {
+#define FLOAT_MASK(suffix, key, predicate, address)                                    \
+  _mm512_cmp_##suffix##_mask(key, _mm512_loadu_##suffix(address), predicate)
 #define SCAN_FLOAT512(suffix, lanes, key, predicate)                                   \
   do {                                                                                 \
+    size_t i = 0;                                                                      \
+    /* Test four vectors per branch. Pack their bits in memory order only on a hit. */ \
+    for (; count - i >= 4 * lanes; i += 4 * lanes) {                                   \
+      size_t base = reverse ? count - i - 4 * lanes : i;                               \
+      const unsigned char *p = data + base * width;                                    \
+      unsigned a = FLOAT_MASK(suffix, key, predicate, p);                              \
+      unsigned b = FLOAT_MASK(suffix, key, predicate, p + 64);                         \
+      unsigned c = FLOAT_MASK(suffix, key, predicate, p + 128);                        \
+      unsigned d = FLOAT_MASK(suffix, key, predicate, p + 192);                        \
+      if (a | b | c | d) {                                                             \
+        uint64_t bits = a | ((uint64_t)b << lanes) | ((uint64_t)c << (2 * lanes)) |    \
+                        ((uint64_t)d << (3 * lanes));                                  \
+        return base + (reverse ? 63 - __builtin_clzll(bits) : __builtin_ctzll(bits));  \
+      }                                                                                \
+    }                                                                                  \
+    if (i == count) {                                                                  \
+      return SIZE_MAX;                                                                 \
+    }                                                                                  \
     size_t last = count - lanes;                                                       \
-    for (size_t i = 0;; i += last - i < lanes ? last - i : lanes) {                    \
+    for (i = i < last ? i : last;; i += last - i < lanes ? last - i : lanes) {         \
       size_t base = reverse ? last - i : i;                                            \
       unsigned mask = _mm512_cmp_##suffix##_mask(                                      \
           key, _mm512_loadu_##suffix(data + base * width), predicate);                 \
@@ -334,6 +354,7 @@ view_scan_float512(const unsigned char *data, size_t count, double wanted,
   }
   SCAN_FLOAT512(pd, 8, _mm512_set1_pd(wanted), _CMP_EQ_OQ);
 #undef SCAN_FLOAT512
+#undef FLOAT_MASK
 }
 
 __attribute__((target("avx512bw"))) static size_t
