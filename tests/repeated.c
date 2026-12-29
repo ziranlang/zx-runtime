@@ -32,6 +32,7 @@ enum {
   WRAPPED_LOAD,
   WORD_TEST,
   BOUND_TEST,
+  WIDE,
   LIVE_ADDRESS,
   STORE_OFFSET,
   INDEXED,
@@ -174,6 +175,28 @@ static ZxInstruction bound_test[] = {
     I(ZX_OP_BRANCH, 3, 16),
     I(ZX_OP_RETURN, 0),
     I(ZX_OP_RETURN, 2),
+};
+
+/* Keep the multiplier live, overwrite the shift count, then divide. The
+   zero divisor on the other edge must trap at the operation's own line. */
+static ZxInstruction wide[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_TYPED_CONVERT, 1, 2, ZX01_I32, ZX01_I64, 0),
+    I(ZX_OP_TYPED_CONST, 2, ZX01_I64, 3, 0x80000001u),
+    I(ZX_OP_TYPED, 1, ZX01_I64, ZX01_MUL, 1, 2),
+    I(ZX_OP_TYPED, 1, ZX01_I64, ZX01_XOR, 1, 2),
+    I(ZX_OP_TYPED_CONST, 3, ZX01_I64, 96, 0),
+    I(ZX_OP_TYPED, 3, ZX01_I64, ZX01_LSHR, 1, 3),
+    I(ZX_OP_BRANCH, 0, 12),
+    I(ZX_OP_TYPED_CONST, 4, ZX01_I64, 3, 0),
+    I(ZX_OP_TYPED, 3, ZX01_I64, ZX01_UDIV, 3, 4),
+    I(ZX_OP_TYPED_CONVERT, 5, 0, ZX01_I64, ZX01_I32, 3),
+    I(ZX_OP_RETURN, 5),
+    I(ZX_OP_LINE, 88),
+    I(ZX_OP_TYPED_CONST, 4, ZX01_I64, 0, 0),
+    I(ZX_OP_LINE, 89),
+    I(ZX_OP_TYPED, 3, ZX01_I64, ZX01_UDIV, 3, 4),
+    I(ZX_OP_RETURN, 3),
 };
 
 static ZxInstruction wrapped_load[] = {
@@ -446,6 +469,7 @@ int main(void) {
       [OFFSET] = FUNCTION(offset, 1, number),
       [WORD_TEST] = FUNCTION(word_test, 1, number),
       [BOUND_TEST] = FUNCTION(bound_test, 1, number),
+      [WIDE] = FUNCTION(wide, 1, number),
       [WRAPPED_LOAD] = FUNCTION(wrapped_load, 1, number),
       [LIVE_ADDRESS] = FUNCTION(live_address, 2, any),
       [STORE_OFFSET] = FUNCTION(store_offset, 1, number),
@@ -523,6 +547,14 @@ int main(void) {
     assert(result.type == ZX_NUMBER && result.number == (base < limit ? 9 : limit));
   }
   assert(r.steps->sites[BOUND_TEST].tidied);
+  for (unsigned i = 1; i <= 36; i++) {
+    uint64_t k = UINT64_C(0x8000000100000003);
+    result = call(&r, WIDE, zx_number(i), none, 1);
+    assert(result.type == ZX_NUMBER && result.number == (((i * k) ^ k) >> 32) / 3);
+  }
+  assert(r.steps->sites[WIDE].steps);
+  assert(caught(&r, WIDE, zx_number(0), none, 1, &result));
+  failed_at(&r, result, "main:89:");
   assert(r.steps->sites[WRAPPED_LOAD].tidied && r.steps->sites[LIVE_ADDRESS].tidied);
   for (unsigned i = 0; i < 32; i++) {
     uint32_t index = (i & 1) | ((i & 2) ? UINT32_C(0x80000000) : 0);

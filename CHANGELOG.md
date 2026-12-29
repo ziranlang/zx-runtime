@@ -4,7 +4,7 @@
 - Pass block arguments directly to their final registers and combine literal frame sizes with stack entry.
 - Check fixed-width memory accesses with one end comparison and reject oversized ranges before addition.
 - Skip clearing dead numeric and boolean registers at scope exits while releasing possible heap references.
-- Compare loaded words directly with integer constants or array indices when the loaded value and predicate have no later readers.
+- Run consecutive 64-bit integer operations together. Compare loaded words directly with integer constants or array indices when the loaded value and predicate have no later readers.
 - Bind step handlers once on x86-64 ELF and use byte-wide dispatch tables on Android ARM. Combine register moves and forward jumps. Avoid wide reads after separate tag and payload writes on x86-64 ELF.
 - Check call targets and resource bounds in the same instruction pass. Pass eight-byte results between instructions and keep lifetime data in the decoder. Avoid a third decoding pass for functions with shared values. Plan bulk memory operations once and skip reference bookkeeping for plain byte copies. Write shared results directly to their registers. Combine address addition and checked loads in one interpreter step. Run jumps and adjacent register moves together. Batch word loads with array indexing, bound checks, sentinel tests and trailing register moves. Skip temporary address writes for fixed-offset word loads when the address has no later readers.
 - Load text literals in blocks and skip copying the text table for images without binary literals.

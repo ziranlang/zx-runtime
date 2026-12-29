@@ -156,6 +156,9 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_WORD_EQ)                                                                      \
   X(STEP_WORD_NE)                                                                      \
   X(STEP_WORD_BOUND)                                                                   \
+  X(STEP_I64_LITERAL)                                                                  \
+  X(STEP_I64_OP)                                                                       \
+  X(STEP_I64_OP_K)                                                                     \
   X(STEP_ADD_LOAD)
 
 #define ZX_ENTRY(id) id,
@@ -202,6 +205,7 @@ typedef struct {
 
   union {
     double number;
+    uint64_t bits;
     uint32_t words[2];
     const ZxInstruction *code;
   };
@@ -667,9 +671,35 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
       return 1;
     }
     break;
+  case ZX_OP_TYPED_CONST:
+    if (n != 4 || a[0] >= f->registers) {
+      return 0;
+    }
+    if (a[1] == ZX01_I64) {
+      zx_step_add(w, STEP_I64_LITERAL, a[0], 0, 0, 0)->bits =
+          (uint64_t)a[2] | (uint64_t)a[3] << 32;
+      return 1;
+    }
+    break;
   case ZX_OP_TYPED:
     if (n != 5 || a[0] >= f->registers || !zx_step_registers(f, a, 3, 5)) {
       return 0;
+    }
+    if (a[1] == ZX01_I64) {
+      /* Fold only within this straight run. A jump to the operation must
+         read the actual register, even if a literal precedes its target. */
+      ZxStep *last = zx_step_last(w);
+      if (last && last->op == STEP_I64_LITERAL && last->a == a[4] && a[3] != a[4]) {
+        last->op = STEP_I64_OP_K;
+        last->a = a[0];
+        last->b = a[3];
+        last->c = a[2];
+        last->d = a[4];
+        zx_step_seen(w, last);
+      } else {
+        zx_step_seen(w, zx_step_add(w, STEP_I64_OP, a[0], a[3], a[2], a[4]));
+      }
+      return 1;
     }
     if (a[1] == ZX01_F64 && (op = zx_f64_step(a[2]))) {
       zx_step_scalar(w, op, a[0], a[3], a[4], a[2] == ZX01_ADD || a[2] == ZX01_MUL);
@@ -1988,6 +2018,26 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     zx_memory_stack_leave(&r->memory, zx_typed_address(regs[s->b]));
     regs[s->a] = zx_void();
     NEXT()
+    ZX_STEP_CASE(STEP_I64_LITERAL)
+    regs[s->a] = (ZxValue){ZX_WORD, .word = s->bits};
+    NEXT()
+    ZX_STEP_CASE(STEP_I64_OP_K)
+    ZX_STEP_CASE(STEP_I64_OP) {
+      do {
+        SEEN()
+        uint64_t x = regs[s->b].word, y;
+        if (s->op == STEP_I64_OP_K) {
+          /* Keep the literal visible to later readers and to a failing divide. */
+          y = s->bits;
+          regs[s->d] = (ZxValue){ZX_WORD, .word = y};
+        } else {
+          y = regs[s->d].word;
+        }
+        regs[s->a] = (ZxValue){ZX_WORD, .word = zx_i64_operation(s->c, x, y)};
+        ++s;
+      } while (s->op == STEP_I64_OP || s->op == STEP_I64_OP_K);
+      continue;
+    }
     ZX_STEP_CASE(STEP_ADD_LOAD) {
       /* Both inputs precede the address write, even when a register is reused.
          The address stays visible if the following checked load traps. */
