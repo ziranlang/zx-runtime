@@ -36,6 +36,7 @@ enum {
   WIDE,
   LIVE_ADDRESS,
   STORE_OFFSET,
+  STORE_FIELDS,
   INDEXED,
   INDEX_WORD,
   INDEX_ADDRESS,
@@ -353,6 +354,16 @@ static ZxInstruction store_offset[] = {
     I(ZX_OP_I32, 0, ZX01_ADD, 0, 0, 1),
     I(ZX_OP_TYPED_STORE, ZX_STORE_I32, 0, 1),
     I(ZX_OP_RETURN, 0),
+};
+
+/* Each address overwrites its literal and dies at an unaligned store. */
+static ZxInstruction store_fields[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),     I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_NUMBER, 2, 0, ONE),  I(ZX_OP_I32, 2, ZX01_ADD, 0, 0, 2),
+    I(ZX_OP_LINE, 96),           I(ZX_OP_TYPED_STORE, ZX_STORE_POINTER, 2, 1),
+    I(ZX_OP_NUMBER, 2, 0, NINE), I(ZX_OP_I32, 2, ZX01_ADD, 0, 0, 2),
+    I(ZX_OP_LINE, 97),           I(ZX_OP_TYPED_STORE, ZX_STORE_I32, 2, 0),
+    I(ZX_OP_RETURN, 1),
 };
 
 /* Keep the product and the address live across a load into the index slot. */
@@ -683,6 +694,7 @@ int main(void) {
       [SIGNED_INDEX] = FUNCTION(signed_index, 2, any),
       [LIVE_ADDRESS] = FUNCTION(live_address, 2, any),
       [STORE_OFFSET] = FUNCTION(store_offset, 1, number),
+      [STORE_FIELDS] = FUNCTION(store_fields, 2, any),
       [INDEXED] = FUNCTION(indexed, 2, any),
       [INDEX_WORD] = FUNCTION(index_word, 2, any),
       [INDEX_ADDRESS] = FUNCTION(index_address, 2, any),
@@ -848,6 +860,16 @@ int main(void) {
     assert(r.memory.base[base] == 0xff && r.memory.base[base + 13] == 0xff);
   }
   assert(r.steps->sites[STORE_OFFSET].steps);
+  for (unsigned i = 0; i < 32; i++) {
+    memset(r.memory.base + base, 0xff, 16);
+    result = call(&r, STORE_FIELDS, zx_number(base), zx_number(UINT32_MAX - i), 2);
+    assert(result.number == UINT32_MAX - i);
+    assert(zx_memory_word(&r.memory, base + 1) == UINT32_MAX - i);
+    assert(zx_memory_word(&r.memory, base + 5) == 0);
+    assert(zx_memory_word(&r.memory, base + 9) == base);
+    assert(r.memory.base[base] == 0xff && r.memory.base[base + 13] == 0xff);
+  }
+  assert(r.steps->sites[STORE_FIELDS].tidied);
   for (unsigned i = 0; i < 32; i++) {
     result = call(&r, FILL, zx_number(base), zx_number(i), 2);
     assert(result.type == ZX_NUMBER && result.number == i * 257);
@@ -1038,15 +1060,16 @@ int main(void) {
   assert(r.trapped);
   r.program = (ZxProgram){0};
   zx_dispose(&r);
-  /* An invalid read still traps at the load line after warmup, including
+  /* An invalid access still traps at its own line after warmup, including
      when a subsequent branch records a different line. */
   ZxFunction loads[] = {
       FUNCTION(wrapped_load, 1, number), FUNCTION(word_test, 1, number),
       FUNCTION(bound_test, 1, number),   FUNCTION(chained_load, 1, number),
       FUNCTION(chained_load, 1, number), FUNCTION(add_bounds, 2, any),
-      FUNCTION(index_word, 2, any),      FUNCTION(byte_test, 2, any)};
-  const char *locations[] = {"main:83:", "main:84:", "main:86:", "main:88:",
-                             "main:89:", "main:91:", "main:92:", "main:94:"};
+      FUNCTION(index_word, 2, any),      FUNCTION(byte_test, 2, any),
+      FUNCTION(store_fields, 2, any)};
+  const char *locations[] = {"main:83:", "main:84:", "main:86:", "main:88:", "main:89:",
+                             "main:91:", "main:92:", "main:94:", "main:96:"};
   for (unsigned test = 0; test < sizeof loads / sizeof *loads; test++) {
     ZxRuntime check = {0};
     name = zx_string(&check, u"main", 4);
@@ -1057,7 +1080,7 @@ int main(void) {
                                 .module_count = 1,
                                 .functions = &loads[test],
                                 .function_count = 1};
-    base = zx_memory_alloc(&check.memory, 8);
+    base = zx_memory_alloc(&check.memory, test == 8 ? 16 : 8);
     for (unsigned i = 0; i < 32; i++) {
       if (test == 7) {
         check.memory.base[base] = i & 1 ? 9 : 255;
@@ -1075,6 +1098,10 @@ int main(void) {
     }
     assert(check.steps->sites[0].tidied);
     ZxValue invalid = zx_number(test ? UINT32_MAX : 0);
+    if (test == 8) {
+      /* Keep the first store at UINT32_MAX instead of wrapping to zero. */
+      invalid = zx_number(UINT32_MAX - 1);
+    }
     if (test == 4) {
       zx_memory_set_word(&check.memory, base, UINT32_MAX);
       invalid = zx_number(base);
