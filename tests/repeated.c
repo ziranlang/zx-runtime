@@ -37,6 +37,8 @@ enum {
   LIVE_ADDRESS,
   STORE_OFFSET,
   INDEXED,
+  INDEX_WORD,
+  INDEX_ADDRESS,
   MOVES,
   TESTS,
   PREDICATES,
@@ -347,6 +349,29 @@ static ZxInstruction indexed[] = {
     I(ZX_OP_RETURN, 5),
 };
 
+/* Both intermediate values die, including when the load overwrites the
+   original index. The reversed addition below must keep the final address. */
+static ZxInstruction index_word[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_NUMBER, 2, 0, TWO),
+    I(ZX_OP_I32, 3, ZX01_MUL, 0, 1, 2),
+    I(ZX_OP_I32, 4, ZX01_ADD, 0, 0, 3),
+    I(ZX_OP_LINE, 92),
+    I(ZX_OP_TYPED_LOAD, 1, ZX_LOAD_I32, 4),
+    I(ZX_OP_RETURN, 1),
+};
+static ZxInstruction index_address[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_NUMBER, 2, 0, TWO),
+    I(ZX_OP_I32, 3, ZX01_MUL, 0, 1, 2),
+    I(ZX_OP_I32, 4, ZX01_ADD, 0, 3, 0),
+    I(ZX_OP_TYPED_LOAD, 1, ZX_LOAD_I32, 4),
+    I(ZX_OP_I32, 0, ZX01_XOR, 0, 4, 1),
+    I(ZX_OP_RETURN, 0),
+};
+
 /* Copies depend on their predecessors within and across triples. */
 static ZxInstruction moves[] = {
     I(ZX_OP_ARGUMENT, 0, 0), I(ZX_OP_MOVE, 1, 0), I(ZX_OP_MOVE, 2, 1),
@@ -641,6 +666,8 @@ int main(void) {
       [LIVE_ADDRESS] = FUNCTION(live_address, 2, any),
       [STORE_OFFSET] = FUNCTION(store_offset, 1, number),
       [INDEXED] = FUNCTION(indexed, 2, any),
+      [INDEX_WORD] = FUNCTION(index_word, 2, any),
+      [INDEX_ADDRESS] = FUNCTION(index_address, 2, any),
       [MOVES] = FUNCTION(moves, 1, any),
       [CHOOSE] = FUNCTION(choose, 2, any),
       [PREDICATES] = FUNCTION(predicates, 2, any),
@@ -783,6 +810,10 @@ int main(void) {
   for (unsigned i = 0; i < 32; i++) {
     uint32_t index = (i & 1) | ((i & 2) ? UINT32_C(0x80000000) : 0);
     uint32_t address = base + index * 2;
+    uint32_t word = zx_memory_word(&r.memory, address);
+    assert(call(&r, INDEX_WORD, zx_number(base), zx_number(index), 2).number == word);
+    assert(call(&r, INDEX_ADDRESS, zx_number(base), zx_number(index), 2).number ==
+           (word ^ address));
     result = call(&r, INDEXED, zx_number(base), zx_number(index), 2);
     assert(result.heap->items[0].number == index * 2);
     assert(result.heap->items[1].number == address);
@@ -994,9 +1025,10 @@ int main(void) {
   ZxFunction loads[] = {
       FUNCTION(wrapped_load, 1, number), FUNCTION(word_test, 1, number),
       FUNCTION(bound_test, 1, number),   FUNCTION(chained_load, 1, number),
-      FUNCTION(chained_load, 1, number), FUNCTION(add_bounds, 2, any)};
-  const char *locations[] = {
-      "main:83:", "main:84:", "main:86:", "main:88:", "main:89:", "main:91:"};
+      FUNCTION(chained_load, 1, number), FUNCTION(add_bounds, 2, any),
+      FUNCTION(index_word, 2, any)};
+  const char *locations[] = {"main:83:", "main:84:", "main:86:", "main:88:",
+                             "main:89:", "main:91:", "main:92:"};
   for (unsigned test = 0; test < sizeof loads / sizeof *loads; test++) {
     ZxRuntime check = {0};
     name = zx_string(&check, u"main", 4);
@@ -1010,7 +1042,7 @@ int main(void) {
     base = zx_memory_alloc(&check.memory, 8);
     for (unsigned i = 0; i < 32; i++) {
       if (loads[test].arity == 2) {
-        call(&check, 0, zx_number(base), zx_number(i), 2);
+        call(&check, 0, zx_number(base), zx_number(test == 6 ? i & 1 : i), 2);
       } else if (test >= 3) {
         zx_memory_set_word(&check.memory, base, base + 4);
         zx_memory_set_word(&check.memory, base + 4, i);

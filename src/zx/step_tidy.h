@@ -13,7 +13,7 @@ enum {
   TIDY_NOTHING = 200,
   TIDY_INTRINSIC,     /* result, builtin, arguments... */
   TIDY_ELEMENT,       /* result, object, constant index */
-  TIDY_SCALAR,        /* result, step, left, right */
+  TIDY_SCALAR,        /* result, step, left, right, optional last-use mask */
   TIDY_CONSTANT,      /* result, step, left, right as two words */
   TIDY_ARITHMETIC,    /* result, operator, left, right */
   TIDY_NUMERIC,       /* result, operand */
@@ -456,6 +456,19 @@ static void tidy_live(Tidy *t, const ZxInstruction *code, ZxInstruction *remove,
         if (address == at->args[0] || !(t->now[address / 64] >> (address % 64) & 1)) {
           remove[pc].op = TIDY_LAST_LOAD;
         }
+      }
+      if (last && at->op == TIDY_SCALAR && at->args[1] == STEP_I32_ADD) {
+        /* Either input can be the scaled index. The spare fifth operand
+           records which inputs have no readers after this addition. */
+        uint32_t dead = 0;
+        for (unsigned i = 0; i < 2; i++) {
+          uint32_t id = at->args[2 + i];
+          if (id == at->args[0] || !(t->now[id / 64] >> (id % 64) & 1)) {
+            dead |= 1u << i;
+          }
+        }
+        remove[pc].args[4] = dead;
+        remove[pc].count = 5;
       }
       if (last && at->op == TIDY_SCALAR && at->args[1] == STEP_COMPARE_6 &&
           at->args[2] != at->args[3]) {

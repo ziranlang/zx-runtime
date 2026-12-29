@@ -64,7 +64,7 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
    reads it, a comparison and its branch, up to three register copies, or a
    source line and the operation it describes. Direct and closure calls between
    such functions stay in one loop and keep their frames on the value stack.
-   Every register still receives every value the instructions would write, so
+   Every live register receives the value the instructions would write, so
    collection, loop traces and diagnostics see the same frame. */
 #define ZX_I32_STEPS(X)                                                                \
   X(ADD, zx_word_add(x, y))                                                            \
@@ -193,6 +193,7 @@ _Static_assert(STEP_COUNT <= UINT8_MAX + 1, "step opcode must fit in one byte");
 
 typedef struct {
   uint8_t op;
+  uint8_t omitted; /* Dead writes in order: scaled offset, then address. */
 
   union {
     uint16_t advance; /* Distance to the true successor of a conditional step. */
@@ -509,11 +510,15 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
   case TIDY_LAST_BOUND:
     zx_step_add(w, STEP_COMPARE_6, a[0], a[2], 1, a[3]);
     return 1;
-  case TIDY_SCALAR:
-    /* The tidy pass already chose the operand order. Still combine a scaled
-       array index with its base, as for an unmodified word addition. */
-    zx_step_scalar(w, a[1], a[0], a[2], a[3], 0);
+  case TIDY_SCALAR: {
+    ZxStep *step = zx_step_scalar(w, a[1], a[0], a[2], a[3], 0);
+    /* The base must not consume either write that we are omitting. */
+    if (step->op == STEP_SCALE_ADD && n == 5 && step->a == step->d &&
+        step->c != step->a) {
+      step->omitted = (a[4] & (step->a == a[2] ? 1 : 2)) != 0;
+    }
     return 1;
+  }
   case TIDY_LAST_CONSTANT:
   case TIDY_CONSTANT:
     /* The constant has no register of its own; the result overwrites it. */
@@ -780,6 +785,9 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
       if (last && last->op == STEP_SCALE_ADD && last->words[1] == a[2] &&
           a[0] <= UINT16_MAX) {
         last->op = STEP_SCALE_LOAD_WORD;
+        if (last->omitted && code->op == TIDY_LAST_LOAD) {
+          last->omitted = 2;
+        }
         last->loaded = (uint16_t)a[0];
         zx_step_seen(w, last);
         return 1;
@@ -2569,7 +2577,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     ZX_STEP_CASE(STEP_LOAD_WORD) {
       /* Keep chains of field reads, array indices and their bound or sentinel
          tests together. Each step can consume the preceding result. Preserve
-         the individual checks, source lines and writes even for aliased slots. */
+         the checks, source lines and live writes even for aliased slots. */
       do {
         if (s->op == STEP_WORD_BOUND) {
           SEEN()
@@ -2586,14 +2594,17 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
           NUMBER(s->a, zx_memory_word(&r->memory, (uint32_t)regs[s->b].number + s->d));
         } else {
           uint32_t offset = (uint32_t)regs[s->b].number * s->words[0];
-          /* The product often replaces the literal in the same slot. */
-          if (s->d != s->a) {
-            NUMBER(s->d, s->words[0]);
+          if (!s->omitted) {
+            if (s->d != s->a) {
+              NUMBER(s->d, s->words[0]);
+            }
+            NUMBER(s->a, offset);
           }
-          NUMBER(s->a, offset);
           /* The base may alias either preceding destination. */
           uint32_t address = offset + (uint32_t)regs[s->c].number;
-          NUMBER(s->words[1], address);
+          if (s->omitted != 2) {
+            NUMBER(s->words[1], address);
+          }
           if (s->op == STEP_SCALE_LOAD_WORD) {
             SEEN()
             NUMBER(s->loaded, zx_memory_word(&r->memory, address));
