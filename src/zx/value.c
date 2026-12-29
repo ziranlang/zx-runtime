@@ -654,7 +654,7 @@ static ZxValue string_span(ZxRuntime *r, const uint16_t *text, size_t length) {
   return v;
 }
 
-static inline void copy_ascii_prefix(const char *src, size_t n, uint16_t *dst) {
+void zx_copy_ascii(const char *src, size_t n, uint16_t *dst) {
 #ifdef ZX_TEXT_NEON
   size_t i = n >= 8 ? widen_ascii_blocks(src, n, dst) : 0;
 #elif defined(ZX_TEXT_SSE2)
@@ -710,7 +710,7 @@ ZxValue zx_utf8_bytes(ZxRuntime *r, const char *s, size_t n) {
      Short translations can use the same weak cache as immutable spans. */
   if (prefix < n && n <= ZX_SHORT_TEXT_LIMIT) {
     uint16_t units[ZX_SHORT_TEXT_LIMIT];
-    copy_ascii_prefix(s, prefix, units);
+    zx_copy_ascii(s, prefix, units);
     size_t used = decode_utf8(s + prefix, n - prefix, units + prefix);
     return string_span(r, units, prefix + used);
   }
@@ -719,7 +719,7 @@ ZxValue zx_utf8_bytes(ZxRuntime *r, const char *s, size_t n) {
     length += decode_utf8(s + prefix, n - prefix, NULL);
   }
   ZxValue v = heap(r, ZX_STRING, length);
-  copy_ascii_prefix(s, prefix, v.heap->text);
+  zx_copy_ascii(s, prefix, v.heap->text);
   if (prefix < n) {
     decode_utf8(s + prefix, n - prefix, v.heap->text + prefix);
   } else if (slot) {

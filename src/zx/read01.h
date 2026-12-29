@@ -2196,6 +2196,9 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     uint32_t n = pool ? vector01(in, 4) : text;
     require01(in, n <= SIZE_MAX / sizeof(ZxValue) - p->string_count, "literal limit");
     if (pool) {
+      if (!n) {
+        continue;
+      }
       blob_count = n;
       blobs = alloc(n, sizeof *blobs);
     }
@@ -2220,8 +2223,15 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
         wire_texts[i] = wire;
         in->at += span;
         v = zx_heap_value(r, ZX_STRING, wire.length);
-        for (uint32_t j = 0; j < wire.length; j++) {
-          v.heap->text[j] = zx01_text_unit(wire, j);
+        const uint16_t one = 1;
+        if (wire.width == 1) {
+          zx_copy_ascii((const char *)wire.data, wire.length, v.heap->text);
+        } else if (*(const unsigned char *)&one) {
+          memcpy(v.heap->text, wire.data, (size_t)wire.length * sizeof(uint16_t));
+        } else {
+          for (uint32_t j = 0; j < wire.length; j++) {
+            v.heap->text[j] = zx01_text_unit(wire, j);
+          }
         }
       }
       while (in->at % 4) {

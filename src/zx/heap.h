@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Widen an already validated ASCII span, including embedded zeros. */
+void zx_copy_ascii(const char *src, size_t n, uint16_t *dst);
+
 /* Values of ZxHeap.builtin that are not builtin function numbers. */
 enum { ZX_HEAP_CLOSURE = -1, ZX_HEAP_NATIVE = -2, ZX_HEAP_BYTES = 1 };
 
