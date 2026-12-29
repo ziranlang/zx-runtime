@@ -31,6 +31,7 @@ enum {
   MOVES,
   TESTS,
   FILL,
+  SHADOW,
   GATHER,
   ORDERED,
   SCATTERED,
@@ -140,6 +141,16 @@ static ZxInstruction fill[] = {
     I(ZX_OP_TYPED_MEMORY, 4, ZX_MEMORY_FILL, 2, 3, 0),
     I(ZX_OP_TYPED_LOAD, 5, ZX_LOAD_U16, 2),
     I(ZX_OP_RETURN, 5),
+};
+
+/* Reuse the size register for each result, including the void release. */
+static ZxInstruction shadow[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_TYPED_MEMORY, 0, ZX_MEMORY_ENTER, 0, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 0),
+    I(ZX_OP_TYPED_MEMORY, 1, ZX_MEMORY_LEAVE, 1, 1, 1),
+    I(ZX_OP_ARRAY, 2, 0, 1),
+    I(ZX_OP_RETURN, 2),
 };
 
 /* Both calls read the same source twice. The first callee overwrites an
@@ -264,6 +275,7 @@ int main(void) {
       [MOVES] = FUNCTION(moves, 1, any),
       [TESTS] = FUNCTION(tests, 1, number),
       [FILL] = FUNCTION(fill, 2, any),
+      [SHADOW] = FUNCTION(shadow, 1, number),
       [GATHER] = FUNCTION(gather, 2, any),
       [ORDERED] = FUNCTION(ordered, 3, any),
       [SCATTERED] = FUNCTION(scattered, 3, any),
@@ -311,6 +323,17 @@ int main(void) {
     assert(result.type == ZX_NUMBER && result.number == i * 257);
   }
   assert(r.steps->sites[FILL].tidied);
+  uint32_t top = zx_memory_stack_enter(&r.memory, 0);
+  for (unsigned i = 0; i < 32; i++) {
+    uint32_t size = i % 2 ? 17 : 8;
+    uint32_t address = top - (i % 2 ? 32 : 16);
+    zx_memory_set_word(&r.memory, address, 123);
+    result = call(&r, SHADOW, zx_number(size), none, 1);
+    assert(result.heap->items[0].number == address);
+    assert(result.heap->items[1].type == ZX_VOID);
+    assert(r.memory.stack == top && !zx_memory_word(&r.memory, address));
+  }
+  assert(r.steps->sites[SHADOW].steps);
 
   for (unsigned i = 0; i < 32; i++) {
     ZxValue input = i & 1 ? name : zx_number(i);

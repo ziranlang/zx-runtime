@@ -180,5 +180,16 @@ ZX_INSTRUCTION(TYPED_ARGUMENT, 102, 3,
    the value; a memory operation with up to three operands. */
 ZX_INSTRUCTION(TYPED_LOAD, 103, 3, R(a[0]) = zx_typed_load(r, a[1], R(a[2]));)
 ZX_INSTRUCTION(TYPED_STORE, 104, 3, zx_typed_store(r, a[0], R(a[1]), R(a[2]));)
-ZX_INSTRUCTION(TYPED_MEMORY, 105, 5,
-               R(a[0]) = zx_typed_memory(r, a[1], R(a[2]), R(a[3]), R(a[4]));)
+/* C frame operations use only the first input. Read it before writing the
+   result because register allocation may reuse its slot. */
+ZX_INSTRUCTION(TYPED_MEMORY, 105, 5, {
+  if (a[1] == ZX_MEMORY_ENTER) {
+    uint32_t bytes = zx_typed_address(R(a[2]));
+    R(a[0]) = zx_typed_value(ZX01_I32, zx_memory_stack_enter(&r->memory, bytes));
+  } else if (a[1] == ZX_MEMORY_LEAVE) {
+    zx_memory_stack_leave(&r->memory, zx_typed_address(R(a[2])));
+    R(a[0]) = zx_void();
+  } else {
+    R(a[0]) = zx_typed_memory(r, a[1], R(a[2]), R(a[3]), R(a[4]));
+  }
+})
