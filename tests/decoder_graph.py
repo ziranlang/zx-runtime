@@ -26,7 +26,7 @@ def main():
     args = parser.parse_args()
     output = args.build_dir.resolve(strict=True)
     body = words(1, 2) + b'm\0\0\0' + words(0, 3, 0, 0, 0, 0, 4, 0, 1, 4, 4, 0)
-    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 54 + 1 + 6 + 4)
+    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 108 + 1 + 6 + 5)
     body += function_record(0, 0, [block([], op(82))])
     for i in range(1, 2048):
         body += function_record(1, 0, [block([], op(37, 4, i + 1), op(82, 0, 0))])
@@ -86,6 +86,20 @@ def main():
                   op(12, 4, 5, 2), op(82, 0, 6)),
             block([], op(1, 4, 1), op(1, 4, 8), op(1, 4, 64),
                   op(80, 0, 1, 3, *(7 + i for i in edge)))])
+    # Move between disjoint live regions through a scope exit. A shared
+    # target parameter is read in the following block. A local one can
+    # instead keep its incoming register if no shared value needs it.
+    for shared in (True, False):
+        for edge in product(range(3), repeat=3):
+            blocks = [block([], op(80, 0, 1, 0)),
+                      block([], op(1, 4, 1), op(1, 4, 8), op(1, 4, 64), op(80, 0, 2, 0)),
+                      block([], op(87, 0, 3, 3, *edge))]
+            if shared:
+                blocks.append(block([4, 4, 4], op(80, 0, 4, 0)))
+            blocks.append(block([] if shared else [4, 4, 4], op(12, 4, 3, 3),
+                                op(12, 4, 6, 4), op(12, 4, 7, 7), op(12, 4, 8, 5),
+                                op(82, 0, 9)))
+            body += function_record(1, 0, blocks)
     # Repeated calls cross the step threshold. Keep the stride and scaled
     # offset live after unsigned wraparound, then read the stored result back.
     body += function_record(1, 0, [block([], op(1, 4, 16), op(65, 4, 8, 0),
@@ -107,6 +121,16 @@ def main():
             body += function_record(1, 0, [block([], *ops),
                 block([], op(65, 0, 9, 0), op(1, 4, 31), op(82, 0, 9)),
                 block([], op(65, 0, 9, 0), op(1, 4, 37), op(82, 0, 10))])
+    # A boxed parameter takes over a previously occupied home at scope exit.
+    # The release of the previous value must not erase the incoming argument.
+    body += function_record(1, 0, [
+        block([], op(80, 0, 1, 0)),
+        block([], op(1, 4, 43), op(27, 1, 0, 0, 0), op(6, 8, 1), op(80, 0, 2, 0)),
+        block([], op(87, 0, 3, 1, 2)),
+        block([8], op(80, 0, 4, 0)),
+        block([], op(7, 1, 3), op(81, 0, 4, 5, 0, 6, 0)),
+        block([], op(1, 4, 43), op(82, 0, 5)),
+        block([], op(1, 4, 0), op(82, 0, 6))])
     # A longer predecessor leaves a text reference in slot one. The next
     # block writes a scalar in slot zero, then releases both but not the
     # scalar-only tail above them.

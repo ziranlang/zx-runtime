@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
     } else {
       zx_load(&r, bytes, (size_t)size);
     }
-    assert(r.program.function_count == 2058 + 54 + 1 + 6 + 4);
+    assert(r.program.function_count == 2058 + 108 + 1 + 6 + 5);
     for (uint32_t i = 1; i < r.program.function_count; i++) {
       if (mode & 1) {
         assert(!r.program.functions[i].decoded);
@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
       /* Forward chain to a dynamic body, a scalar cycle, a cycle with a
        * dynamic escape, and alternating block counts with shared SSA. */
       if (i <= 2048 || i == 2051 || i == 2052 || i == 2056 ||
-          (i >= r.program.function_count - 4 && i < r.program.function_count - 1)) {
+          (i >= r.program.function_count - 5 && i < r.program.function_count - 1)) {
         assert(!f->types);
       } else if (i == 2049 || i == 2050) {
         assert((f->types != NULL) == !(mode & 1));
@@ -79,7 +79,9 @@ int main(int argc, char **argv) {
       }
       /* Shared constants go straight to their persistent registers, even
          when the consuming block precedes its producer in the image. */
-      if (i == 2053 || i == 2055 || i == 2057) {
+      /* Passing all three values in order needs no moves at either end. */
+      if (i == 2053 || i == 2055 || i == 2057 || i == 2058 + 54 + 5 ||
+          i == 2058 + 81 + 5) {
         for (uint32_t pc = 0; pc < f->length; pc++) {
           assert(f->code[pc].op != ZX_OP_MOVE);
         }
@@ -102,9 +104,9 @@ int main(int argc, char **argv) {
       }
       ZxValue result = zx_call(&r, zx_closure(&r, i, NULL, 0), NULL, 0);
       unsigned expected = i == 2056 ? 50 : 43;
-      if (i >= 2058 + 54) {
-        static const unsigned answers[] = {27, 31, 37, 37, 31, 31, 37, 43, 43, 43};
-        expected = answers[i - (2058 + 54)];
+      if (i >= 2058 + 108) {
+        static const unsigned answers[] = {27, 31, 37, 37, 31, 31, 37, 43, 43, 43, 43};
+        expected = answers[i - (2058 + 108)];
         uint32_t top = r.memory.stack;
         for (int repeat = 0; repeat < 16; repeat++) {
           assert(result.type == ZX_NUMBER && result.number == expected);
@@ -115,6 +117,10 @@ int main(int argc, char **argv) {
         unsigned edge = (i - 2058) % 27;
         expected = (4u << (3 * (edge / 9))) + (2u << (3 * (edge / 3 % 3))) +
                    (1u << (3 * (edge % 3)));
+        for (int repeat = 0; repeat < 16; repeat++) {
+          assert(result.type == ZX_NUMBER && result.number == expected);
+          result = zx_call(&r, zx_closure(&r, i, NULL, 0), NULL, 0);
+        }
       }
       assert(result.type == ZX_NUMBER && result.number == expected);
     }

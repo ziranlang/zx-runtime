@@ -33,7 +33,7 @@ typedef struct {
 typedef struct {
   uint32_t start, edges[2], count;
   int seen, signature;
-  uint32_t params, *types, *slots;
+  uint32_t params, first, *types, *slots;
   uint32_t scratch, high, clear;
   int looped;
 } Block01;
@@ -405,7 +405,7 @@ static void define01(Decode01 *d, Result01 v) {
     uint32_t made = ZX_OP_MOVE;
     /* An emitted definition writes its result in operand zero of the last
        instruction. The home is disjoint from every input live here. Block
-       parameters and aliases have no producer and still need a copy. */
+       parameters already arrive in their homes. Aliases may need a copy. */
     if (d->fn->length > d->op_start) {
       const ZxInstruction *last = &d->fn->code[d->fn->length - 1];
       made = last->op;
@@ -751,9 +751,8 @@ static void parameter_type01(Decode01 *d, Block01 *b, unsigned i, uint32_t type)
   b->types[i] = type;
 }
 
-/* Keep the parameter range contiguous for scope cleanup, but choose its
-   order once, from the first forward edge. Preserve existing identities
-   before matching duplicate arguments to the remaining free slots. */
+/* Choose the scratch parameter order once, from the first forward edge.
+   Preserve identities before matching duplicates to remaining free slots. */
 static void layout01(Block01 *b, uint32_t base, const uint32_t *src) {
   uint32_t n = b->params, i = 0;
   while (i < n && (src[i] - base >= n || src[i] - base == i)) {
@@ -762,10 +761,9 @@ static void layout01(Block01 *b, uint32_t base, const uint32_t *src) {
   if (i == n) {
     return;
   }
-  uint32_t *slots = b->slots = alloc(n, 3 * sizeof *slots);
-  /* The middle range holds one transfer in physical order. Valid parameter
-     types are nonzero, so the last range also tracks occupied slots. */
-  uint32_t *types = slots + n + n;
+  uint32_t *slots = b->slots = alloc(n, 2 * sizeof *slots);
+  /* Valid parameter types are nonzero and mark occupied slots. */
+  uint32_t *types = slots + n;
   for (i = 0; i < n; i++) {
     slots[i] = UINT32_MAX;
     if (src[i] - base == i) {
@@ -805,6 +803,23 @@ static void edge01(Decode01 *d, uint32_t *edge) {
     parameter_type01(d, dest, i, value.type);
     edge[2 + i] = value.slot;
   }
+  /* On replay, a local parameter can keep its incoming home when no
+     shared value occupies it in the target. Fix the choice before emitting
+     the first incoming transfer or decoding the target, whichever comes first. */
+  if (d->ends && target > d->block && !dest->seen) {
+    dest->seen = 1;
+    uint32_t words = (d->blocks + 31) / 32, bit = 1u << (target % 32);
+    for (uint32_t i = 0; i < edge[1]; i++) {
+      Value01 *v = &d->values[dest->first + i];
+      uint32_t home = edge[2 + i] - d->first_home;
+      if (!v->saved && home < d->home_count && zx01_scalar(v->result.type) &&
+          !(d->homes[home][target / 32] & bit)) {
+        v->saved = edge[2 + i] + 1;
+        d->homes[home][target / 32] |= bit;
+        d->homes[home][words + target / 32] |= bit;
+      }
+    }
+  }
   if (first && d->block && edge[1] > 1) {
     layout01(dest, d->base, edge + 2);
   }
@@ -823,33 +838,53 @@ static void move01(Decode01 *d, uint32_t to, uint32_t from, uint32_t type) {
   }
 }
 
-/* A mixed parallel copy has no safe linear direction. Write slots whose
-   old value has no readers, following each newly freed source. What remains
-   is a set of disjoint cycles, all of which can reuse one scratch slot. */
-static uint32_t schedule01(Decode01 *d, uint32_t base, uint32_t n, uint32_t *src,
-                           const uint32_t *types, uint32_t temp) {
+/* The parameter destinations can include both temporary slots and shared
+   homes. Index the destinations so a source can find its outstanding writer
+   without scanning the whole edge. Stale indices fail the slot check. */
+static uint32_t writer01(const uint32_t *index, const uint32_t *slots, uint32_t n,
+                         uint32_t limit, uint32_t source) {
+  if (source >= limit) {
+    return n;
+  }
+  uint32_t i = index[source];
+  return i < n && slots[i] == source ? i : n;
+}
+
+/* Write slots whose old value has no readers, following each newly freed
+   source. Remaining cycles can all reuse a single scratch slot. */
+static uint32_t schedule01(Decode01 *d, const Block01 *dest, uint32_t base, uint32_t n,
+                           uint32_t *src, uint32_t temp) {
   Graph01 *graph = d->graph;
-  if (graph->reader_capacity < n) {
-    uint32_t *readers = alloc(n, sizeof *readers);
+  uint32_t limit = base + n;
+  if (graph->reader_capacity < limit) {
+    uint32_t *readers = alloc(limit, 3 * sizeof *readers);
     free(graph->readers);
     graph->readers = readers;
-    graph->reader_capacity = n;
+    graph->reader_capacity = limit;
   } else {
     memset(graph->readers, 0, n * sizeof *graph->readers);
   }
   uint32_t *readers = graph->readers;
+  uint32_t *slots = readers + graph->reader_capacity,
+           *index = slots + graph->reader_capacity;
+  const uint32_t *types = dest->types;
   for (uint32_t i = 0; i < n; i++) {
-    uint32_t k = src[i] - base;
+    uint32_t saved = d->ends ? d->values[dest->first + i].saved : 0;
+    slots[i] = saved ? saved - 1 : base + (dest->slots ? dest->slots[i] : i);
+    index[slots[i]] = i;
+  }
+  for (uint32_t i = 0; i < n; i++) {
+    uint32_t k = writer01(index, slots, n, limit, src[i]);
     if (k < n) {
       readers[k]++;
     }
   }
   for (uint32_t i = 0; i < n; i++) {
     uint32_t k = i;
-    while (!readers[k] && src[k] != base + k) {
-      uint32_t next = src[k] - base;
-      move01(d, base + k, src[k], types[k]);
-      src[k] = base + k;
+    while (!readers[k] && src[k] != slots[k]) {
+      uint32_t next = writer01(index, slots, n, limit, src[k]);
+      move01(d, slots[k], src[k], types[k]);
+      src[k] = slots[k];
       if (next >= n) {
         break;
       }
@@ -859,56 +894,34 @@ static uint32_t schedule01(Decode01 *d, uint32_t base, uint32_t n, uint32_t *src
   }
   uint32_t end = temp;
   for (uint32_t i = 0; i < n; i++) {
-    if (src[i] == base + i) {
+    if (src[i] == slots[i]) {
       continue;
     }
     require01(d->in, temp < UINT32_MAX, "edge register limit");
     end = temp + 1;
     move01(d, temp, src[i], types[i]);
-    for (uint32_t k = src[i] - base; k != i;) {
-      uint32_t next = src[k] - base;
-      move01(d, base + k, src[k], types[k]);
-      src[k] = base + k;
+    for (uint32_t k = writer01(index, slots, n, limit, src[i]); k != i;) {
+      uint32_t next = writer01(index, slots, n, limit, src[k]);
+      move01(d, slots[k], src[k], types[k]);
+      src[k] = slots[k];
       k = next;
     }
-    move01(d, base + i, temp, types[i]);
+    move01(d, slots[i], temp, types[i]);
   }
   return end;
 }
 
-/* All non-entry blocks reuse the same temporary slots. Shifts and disjoint
-   transfers can be emitted directly in one of the two linear orders. */
+/* Deliver block arguments directly to their final slots. A shared parameter
+   already in its home requires no copy on either side of the edge. */
 static void transfer01(Decode01 *d, uint32_t *edge) {
-  uint32_t n = edge[1], *src = edge + 2;
-  uint32_t base = d->block || d->ends ? d->base : d->reg;
-  Block01 *dest = &d->cfg[edge[0]];
-  const uint32_t *types = dest->types;
-  if (dest->slots) {
-    uint32_t *ordered = dest->slots + n;
-    for (uint32_t i = 0; i < n; i++) {
-      ordered[dest->slots[i]] = src[i];
-    }
-    src = ordered;
-    types = ordered + n;
+  uint32_t n = edge[1];
+  if (!n) {
+    return;
   }
+  uint32_t base = d->block || d->ends ? d->base : d->reg;
   require01(d->in, n <= UINT32_MAX - base, "edge register limit");
   uint32_t temp = d->reg > base + n ? d->reg : base + n;
-  uint32_t forward = 0, backward = 0;
-  for (uint32_t i = 0; i < n; ++i) {
-    uint32_t k = src[i] - base;
-    if (k < n && src[k] != src[i]) {
-      forward += k < i;
-      backward += k > i;
-    }
-  }
-  if (forward && backward) {
-    temp = schedule01(d, base, n, src, types, temp);
-  } else {
-    for (uint32_t i = 0; i < n; i++) {
-      uint32_t k = forward ? n - 1 - i : i;
-      move01(d, base + k, src[k], types[k]);
-    }
-  }
+  temp = schedule01(d, &d->cfg[edge[0]], base, n, edge + 2, temp);
   if (temp > d->fn->registers) {
     d->fn->registers = temp;
   }
@@ -1513,6 +1526,7 @@ static void blocks01(Decode01 *d) {
     d->reg = base;
     /* Parameters and reg01 initialize each lifetime before the slot can
        be reused. No other entry in the scratch suffix is read. */
+    d->cfg[d->block].first = d->count;
     d->cfg[d->block].start = fn->length;
     d->cfg[d->block].scratch = base;
     d->cfg[d->block].clear = 0;
@@ -1537,6 +1551,9 @@ static void blocks01(Decode01 *d) {
         uint32_t slot = base + (slots ? slots[i] : i);
         if (d->ends) {
           d->ends[slot] = d->position;
+          if (d->values[d->count].saved) {
+            slot = d->values[d->count].saved - 1;
+          }
         }
         define01(d, (Result01){.type = type, .slot = slot});
         continue;
@@ -1696,8 +1713,12 @@ static void homes01(Decode01 *d, uint32_t *work) {
     for (uint32_t k = 0; k < words; k++) {
       homes[home][k] |= live[k];
     }
-    /* The second half has the blocks that the value enters. */
-    live[v->block / 32] &= ~(1u << (v->block % 32));
+    /* The second half has the blocks that the value enters. A parameter
+       arrives in its home before the incoming scope exit clears dead homes. */
+    Block01 *block = &d->cfg[v->block];
+    if (i - block->first >= block->params) {
+      live[v->block / 32] &= ~(1u << (v->block % 32));
+    }
     for (uint32_t k = 0; k < words; k++) {
       homes[home][words + k] |= live[k];
     }
@@ -1756,6 +1777,7 @@ static void body01(Decode01 *d) {
     d->used = 0;
     for (uint32_t i = 0; i < d->blocks; ++i) {
       d->cfg[i].count = 0;
+      d->cfg[i].seen = 0;
     }
     fn->length = d->environment = 0;
     fn->locals = fn->arity;
