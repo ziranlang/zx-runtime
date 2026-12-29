@@ -1,4 +1,5 @@
 #include "zx/heap.h"
+#include "zx/memory.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,6 +55,29 @@ static void check_nested(void) {
     assert(!strcmp(message, "frame:0: outer"));
     free(message);
   }
+}
+
+/* Reference flags describe the page containing the marker's first byte.
+   A small range can start on a clean page and end on a dirty one. */
+static void check_memory_pages(void) {
+  ZxRuntime r = {0};
+  ZxMemory *m = &r.memory;
+  uint32_t page = ZX_MEMORY_PAGE;
+  assert(zx_memory_alloc(m, 4 * page));
+  zx_memory_store_value(m, page + 1, zx_number(19));
+  zx_memory_set_word(m, 25, zx_memory_marker(25));
+  assert(!zx_memory_range_has_refs(m, 24, 48));
+  assert(zx_memory_range_has_refs(m, page - 8, page + 8));
+  zx_memory_copy(m, 3 * page - 10, page - 8, 16);
+  assert(zx_memory_load_value(m, 3 * page - 1).number == 19);
+  assert(m->ref_count == 2);
+  zx_memory_drop_refs(m, 24, 48);
+  assert(m->ref_count == 2);
+  zx_memory_drop_refs(m, page - 8, page + 8);
+  assert(m->ref_count == 1 && zx_memory_load_value(m, page + 1).number == 0);
+  zx_memory_drop_refs(m, 3 * page - 2, 3 * page + 8);
+  assert(!m->ref_count);
+  zx_dispose(&r);
 }
 
 /* Reuse a stack region with different argument and local counts. Only the
@@ -195,6 +219,7 @@ static void check_handled_calls(ZxRuntime *r) {
 }
 
 int main(void) {
+  check_memory_pages();
   check_frame_reuse();
   puts("PASS untyped frame reuse and collector roots");
   static const ZxFrontend hooks = {.call = call,

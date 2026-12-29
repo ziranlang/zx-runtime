@@ -304,14 +304,14 @@ static int zx_memory_has_refs(const ZxMemory *m, uint32_t first, uint32_t end) {
 /* A reference can only exist where its marker survived in the block itself,
    so small ranges scan the block exactly, one byte at a time: markers live
    at arbitrary byte addresses and a word-grained scan misses unaligned
-   references. The dirty-page filter stays for large ranges, where it can
-   only over-approximate. */
+   references. Check the page flags first, since most small C buffers never
+   share a page with a dynamic value. */
 static int zx_memory_range_has_refs(const ZxMemory *m, uint32_t first, uint32_t end) {
-  if (!m->ref_count || first >= end) {
+  if (!zx_memory_has_refs(m, first, end)) {
     return 0;
   }
   if (end - first > ZX_MEMORY_PAGE) {
-    return zx_memory_has_refs(m, first, end);
+    return 1;
   }
   /* Words straddling the end of linear memory cannot hold markers: storing
      one would already have written past the array. */
@@ -388,13 +388,11 @@ static void zx_memory_rebuild(ZxMemory *m, uint32_t first, uint32_t end,
 }
 
 static void zx_memory_drop_refs(ZxMemory *m, uint32_t first, uint32_t end) {
-  if (!m->ref_count || first >= end) {
+  if (!zx_memory_has_refs(m, first, end)) {
     return;
   }
   if (end - first > ZX_MEMORY_PAGE) {
-    if (zx_memory_has_refs(m, first, end)) {
-      zx_memory_rebuild(m, first, end, NULL);
-    }
+    zx_memory_rebuild(m, first, end, NULL);
     return;
   }
   /* Small blocks carry their own proof: a reference survives only where its
