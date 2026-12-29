@@ -23,8 +23,8 @@
 #ifdef __linux__
 #include <sys/auxv.h>
 #include <sys/resource.h>
-#include <unistd.h>
 #endif
+#include <unistd.h>
 #endif
 
 /* Stacks grow by touched pages; huge pages would fill them at once. */
@@ -555,6 +555,61 @@ int zx_memory_reserve(ZxMemory *m) {
 /* Fresh pages read as zero. */
 int zx_memory_commit(ZxMemory *m, uint32_t size) {
   return zx_memory_reserve(m) && span_commit(m->base, m->size, size);
+}
+
+/* Keep both header words mapped. In a free block the high bits of the
+   class word count discarded bytes ending at the last page boundary.
+   Allocation resets this word, so a second trim only releases new pages. */
+int zx_memory_trim(ZxMemory *m, uint32_t pad) {
+#ifdef _WIN32
+  SYSTEM_INFO info;
+  GetSystemInfo(&info);
+  uint32_t page = info.dwPageSize;
+#else
+  long size = sysconf(_SC_PAGESIZE);
+  if (size <= 0 || size > UINT32_MAX) {
+    return 0;
+  }
+  uint32_t page = (uint32_t)size;
+#endif
+  if (page < 32 || (page & (page - 1))) {
+    return 0;
+  }
+  int released = 0;
+  for (uint32_t c = zx_memory_class(page); c < 32; c++) {
+    uint32_t capacity = UINT32_C(1) << c;
+    uint32_t remaining = m->top / capacity;
+    for (uint32_t at = m->bins[c]; at; at = zx_memory_word(m, at - 4)) {
+      zx_memory_check(m, at, capacity);
+      uint32_t header = zx_memory_word(m, at - 8);
+      if (!remaining-- || (header & 31) != c) {
+        zx_memory_trap(m);
+      }
+      uint32_t end = at + capacity;
+      uint64_t first = at;
+      if (end == m->top) {
+        first += pad;
+      }
+      first = (first + page - 1) & ~(uint64_t)(page - 1);
+      end -= end % page;
+      uint32_t discarded = header & ~31u;
+      if (first + discarded >= end) {
+        continue;
+      }
+      size_t bytes = end - first - discarded;
+#ifdef _WIN32
+      if (!VirtualAlloc(m->base + first, bytes, MEM_RESET, PAGE_READWRITE)) {
+#else
+      if (madvise(m->base + first, bytes, MADV_DONTNEED) != 0) {
+#endif
+        continue;
+      }
+      zx_memory_set_word(m, at - 8, c | (uint32_t)(end - first));
+      released = 1;
+    }
+  }
+
+  return released;
 }
 
 void zx_memory_release(ZxMemory *m) {

@@ -48,6 +48,7 @@ _Noreturn void zx_memory_stack_error(ZxMemory *);
 int zx_memory_reserve(ZxMemory *);
 int zx_memory_commit(ZxMemory *, uint32_t size);
 void zx_memory_release(ZxMemory *);
+int zx_memory_trim(ZxMemory *, uint32_t pad);
 #endif
 
 /* The interpreter and the bulk operations check their ranges on every host. */
@@ -515,6 +516,13 @@ static inline uint32_t zx_memory_operation(ZxMemory *m, uint32_t op, uint32_t a,
   case ZX_MEMORY_LEAVE:
     zx_memory_stack_leave(m, a);
     return 0;
+  case ZX_MEMORY_TRIM:
+#ifdef ZX_MEMORY_GUARDED
+    return zx_memory_trim(m, a);
+#else
+    /* The backing allocation cannot be decommitted in parts. */
+    return 0;
+#endif
   case ZX_MEMORY_LENGTH:
     return zx_memory_length(m, a);
   default:
