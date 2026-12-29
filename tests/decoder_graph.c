@@ -1,5 +1,6 @@
 /* Exercise propagation without executing recursive cycles or a deep call stack. */
 #include "zx/image.h"
+#include "zx/opcodes.h"
 #include "zx/runtime.h"
 #include "zx/heap.h"
 #include <assert.h>
@@ -50,7 +51,8 @@ int main(int argc, char **argv) {
         zx_steps_replace(&r, i, zx_interpret);
         assert(r.program.functions[i].body && !r.program.functions[i].decoded);
         zx_ready_function(&r, i);
-        assert(r.program.functions[i].decoded && r.program.functions[i].native == zx_interpret);
+        assert(r.program.functions[i].decoded &&
+               r.program.functions[i].native == zx_interpret);
       }
       const ZxFunction *f = &r.program.functions[i];
       /* Forward chain to a dynamic body, a scalar cycle, a cycle with a
@@ -61,6 +63,13 @@ int main(int argc, char **argv) {
         assert((f->types != NULL) == !(mode & 1));
       } else {
         assert(f->types);
+      }
+      /* Shared constants go straight to their persistent registers, even
+         when the consuming block precedes its producer in the image. */
+      if (i == 2053 || i == 2055 || i == 2057) {
+        for (uint32_t pc = 0; pc < f->length; pc++) {
+          assert(f->code[pc].op != ZX_OP_MOVE);
+        }
       }
       if (i >= 2056 && i < 2058 + 54) {
         assert(f->registers <= 8);

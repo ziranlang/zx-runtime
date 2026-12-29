@@ -1,7 +1,7 @@
 # Changelog
 
 ## [Unreleased]
-- Process consecutive word loads and trailing register moves together. Skip temporary address writes for fixed-offset word loads when the address has no later readers.
+- Write shared results directly to their registers. Process consecutive word loads and trailing register moves together. Skip temporary address writes for fixed-offset word loads when the address has no later readers.
 - Load text literals in blocks and skip copying the text table for images without binary literals.
 - Search integer arrays and reverse numeric arrays in vector blocks on Linux x86-64 and ARM NEON. Search floating-point arrays with AVX on Linux x86-64.
 - Preserve large flattened array indices on 32-bit hosts and identify DataView spans explicitly.

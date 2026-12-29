@@ -386,9 +386,17 @@ static void define01(Decode01 *d, Value01 v) {
     v.last = d->values[d->count].last;
     v.uses = d->values[d->count].uses;
     if (d->dom && v.saved) {
-      uint32_t made =
-          d->fn->length > d->op_start ? d->fn->code[d->fn->length - 1].op : ZX_OP_MOVE;
-      move01(d, v.saved - 1, v.slot, v.type);
+      uint32_t made = ZX_OP_MOVE;
+      /* An emitted definition writes its result in operand zero of the last
+         instruction. The home is disjoint from every input live here. Block
+         parameters and aliases have no producer and still need a copy. */
+      if (d->fn->length > d->op_start) {
+        const ZxInstruction *last = &d->fn->code[d->fn->length - 1];
+        made = last->op;
+        d->operands->words[d->used - last->count] = v.saved - 1;
+      } else {
+        move01(d, v.saved - 1, v.slot, v.type);
+      }
       if (!zx01_scalar(v.type) && !constant01(made)) {
         uint32_t home = v.saved - 1 - d->first_home;
         d->homes[home][2 * ((d->blocks + 31) / 32)] = 1;
@@ -503,7 +511,7 @@ static Value01 input01(Decode01 *d, uint32_t i, uint32_t type) {
   }
   if (d->ends && v.saved) {
     /* Use the stable home even within the defining block so its temporary
-       can die immediately after the copy in define01. */
+       can die immediately after define01. */
     v.slot = v.saved - 1;
   }
   require01(d->in, v.type == type, "wrong operand type");
