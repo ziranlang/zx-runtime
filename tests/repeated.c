@@ -42,6 +42,7 @@ enum {
   SCATTERED,
   FORWARD,
   TRANSFER,
+  MOVE_TARGET,
   FUNCTIONS
 };
 
@@ -205,12 +206,9 @@ static ZxInstruction copy_bytes[] = {
 
 /* Reuse the size register for each result, including the void release. */
 static ZxInstruction shadow[] = {
-    I(ZX_OP_ARGUMENT, 0, 0),
-    I(ZX_OP_TYPED_MEMORY, 0, ZX_MEMORY_ENTER, 0, 0, 0),
-    I(ZX_OP_ARGUMENT, 1, 0),
-    I(ZX_OP_TYPED_MEMORY, 1, ZX_MEMORY_LEAVE, 1, 1, 1),
-    I(ZX_OP_ARRAY, 2, 0, 1),
-    I(ZX_OP_RETURN, 2),
+    I(ZX_OP_ARGUMENT, 0, 0), I(ZX_OP_TYPED_MEMORY, 0, ZX_MEMORY_ENTER, 0, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 0), I(ZX_OP_TYPED_MEMORY, 1, ZX_MEMORY_LEAVE, 1, 1, 1),
+    I(ZX_OP_ARRAY, 2, 0, 1), I(ZX_OP_RETURN, 2),
 };
 
 /* Both calls read the same source twice. The first callee overwrites an
@@ -237,11 +235,31 @@ static ZxInstruction scattered[] = {
 /* Both moves read slots the range then releases. A branch directly to
    the final clear must skip the preceding move. */
 static ZxInstruction transfer[] = {
-    I(ZX_OP_ARGUMENT, 0, 0), I(ZX_OP_ARGUMENT, 1, 1), I(ZX_OP_MOVE, 2, 0),
-    I(ZX_OP_MOVE, 3, 1),     I(ZX_OP_CLEAR, 0, 2),    I(ZX_OP_MOVE, 4, 2),
-    I(ZX_OP_CLEAR, 2, 1),    I(ZX_OP_BRANCH, 3, 9),   I(ZX_OP_MOVE, 5, 4),
-    I(ZX_OP_CLEAR, 4, 1),    I(ZX_OP_ARRAY, 6, 0, 1, 2, 3, 4, 5),
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_MOVE, 2, 0),
+    I(ZX_OP_MOVE, 3, 1),
+    I(ZX_OP_CLEAR, 0, 2),
+    I(ZX_OP_MOVE, 4, 2),
+    I(ZX_OP_CLEAR, 2, 1),
+    I(ZX_OP_BRANCH, 3, 9),
+    I(ZX_OP_MOVE, 5, 4),
+    I(ZX_OP_CLEAR, 4, 1),
+    I(ZX_OP_ARRAY, 6, 0, 1, 2, 3, 4, 5),
     I(ZX_OP_RETURN, 6),
+};
+
+/* The first jump is also a branch target. The later pairs must preserve
+   their register dependencies and skip the intervening writes. */
+static ZxInstruction move_target[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),     I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_NUMBER, 2, 0, TWO),  I(ZX_OP_BRANCH, 1, 5),
+    I(ZX_OP_MOVE, 2, 0),         I(ZX_OP_JUMP, 7),
+    I(ZX_OP_NUMBER, 2, 0, NINE), I(ZX_OP_MOVE, 3, 2),
+    I(ZX_OP_MOVE, 4, 3),         I(ZX_OP_JUMP, 11),
+    I(ZX_OP_NUMBER, 4, 0, NINE), I(ZX_OP_MOVE, 5, 4),
+    I(ZX_OP_JUMP, 14),           I(ZX_OP_NUMBER, 5, 0, NINE),
+    I(ZX_OP_RETURN, 5),
 };
 
 /* Both sides enter jump chains. The failing path must still record the
@@ -346,6 +364,7 @@ int main(void) {
       [SCATTERED] = FUNCTION(scattered, 3, any),
       [FORWARD] = FUNCTION(forward, 2, any),
       [TRANSFER] = FUNCTION(transfer, 2, any),
+      [MOVE_TARGET] = FUNCTION(move_target, 2, any),
   };
   ZxRuntime r = {0};
   ZxValue name = zx_string(&r, u"main", 4);
@@ -456,6 +475,12 @@ int main(void) {
     assert(slots[3].type == ZX_BOOLEAN && slots[3].number == (i & 1));
     assert(i & 1 ? slots[5].heap == name.heap : slots[5].type == ZX_VOID);
   }
+  for (unsigned i = 0; i < 32; i++) {
+    result = call(&r, MOVE_TARGET, name, zx_boolean(i & 1), 2);
+    assert(i & 1 ? result.heap == name.heap
+                 : result.type == ZX_NUMBER && result.number == 2);
+  }
+  assert(r.steps->sites[MOVE_TARGET].steps);
   assert(r.steps->sites[TRANSFER].steps);
 
   for (unsigned i = 0; i < 36; i++) {
@@ -529,16 +554,20 @@ int main(void) {
   name = zx_string(&check, u"main", 4);
   ZxFunction load = FUNCTION(wrapped_load, 1, number);
   ZxModule empty = {0};
-  check.program = (ZxProgram){.strings = &name, .string_count = 1,
-                              .modules = &empty, .module_count = 1,
-                              .functions = &load, .function_count = 1};
+  check.program = (ZxProgram){.strings = &name,
+                              .string_count = 1,
+                              .modules = &empty,
+                              .module_count = 1,
+                              .functions = &load,
+                              .function_count = 1};
   base = zx_memory_alloc(&check.memory, 8);
   for (unsigned i = 0; i < 32; i++) {
     call(&check, 0, zx_number(base + 1), none, 1);
   }
   assert(check.steps->sites[0].tidied);
   ZxValue invalid = zx_number(0);
-  assert(!zx_protected_call(&check, zx_direct_closure(&check, 0), &invalid, 1, &result));
+  assert(
+      !zx_protected_call(&check, zx_direct_closure(&check, 0), &invalid, 1, &result));
   assert(check.trapped);
   failed_at(&check, result, "main:83:");
   check.program = (ZxProgram){0};

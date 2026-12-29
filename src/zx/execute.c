@@ -118,6 +118,8 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_LOOP)                                                                         \
   X(STEP_REPEAT)                                                                       \
   X(STEP_JUMP)                                                                         \
+  X(STEP_MOVE_JUMP)                                                                    \
+  X(STEP_MOVE2_JUMP)                                                                   \
   ZX_TURN_STEP(X)                                                                      \
   X(STEP_TEST_GLOBAL)                                                                  \
   X(STEP_BRANCH)                                                                       \
@@ -532,6 +534,17 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     if (n != 1 || a[0] >= f->length) {
       return 0;
     }
+    /* A branch into the jump itself must skip the moves. The writer barrier
+       excludes that case. Keep loop edges separate for trace accounting. */
+    if (a[0] > pc) {
+      ZxStep *last = zx_step_last(w);
+      if (last && (last->op == STEP_MOVE || last->op == STEP_MOVE2)) {
+        last->op = last->op == STEP_MOVE ? STEP_MOVE_JUMP : STEP_MOVE2_JUMP;
+        last->words[0] = a[0];
+        zx_step_seen(w, last);
+        return 1;
+      }
+    }
     /* Targets stay instruction indices until every step has a position. */
     zx_step_seen(w,
                  zx_step_add(w, a[0] < pc ? STEP_REPEAT : STEP_JUMP, 0, a[0], pc, 0));
@@ -728,7 +741,10 @@ static int zx_step_guarded_global(const ZxSteps *plan) {
     return 0;
   }
   uint32_t i = test->c;
-  if (steps[i].op == STEP_MOVE && steps[i].b == value) {
+  if (steps[i].op == STEP_MOVE_JUMP && steps[i].b == value && steps[i].words[0] > i) {
+    value = steps[i].a;
+    i = steps[i].words[0];
+  } else if (steps[i].op == STEP_MOVE && steps[i].b == value) {
     value = steps[i++].a;
   }
   if (i < plan->count && steps[i].op == STEP_JUMP && steps[i].a > i) {
@@ -812,6 +828,8 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
     ZxStep *s = &plan->steps[i];
     if (s->op == STEP_JUMP || s->op == STEP_REPEAT) {
       s->a = zx_step_forward(plan, i, at[s->b]);
+    } else if (s->op == STEP_MOVE_JUMP || s->op == STEP_MOVE2_JUMP) {
+      s->words[0] = zx_step_forward(plan, i, at[s->words[0]]);
     } else if (s->op == STEP_BRANCH || s->op == STEP_TEST_GLOBAL ||
                s->op == STEP_TEST_SAME ||
                (s->op >= STEP_TEST_0 && s->op <= STEP_TEST_9_K)) {
@@ -1535,6 +1553,15 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     s = plan->steps + s->a;
     continue;
 #endif
+    ZX_STEP_CASE(STEP_MOVE_JUMP)
+    ZX_STEP_CASE(STEP_MOVE2_JUMP)
+    regs[s->a] = regs[s->b];
+    if (s->op == STEP_MOVE2_JUMP) {
+      regs[s->c] = regs[s->d];
+    }
+    SEEN()
+    s = plan->steps + s->words[0];
+    goto transfer;
     ZX_STEP_CASE(STEP_JUMP)
   transfer_jump:
     SEEN()
@@ -1808,10 +1835,9 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     ZX_STEP_CASE(STEP_MEMORY) {
       SEEN()
       zx_heap_safepoint(r);
-      uint32_t value = zx_memory_operation(&r->memory, s->words[0],
-                                           zx_typed_address(regs[s->b]),
-                                           zx_typed_address(regs[s->c]),
-                                           zx_typed_address(regs[s->d]));
+      uint32_t value = zx_memory_operation(
+          &r->memory, s->words[0], zx_typed_address(regs[s->b]),
+          zx_typed_address(regs[s->c]), zx_typed_address(regs[s->d]));
       regs[s->a] = s->words[1] ? zx_typed_value(ZX01_I32, value) : zx_void();
       NEXT()
     }
