@@ -132,7 +132,10 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_ELEMENT)                                                                      \
   X(STEP_ARITHMETIC)                                                                   \
   X(STEP_NUMERIC)                                                                      \
+  X(STEP_STACK_ENTER)                                                                  \
+  X(STEP_STACK_LEAVE)                                                                  \
   X(STEP_WHOLE)                                                                        \
+  X(STEP_SCALE_ADD)                                                                    \
   X(STEP_LOAD_U8)                                                                      \
   X(STEP_LOAD_OFFSET_WORD)                                                             \
   X(STEP_LOAD_WORD)                                                                    \
@@ -297,6 +300,19 @@ static ZxStep *zx_step_last(const ZxStepWriter *w) {
 static ZxStep *zx_step_scalar(ZxStepWriter *w, uint32_t op, uint32_t dest, uint32_t x,
                               uint32_t y, int commutes) {
   ZxStep *last = zx_step_last(w);
+  /* Array indexing often leaves the scaled offset live after the addition.
+     Keep all three writes. An exact word frees half the constant for the
+     final destination, without enlarging every step. */
+  if (op == STEP_I32_ADD && last && last->op == STEP_I32_MUL_K &&
+      (last->a == x || last->a == y) && last->number > 0 &&
+      last->number <= UINT32_MAX && (uint32_t)last->number == last->number) {
+    uint32_t stride = (uint32_t)last->number;
+    last->op = STEP_SCALE_ADD;
+    last->c = last->a == x ? y : x;
+    last->words[0] = stride;
+    last->words[1] = dest;
+    return last;
+  }
   if (last && last->op == STEP_NUMBER) {
     if (commutes && last->a == x && x != y) {
       uint32_t swap = x;
@@ -558,6 +574,16 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     }
     if (a[1] == ZX01_F64 && (op = zx_f64_step(a[2]))) {
       zx_step_scalar(w, op, a[0], a[3], a[4], a[2] == ZX01_ADD || a[2] == ZX01_MUL);
+      return 1;
+    }
+    break;
+  case ZX_OP_TYPED_MEMORY:
+    if (n != 5 || a[0] >= f->registers || !zx_step_registers(f, a, 2, 5)) {
+      return 0;
+    }
+    if (a[1] == ZX_MEMORY_ENTER || a[1] == ZX_MEMORY_LEAVE) {
+      op = a[1] == ZX_MEMORY_ENTER ? STEP_STACK_ENTER : STEP_STACK_LEAVE;
+      zx_step_seen(w, zx_step_add(w, op, a[0], a[2], 0, 0));
       return 1;
     }
     break;
@@ -1240,8 +1266,11 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     SEEN()
     NEXT()
     ZX_STEP_CASE(STEP_NUMBER)
-    NUMBER(s->a, s->number);
-    NEXT()
+    do {
+      NUMBER(s->a, s->number);
+      ++s;
+    } while (s->op == STEP_NUMBER);
+    continue;
 #if defined(__ANDROID__) && defined(__ARM_NEON)
     ZX_STEP_CASE(STEP_MOVE2)
     ZX_STEP_CASE(STEP_MOVE3)
@@ -1594,6 +1623,25 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       } else {
         regs[s->a] = zx_typed_convert(s->b, ZX01_F64, ZX01_I32, *value);
       }
+      NEXT()
+    }
+    ZX_STEP_CASE(STEP_STACK_ENTER)
+    SEEN()
+    zx_heap_safepoint(r);
+    NUMBER(s->a, zx_memory_stack_enter(&r->memory, zx_typed_address(regs[s->b])));
+    NEXT()
+    ZX_STEP_CASE(STEP_STACK_LEAVE)
+    SEEN()
+    zx_heap_safepoint(r);
+    zx_memory_stack_leave(&r->memory, zx_typed_address(regs[s->b]));
+    regs[s->a] = zx_void();
+    NEXT()
+    ZX_STEP_CASE(STEP_SCALE_ADD) {
+      uint32_t offset = (uint32_t)regs[s->b].number * s->words[0];
+      NUMBER(s->d, s->words[0]);
+      NUMBER(s->a, offset);
+      /* The base may alias either preceding destination. */
+      NUMBER(s->words[1], offset + (uint32_t)regs[s->c].number);
       NEXT()
     }
     ZX_STEP_CASE(STEP_LOAD_U8) {

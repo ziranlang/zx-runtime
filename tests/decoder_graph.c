@@ -41,7 +41,7 @@ int main(int argc, char **argv) {
     } else {
       zx_load(&r, bytes, (size_t)size);
     }
-    assert(r.program.function_count == 2058 + 27);
+    assert(r.program.function_count == 2058 + 27 + 1);
     for (uint32_t i = 1; i < r.program.function_count; i++) {
       if (mode & 1) {
         assert(!r.program.functions[i].decoded);
@@ -57,7 +57,7 @@ int main(int argc, char **argv) {
       } else {
         assert(f->types);
       }
-      if (i >= 2056) {
+      if (i >= 2056 && i < 2058 + 27) {
         assert(f->registers <= 8);
       }
     }
@@ -65,7 +65,15 @@ int main(int argc, char **argv) {
     for (uint32_t i = 2053; i < r.program.function_count; i++) {
       ZxValue result = zx_call(&r, zx_closure(&r, i, NULL, 0), NULL, 0);
       unsigned expected = i == 2056 ? 50 : 43;
-      if (i >= 2058) {
+      if (i == 2058 + 27) {
+        expected = 27;
+        uint32_t top = r.memory.stack;
+        for (int repeat = 0; repeat < 16; repeat++) {
+          assert(result.type == ZX_NUMBER && result.number == expected);
+          result = zx_call(&r, zx_closure(&r, i, NULL, 0), NULL, 0);
+          assert(r.memory.stack == top);
+        }
+      } else if (i >= 2058) {
         unsigned edge = i - 2058;
         expected = (4u << (3 * (edge / 9))) + (2u << (3 * (edge / 3 % 3))) +
                    (1u << (3 * (edge % 3)));

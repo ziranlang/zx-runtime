@@ -26,7 +26,7 @@ def main():
     args = parser.parse_args()
     output = args.build_dir.resolve(strict=True)
     body = words(1, 2) + b'm\0\0\0' + words(0, 2, 0, 0, 0, 0, 4, 0)
-    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 27)
+    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 27 + 1)
     body += function_record(0, 0, [block([], op(82))])
     for i in range(1, 2048):
         body += function_record(1, 0, [block([], op(37, 4, i + 1), op(82, 0, 0))])
@@ -77,6 +77,12 @@ def main():
             block([], op(1, 4, 1), op(1, 4, 8), op(1, 4, 64), op(80, 0, 2, 3, *edge)),
             block([4, 4, 4], op(12, 4, 3, 3), op(12, 4, 6, 4), op(12, 4, 7, 7),
                   op(12, 4, 8, 5), op(82, 0, 9))])
+    # Repeated calls cross the step threshold. Keep the stride and scaled
+    # offset live after unsigned wraparound, then read the stored result back.
+    body += function_record(1, 0, [block([], op(1, 4, 16), op(65, 4, 8, 0),
+        op(1, 4, 51), op(1, 4, 0xfffffffe), op(1, 4, 8), op(14, 4, 3, 4),
+        op(12, 4, 2, 5), op(12, 4, 6, 4), op(12, 4, 7, 5), op(48, 0, 2, 1, 8),
+        op(47, 4, 4, 1), op(65, 0, 9, 0), op(82, 0, 9))])
     body += words(0, 0, 0xffffffff, 0xffffffff, 0)
     image = output / 'decoder-graph.zx'
     image.write_bytes(envelope(1, body))
