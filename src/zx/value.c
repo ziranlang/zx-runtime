@@ -2944,6 +2944,40 @@ static ZxValue protected_pair(ZxRuntime *r, ZxValue fn, const ZxValue *args, siz
 }
 
 static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
+  if (id == ZX_BUILTIN_C_STREAM) {
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_C_STREAM);
+    if (n != 2 || args[0].type != ZX_NUMBER || args[1].type != ZX_NUMBER) {
+      zx_error("C standard streams require a stream and byte");
+    }
+    double stream = args[0].number, value = args[1].number;
+    if (stream == 0) {
+      /* The guest's stream keeps its own end-of-file state. Read again after
+         an earlier end, which a terminal or a page can follow with more. */
+      clearerr(stdin);
+      return zx_number(getchar());
+    }
+    if (stream != 1 && stream != 2 && stream != 3) {
+      zx_error("invalid C standard stream");
+    }
+    FILE *file = stream == 1 ? stdout : stderr;
+    if (value == -1) {
+      return zx_number(stream == 1 && r->write ? 0 : fflush(file));
+    }
+    if (!(value >= 0 && value <= 255 && value == floor(value))) {
+      zx_error("invalid C stream byte");
+    }
+    unsigned char byte = (unsigned char)value;
+    if (stream == 1 && r->write) {
+      r->write(r->host, (const char *)&byte, 1);
+      return zx_number(byte);
+    }
+#ifdef __ANDROID__
+    if (stream > 1) {
+      zx_log_bytes((int)stream, (const char *)&byte, 1);
+    }
+#endif
+    return zx_number(fputc(byte, file));
+  }
   if (id == ZX_BUILTIN_FROM_CHAR_CODE && n == 1 && args[0].type == ZX_NUMBER &&
       args[0].number >= 0 && args[0].number <= UINT16_MAX) {
     ZX_ONLY_BUILTIN(ZX_BUILTIN_FROM_CHAR_CODE);
@@ -3590,40 +3624,6 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     clock_t ticks = clock();
     return zx_number(
         ticks == (clock_t)-1 ? -1 : floor((double)ticks * 1e6 / CLOCKS_PER_SEC));
-  }
-  if (id == ZX_BUILTIN_C_STREAM) {
-    ZX_ONLY_BUILTIN(ZX_BUILTIN_C_STREAM);
-    if (n != 2 || args[0].type != ZX_NUMBER || args[1].type != ZX_NUMBER) {
-      zx_error("C standard streams require a stream and byte");
-    }
-    double stream = args[0].number, value = args[1].number;
-    if (stream == 0) {
-      /* The guest's stream keeps its own end-of-file state. Read again after
-         an earlier end, which a terminal or a page can follow with more. */
-      clearerr(stdin);
-      return zx_number(getchar());
-    }
-    if (stream != 1 && stream != 2 && stream != 3) {
-      zx_error("invalid C standard stream");
-    }
-    FILE *file = stream == 1 ? stdout : stderr;
-    if (value == -1) {
-      return zx_number(stream == 1 && r->write ? 0 : fflush(file));
-    }
-    if (!(value >= 0 && value <= 255 && value == floor(value))) {
-      zx_error("invalid C stream byte");
-    }
-    unsigned char byte = (unsigned char)value;
-    if (stream == 1 && r->write) {
-      r->write(r->host, (const char *)&byte, 1);
-      return zx_number(byte);
-    }
-#ifdef __ANDROID__
-    if (stream > 1) {
-      zx_log_bytes((int)stream, (const char *)&byte, 1);
-    }
-#endif
-    return zx_number(fputc(byte, file));
   }
   if (id == ZX_BUILTIN_PRINT) {
     ZX_ONLY_BUILTIN(ZX_BUILTIN_PRINT);

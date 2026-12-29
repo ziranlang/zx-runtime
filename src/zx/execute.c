@@ -669,6 +669,18 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     if (n != 5 || a[0] >= f->registers || !zx_step_registers(f, a, 3, 5)) {
       return 0;
     }
+    if (a[1] == ZX01_NEG) {
+      ZxStep *literal = zx_step_last(w);
+      if (literal && literal->op == STEP_NUMBER && literal->a == a[3] &&
+          literal->number >= 0 && literal->number <= UINT32_MAX) {
+        uint32_t bits = (uint32_t)literal->number;
+        if (a[0] != a[3]) {
+          literal = zx_step_add(w, STEP_NUMBER, a[0], 0, 0, 0);
+        }
+        literal->number = 0u - bits;
+        return 1;
+      }
+    }
     if (a[1] == ZX01_COMPARE && a[2] < 10) {
       zx_step_scalar(w, STEP_COMPARE_0 + 2 * a[2], a[0], a[3], a[4], a[2] < 2);
       return 1;
