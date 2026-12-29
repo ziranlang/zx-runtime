@@ -444,9 +444,10 @@ static inline unsigned number_matches(const ZxValue *p, double key) {
   typedef double Pair __attribute__((vector_size(16)));
   Pair needle = {key, key};
   unsigned lo, hi;
+  /* FTLC accepts the explicit equality predicate but not the cmpeqpd alias. */
   __asm__("movsd %2, %%xmm0\n\tmovhpd %3, %%xmm0\n\t"
           "movsd %4, %%xmm1\n\tmovhpd %5, %%xmm1\n\t"
-          "cmpeqpd %6, %%xmm0\n\tcmpeqpd %6, %%xmm1\n\t"
+          "cmppd $0, %6, %%xmm0\n\tcmppd $0, %6, %%xmm1\n\t"
           "movmskpd %%xmm0, %0\n\tmovmskpd %%xmm1, %1"
           : "=r"(lo), "=r"(hi)
           : "m"(p[0].number), "m"(p[1].number), "m"(p[2].number), "m"(p[3].number),
