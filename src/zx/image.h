@@ -19,6 +19,15 @@ struct ZxProgram;
 /* Classify a verified image without initializing any guest code. */
 int zx_image_is_library(const struct ZxRuntime *);
 
+/* Machine code for later launches of the same image by the same runner file. Call
+ * zx_code_keep after loading and before running, with what zx_code_kept gave to an
+ * earlier launch, or NULL. The bytes must be the same, start at a multiple of eight and
+ * stay until disposal. zx_code_kept returns everything worth keeping after a run, for
+ * the caller to free, or NULL when fewer than LEAST functions are new. A runtime that
+ * writes no machine code ignores the first and returns NULL from the second. */
+void zx_code_keep(struct ZxRuntime *, const void *bytes, size_t size);
+void *zx_code_kept(struct ZxRuntime *, uint32_t least, size_t *size);
+
 /* Called for native, service and builtin references during validation. The
  * host may record requirements here and bind them after loading succeeds. */
 typedef struct {

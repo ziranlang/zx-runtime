@@ -105,6 +105,11 @@ static __attribute__((noinline)) void word_step_any(ZxRuntime *r, uint64_t *regs
   }
   word_link(r, regs, s);
   zx_heap_safepoint(r);
+  if (!plan->code) {
+    /* Kept code runs before anything has decoded the function. */
+    zx_ready_function(r, plan->function);
+    ((ZxWords *)(uintptr_t)plan)->code = r->program.functions[plan->function].code;
+  }
   zx_step_any(r, &word_frame(regs)->frame, plan->code + s->k, plan->code, NULL, 0);
   if (s->c) {
     regs[s->a] = word_raw(s->c, values[s->a]);
@@ -715,6 +720,8 @@ static ZxValue word_run(ZxRuntime *r, uint64_t *regs, const ZxWordStep *s,
 }
 #else
 #include "word_x86.h"
+#include "word_keep.h"
+#define ZX_KEPT_CODE
 
 static int zx_words_finish(ZxRuntime *r, ZxWords *plan) {
   X86Room *room = x86_room(r);

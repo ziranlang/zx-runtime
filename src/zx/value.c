@@ -4339,6 +4339,14 @@ ZxValue zx_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
 
 static ZxValue run_closure(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n,
                            ZxFunction *f) {
+#if !defined(ZX_NO_INTERPRETER) && !defined(ZIRAN_NATIVE)
+  ZxValue result;
+  if (r->steps && r->steps->kept && !f->native &&
+      __atomic_load_n(&f->body, __ATOMIC_ACQUIRE) &&
+      zx_kept_call(r, fn, args, n, &result)) {
+    return result;
+  }
+#endif
   zx_ready_function(r, fn.heap->function);
   if (f->native) {
     return f->native(r, fn, args, n);

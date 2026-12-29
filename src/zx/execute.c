@@ -1,4 +1,5 @@
 #include "heap.h"
+#include "image.h"
 #include "guarded.h"
 #include "i32.h"
 #include "typed.h"
@@ -279,10 +280,18 @@ typedef struct {
 #endif
 } ZxStepFrame;
 
+/* A function gets its second form after this many entries. Making that form costs more
+ * than running straight code a few times. A loop edge counts for several entries. Tests
+ * set the first to 1. */
+#ifndef ZX_STEP_ENTRIES
+#define ZX_STEP_ENTRIES 32
+#endif
+#ifndef ZX_STEP_EDGE
+#define ZX_STEP_EDGE 4
+#endif
+
 enum {
   ZX_STEP_FRAME = (sizeof(ZxStepFrame) + sizeof(ZxValue) - 1) / sizeof(ZxValue),
-  /* Straight code that runs a few times never repays a second form. */
-  ZX_STEP_ENTRIES = 8,
   ZX_STEP_REPLAY = UINT32_MAX,
   ZX_STEP_RETRY = 256
 };
@@ -1497,6 +1506,19 @@ static int zx_steps_batched(const ZxSteps *plan) {
   }
   return plan->memo != NULL;
 }
+
+/* Whether the steps can be one of those. The others need no steps before their words.
+ */
+static int zx_steps_may_batch(const ZxFunction *f, uint32_t index) {
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    const ZxInstruction *code = &f->code[pc];
+    if ((code->op == ZX_OP_JUMP && code->args[0] < pc) ||
+        (code->op == ZX_OP_DIRECT && code->args[1] == index)) {
+      return 1;
+    }
+  }
+  return 0;
+}
 #endif
 
 double zx_steps_work(const ZxRuntime *r, uint32_t function) {
@@ -1512,28 +1534,44 @@ double zx_steps_work(const ZxRuntime *r, uint32_t function) {
   return site->steps ? (double)site->steps->turns * site->steps->count : 0;
 }
 
-/* Counts entries and returns the repeated form once the function has earned
-   it. The first loop edge earns it at once. */
-static ZxSteps *zx_steps_earned(ZxRuntime *r, uint32_t index, uint32_t entries) {
+static int zx_steps_table(ZxRuntime *r) {
   if (!r->steps) {
     uint32_t count = r->program.function_count;
     r->steps = calloc(1, sizeof *r->steps + count * sizeof *r->steps->sites);
     if (!r->steps) {
-      return NULL;
+      return 0;
     }
     r->steps->count = count;
   }
-  if (index >= r->steps->count) {
+  return 1;
+}
+
+/* Counts entries and returns the repeated form once the function has earned it. Kept
+   code costs nothing to make, so it comes at the first entry. */
+static ZxSteps *zx_steps_earned(ZxRuntime *r, uint32_t index, uint32_t entries) {
+  if (!zx_steps_table(r) || index >= r->steps->count) {
     return NULL;
   }
   ZxStepSite *site = &r->steps->sites[index];
   if (site->steps || site->words || site->entries == ZX_STEP_COLD) {
     return site->steps;
   }
+#ifdef ZX_KEPT_CODE
+  if (r->steps->kept && !site->entries && (site->words = word_adopt(r, index))) {
+    return NULL;
+  }
+#endif
   site->entries += entries;
   if (site->entries < ZX_STEP_ENTRIES) {
     return NULL;
   }
+#ifdef ZX_UNTAGGED
+  const ZxFunction *f = &r->program.functions[index];
+  int direct = f->code && !zx_steps_may_batch(f, index);
+  if (direct && (site->words = zx_words_build(r, index))) {
+    return NULL;
+  }
+#endif
   site->steps = zx_steps_build(r, index, &site->tidied);
   if (!site->steps) {
     free(site->tidied);
@@ -1541,7 +1579,7 @@ static ZxSteps *zx_steps_earned(ZxRuntime *r, uint32_t index, uint32_t entries) 
     site->entries = ZX_STEP_COLD;
   }
 #ifdef ZX_UNTAGGED
-  if (!(site->steps && zx_steps_batched(site->steps))) {
+  if (!direct && !(site->steps && zx_steps_batched(site->steps))) {
     site->words = zx_words_build(r, index);
     if (site->words) {
       free(site->steps);
@@ -1553,6 +1591,131 @@ static ZxSteps *zx_steps_earned(ZxRuntime *r, uint32_t index, uint32_t entries) 
 #endif
   return site->steps;
 }
+
+#ifdef ZX_KEPT_CODE
+int zx_kept_call(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t argc,
+                 ZxValue *result) {
+  uint32_t index = closure.heap->function;
+  if (index >= r->steps->count) {
+    return 0;
+  }
+  ZxStepSite *site = &r->steps->sites[index];
+  if (!site->words && !site->entries) {
+    site->words = word_adopt(r, index);
+  }
+  return site->words && zx_words_call(r, site->words, closure, args, argc, result);
+}
+
+void zx_code_keep(ZxRuntime *r, const void *bytes, size_t size) {
+  const WordKept *kept = bytes;
+  if (!zx_steps_table(r) || !x86_room(r)) {
+    return;
+  }
+  r->steps->keeps = 1;
+  size_t head = word_kept_head(r->steps->count);
+  if (kept && size >= head && kept->size == size &&
+      !memcmp(kept->magic, word_kept_magic, sizeof kept->magic) &&
+      kept->functions == r->steps->count && kept->busy == (zx_steps_busy != NULL) &&
+      kept->check == word_check(&kept->check, head - offsetof(WordKept, check))) {
+    r->steps->kept = kept;
+  }
+}
+
+void *zx_code_kept(ZxRuntime *r, uint32_t least, size_t *size) {
+  if (!r->steps || !r->steps->keeps) {
+    return NULL;
+  }
+  const WordKept *old = r->steps->kept;
+  X86Room *room = r->steps->code;
+  uint32_t count = r->steps->count, records = old ? old->records : 0;
+  /* What ran a few times this time does so again, and then needs no decoding. */
+  uint32_t news = 0;
+  for (uint32_t i = 0; i < count; i++) {
+    news += r->steps->sites[i].entries && !(old && old->at[i]);
+  }
+  if (news < least || news < records / 32) {
+    return NULL;
+  }
+  for (uint32_t i = 0; i < count; i++) {
+    if (r->steps->sites[i].entries && !(old && old->at[i])) {
+      zx_steps_earned(r, i, ZX_STEP_ENTRIES);
+    }
+  }
+  uint32_t *fresh = calloc(count, sizeof *fresh);
+  if (!fresh) {
+    return NULL;
+  }
+  size_t head = word_kept_head(count), bytes = head;
+  for (uint32_t i = 0; i < room->fresh_count; i++) {
+    const X86Fresh *code = &room->fresh[i];
+    const ZxWords *plan = r->steps->sites[code->function].words;
+    if (plan && plan->entry == code->code && !word_record(old, code->function)) {
+      fresh[code->function] = i + 1;
+      bytes += word_record_bytes(plan, code);
+      records++;
+    }
+  }
+  for (uint32_t i = 0; old && i < count; i++) {
+    const WordRecord *record = word_record(old, i);
+    bytes += record ? record->bytes : 0;
+  }
+  WordKept *kept =
+      bytes / 8 <= UINT32_MAX && bytes <= X86_ROOM ? calloc(1, bytes) : NULL;
+  if (kept) {
+    memcpy(kept->magic, word_kept_magic, sizeof kept->magic);
+    kept->functions = count;
+    kept->records = records;
+    kept->busy = zx_steps_busy != NULL;
+    size_t at = head;
+    for (uint32_t i = 0; i < count; i++) {
+      const WordRecord *record = word_record(old, i);
+      if (!record && !fresh[i]) {
+        kept->at[i] =
+            r->steps->sites[i].entries || (old && old->at[i]) ? WORD_REFUSED : 0;
+        continue;
+      }
+      char *to = (char *)kept + at;
+      kept->at[i] = (uint32_t)(at / 8);
+      if (record) {
+        memcpy(to, record, record->bytes);
+        at += record->bytes;
+      } else {
+        const ZxWords *plan = r->steps->sites[i].words;
+        size_t length = word_record_bytes(plan, &room->fresh[fresh[i] - 1]);
+        word_keep(to, plan, &room->fresh[fresh[i] - 1], length);
+        at += length;
+      }
+    }
+    kept->size = *size = bytes;
+    kept->check = word_check(&kept->check, head - offsetof(WordKept, check));
+  }
+  free(fresh);
+  return kept;
+}
+#else
+int zx_kept_call(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t argc,
+                 ZxValue *result) {
+  (void)r;
+  (void)closure;
+  (void)args;
+  (void)argc;
+  (void)result;
+  return 0;
+}
+
+void zx_code_keep(ZxRuntime *r, const void *bytes, size_t size) {
+  (void)r;
+  (void)bytes;
+  (void)size;
+}
+
+void *zx_code_kept(ZxRuntime *r, uint32_t least, size_t *size) {
+  (void)r;
+  (void)least;
+  (void)size;
+  return NULL;
+}
+#endif
 
 /* Keep the jump tables in read-only storage without one dynamic relocation
    per handler. A zero displacement (including any reserved opcode) selects
@@ -2979,7 +3142,7 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame *active, uint32_t pc, int re
       }
 #endif
       if (repeats) {
-        ZxSteps *plan = zx_steps_earned(r, index, ZX_STEP_ENTRIES);
+        ZxSteps *plan = zx_steps_earned(r, index, ZX_STEP_EDGE);
 #ifdef ZX_UNTAGGED
         ZxValue result;
         if (index < r->steps->count && r->steps->sites[index].words &&
@@ -2993,7 +3156,8 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame *active, uint32_t pc, int re
             return zx_run_steps(r, &frame, &frame, plan, plan->steps + i, args, argc);
           }
         }
-        repeats = 0;
+        repeats = !plan && r->steps && index < r->steps->count &&
+                  r->steps->sites[index].entries < ZX_STEP_ENTRIES;
       }
       /* A collision only declines an optimization in this call. */
       uint64_t bit = UINT64_C(1) << (pc & 63);

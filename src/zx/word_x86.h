@@ -77,6 +77,8 @@ typedef struct {
   /* The loop being written, from its first step to the jump back, and what it pins. */
   uint32_t loop, loop_end, pins[X86_HOSTS], floats[X86_FLOATS];
   size_t loop_code;
+  /* Where the code has addresses. The low bit tells a step from a function. */
+  uint32_t *fixes, fix_count, fix_capacity;
 } X86;
 
 static void x86_byte(X86 *x, unsigned byte) {
@@ -170,6 +172,32 @@ static void x86_number(X86 *x, int reg, uint64_t value) {
     } else {
       x86_word(x, (uint32_t)value);
     }
+  }
+}
+
+/* An address, always with all its bytes, so that kept code can get another one. */
+static void x86_address_of(X86 *x, int reg, const void *address, unsigned step) {
+  if (x->fix_count == x->fix_capacity) {
+    x->fix_capacity = x->fix_capacity ? 2 * x->fix_capacity : 32;
+    x->fixes = realloc(x->fixes, x->fix_capacity * sizeof *x->fixes);
+    if (!x->fixes) {
+      zx_error("out of memory");
+    }
+  }
+  x86_opcode(x, 0, 1, 0xb8u | (unsigned)(reg & 7), 0, 0, reg);
+  x->fixes[x->fix_count++] = (uint32_t)x->count << 1 | step;
+  x86_wide(x, (uintptr_t)address);
+}
+
+/* Moves the addresses in CODE. */
+static void x86_fix(uint8_t *code, const uint32_t *fixes, uint32_t count,
+                    uintptr_t functions, uintptr_t steps) {
+  for (uint32_t i = 0; i < count; i++) {
+    uint8_t *at = code + (fixes[i] >> 1);
+    uint64_t address;
+    memcpy(&address, at, sizeof address);
+    address += fixes[i] & 1 ? steps : functions;
+    memcpy(at, &address, sizeof address);
   }
 }
 
@@ -359,7 +387,7 @@ static void x86_rare(X86 *x, unsigned condition, uint32_t i) {
 }
 
 static void x86_call(X86 *x, uintptr_t function) {
-  x86_number(x, RAX, function);
+  x86_address_of(x, RAX, (const void *)function, 0);
   x86_rr(x, 0, 0, 0xff, 2, RAX);
 }
 
@@ -368,7 +396,7 @@ static void x86_call(X86 *x, uintptr_t function) {
 static void x86_help(X86 *x, uintptr_t function, uint32_t i) {
   x86_copy(x, 1, RDI, R15);
   x86_copy(x, 1, RSI, RBX);
-  x86_number(x, RDX, (uintptr_t)&x->plan->steps[i]);
+  x86_address_of(x, RDX, &x->plan->steps[i], 1);
   x86_call(x, function);
 }
 
@@ -732,7 +760,7 @@ static void x86_enter_call(X86 *x, uint32_t i) {
       x86_unlock(x);
     }
   }
-  x86_number(x, R11, (uintptr_t)s);
+  x86_address_of(x, R11, s, 1);
   x86_store(x, 1, R11, RBX, (int32_t)offsetof(ZxWordFrame, at) - WORD_HEAD);
   x86_store(x, 1, RBX, RBX, frame + (int32_t)offsetof(ZxWordFrame, caller));
   x86_store(x, 1, R10, RBX, frame + (int32_t)offsetof(ZxWordFrame, plan));
@@ -1309,9 +1337,17 @@ static int x86_step(X86 *x, uint32_t i) {
 
 /* The code of a runtime: a stub that enters it, then the functions. */
 typedef struct {
+  const uint8_t *code;
+  uint32_t function, size, fix_count, *fixes;
+} X86Fresh;
+
+typedef struct {
   uint8_t *base;
   size_t used;
   uint32_t functions;
+  /* What this run wrote, for a host that keeps code. */
+  X86Fresh *fresh;
+  uint32_t fresh_count, fresh_capacity;
 } X86Room;
 
 static void x86_release(void *code) {
@@ -1319,12 +1355,19 @@ static void x86_release(void *code) {
   if (room->base) {
     munmap(room->base, X86_ROOM);
   }
+  for (uint32_t i = 0; i < room->fresh_count; i++) {
+    free(room->fresh[i].fixes);
+  }
+  free(room->fresh);
   free(room);
 }
 
 /* Moves code into the room and makes it executable. No page is ever writable and
-   executable at once. Returns NULL when the host has no room or refuses. */
-static uint8_t *x86_publish(X86Room *room, const uint8_t *bytes, size_t count) {
+   executable at once. Returns NULL when the host has no room or refuses. The FIXES of
+   kept code get the addresses of this run. */
+static uint8_t *x86_publish(X86Room *room, const uint8_t *bytes, size_t count,
+                            const uint32_t *fixes, uint32_t fix_count,
+                            const ZxWords *plan) {
   /* Different functions begin at different places of a page, so that their code does
      not compete for the same lines of the caches. */
   size_t skip = room->functions++ * 320 % 2048;
@@ -1337,6 +1380,7 @@ static uint8_t *x86_publish(X86Room *room, const uint8_t *bytes, size_t count) {
     return NULL;
   }
   memcpy(pages + skip, bytes, count);
+  x86_fix(pages + skip, fixes, fix_count, (uintptr_t)word_enter, (uintptr_t)plan);
   if (mprotect(pages, need, PROT_READ | PROT_EXEC)) {
     return NULL;
   }
@@ -1386,7 +1430,7 @@ static X86Room *x86_room(ZxRuntime *r) {
       x.bytes[call] = (uint8_t)(x.count - call - 4);
       x86_with(&x, 1, 5, RSP, 8);
       x86_rr(&x, 0, 0, 0xff, 4, RDX);
-      if (!x86_publish(room, x.bytes, x.count)) {
+      if (!x86_publish(room, x.bytes, x.count, NULL, 0, NULL)) {
         munmap(base, X86_ROOM);
         room->base = NULL;
       }
@@ -1463,7 +1507,7 @@ static int x86_compile(ZxRuntime *r, X86Room *room, ZxWords *plan) {
     uint32_t at = x.jumps[j].at, distance = x.place[x.jumps[j].step] - (at + 4);
     memcpy(x.bytes + at, &distance, sizeof distance);
   }
-  uint8_t *code = complete ? x86_publish(room, x.bytes, x.count) : NULL;
+  uint8_t *code = complete ? x86_publish(room, x.bytes, x.count, NULL, 0, NULL) : NULL;
   if (code) {
     plan->entry = code;
     plan->start = code + x.place[0];
@@ -1471,6 +1515,19 @@ static int x86_compile(ZxRuntime *r, X86Room *room, ZxWords *plan) {
       plan->loops[i].code = code + x.place[plan->loops[i].step];
     }
   }
+  if (code && r->steps->keeps) {
+    if (room->fresh_count == room->fresh_capacity) {
+      room->fresh_capacity = room->fresh_capacity ? 2 * room->fresh_capacity : 256;
+      room->fresh = realloc(room->fresh, room->fresh_capacity * sizeof *room->fresh);
+      if (!room->fresh) {
+        zx_error("out of memory");
+      }
+    }
+    room->fresh[room->fresh_count++] =
+        (X86Fresh){code, plan->function, (uint32_t)x.count, x.fix_count, x.fixes};
+    x.fixes = NULL;
+  }
+  free(x.fixes);
   free(uses);
   free(x.bytes);
   free(x.place);

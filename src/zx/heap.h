@@ -349,10 +349,10 @@ static inline void zx_frame_begin(ZxRuntime *r, ZxFrame *frame, const ZxValue *a
 }
 #endif
 
-/* Arguments here are already checked or accepted by an untyped signature. The compiler passes
-   its compact register count here, while direct execution uses the full set.
-   A frame that needs a new chunk or a diagnostic goes through the checked
-   entry point before changing the current stack or call depth. */
+/* Arguments here are already checked or accepted by an untyped signature. The compiler
+   passes its compact register count here, while direct execution uses the full set. A
+   frame that needs a new chunk or a diagnostic goes through the checked entry point
+   before changing the current stack or call depth. */
 static inline void zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closure,
                                     const ZxValue *args, size_t argc,
                                     uint32_t registers, uint32_t locals,
@@ -406,7 +406,8 @@ static inline void zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closur
 }
 
 static inline int zx_parameter_matches(unsigned char tag, const ZxValue *arg) {
-  return tag == 255 || arg->type == tag || (tag == ZX_OBJECT && arg->type == ZX_USERDATA);
+  return tag == 255 || arg->type == tag ||
+         (tag == ZX_OBJECT && arg->type == ZX_USERDATA);
 }
 
 /* Validate the caller's values before reusing the in-place frame path. Keep
@@ -478,8 +479,16 @@ struct ZxStepTable {
   /* Machine code of this runtime's functions, and what gives it back to the host. */
   void *code;
   void (*release)(void *);
+  /* Whether the host keeps code between launches, and the code it kept. */
+  int keeps;
+  const void *kept;
   ZxStepSite sites[];
 };
+
+/* Runs a function that nothing has decoded with the code that the host kept. Returns
+   zero, before any effect, when there is none. */
+int zx_kept_call(ZxRuntime *, ZxValue closure, const ZxValue *args, size_t argc,
+                 ZxValue *result);
 
 static inline void zx_steps_dispose(ZxRuntime *r) {
   for (uint32_t i = 0; r->steps && i < r->steps->count; i++) {
