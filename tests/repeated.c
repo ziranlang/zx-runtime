@@ -29,6 +29,7 @@ enum {
   ENDLESS,
   OFFSET,
   STORE_OFFSET,
+  INDEXED,
   MOVES,
   TESTS,
   FILL,
@@ -132,6 +133,18 @@ static ZxInstruction store_offset[] = {
     I(ZX_OP_I32, 0, ZX01_ADD, 0, 0, 1),
     I(ZX_OP_TYPED_STORE, ZX_STORE_I32, 0, 1),
     I(ZX_OP_RETURN, 0),
+};
+
+/* Keep the product and the address live across a load into the index slot. */
+static ZxInstruction indexed[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_NUMBER, 2, 0, TWO),
+    I(ZX_OP_I32, 3, ZX01_MUL, 0, 1, 2),
+    I(ZX_OP_I32, 4, ZX01_ADD, 0, 0, 3),
+    I(ZX_OP_TYPED_LOAD, 1, ZX_LOAD_I32, 4),
+    I(ZX_OP_ARRAY, 5, 3, 4, 1),
+    I(ZX_OP_RETURN, 5),
 };
 
 /* Copies depend on their predecessors within and across triples. */
@@ -286,6 +299,7 @@ int main(void) {
       [ENDLESS] = FUNCTION(endless, 1, number),
       [OFFSET] = FUNCTION(offset, 1, number),
       [STORE_OFFSET] = FUNCTION(store_offset, 1, number),
+      [INDEXED] = FUNCTION(indexed, 2, any),
       [MOVES] = FUNCTION(moves, 1, any),
       [TESTS] = FUNCTION(tests, 1, number),
       [FILL] = FUNCTION(fill, 2, any),
@@ -332,6 +346,15 @@ int main(void) {
     assert(result.number == zx_memory_word(&r.memory, base + (i % 4 ? 2 : 0)));
   }
   assert(r.steps->sites[OFFSET].steps);
+  for (unsigned i = 0; i < 32; i++) {
+    uint32_t index = (i & 1) | ((i & 2) ? UINT32_C(0x80000000) : 0);
+    uint32_t address = base + index * 2;
+    result = call(&r, INDEXED, zx_number(base), zx_number(index), 2);
+    assert(result.heap->items[0].number == index * 2);
+    assert(result.heap->items[1].number == address);
+    assert(result.heap->items[2].number == zx_memory_word(&r.memory, address));
+  }
+  assert(r.steps->sites[INDEXED].steps && r.steps->sites[INDEXED].tidied);
   for (unsigned i = 0; i < 32; i++) {
     memset(r.memory.base + base, 0xff, 16);
     result = call(&r, STORE_OFFSET, zx_number(base), none, 1);

@@ -147,7 +147,8 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_STORE_POINTER)                                                                \
   X(STEP_STORE_OFFSET_WORD)                                                            \
   X(STEP_STORE_OFFSET_POINTER)                                                         \
-  X(STEP_STORE)
+  X(STEP_STORE)                                                                        \
+  X(STEP_SCALE_LOAD_WORD)
 
 #define ZX_ENTRY(id) id,
 
@@ -171,8 +172,10 @@ enum {
 
 typedef struct {
   uint16_t op;
-  /* Distance to the true successor of a conditional step. */
-  uint16_t advance;
+  union {
+    uint16_t advance; /* Distance to the true successor of a conditional step. */
+    uint16_t loaded;  /* Destination of an indexed word load. */
+  };
   /* Source line to record before the step runs, or zero. */
   uint32_t line;
   uint32_t a, b, c, d;
@@ -462,7 +465,9 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     zx_step_seen(w, zx_step_add(w, STEP_ELEMENT, a[0], a[1], a[2], 0));
     return 1;
   case TIDY_SCALAR:
-    zx_step_add(w, a[1], a[0], a[2], 0, a[3]);
+    /* The tidy pass already chose the operand order. Still combine a scaled
+       array index with its base, as for an unmodified word addition. */
+    zx_step_scalar(w, a[1], a[0], a[2], a[3], 0);
     return 1;
   case TIDY_CONSTANT:
     /* The constant has no register of its own; the result overwrites it. */
@@ -614,6 +619,13 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
                                                           : STEP_LOAD;
     if (op == STEP_LOAD_WORD) {
       ZxStep *last = zx_step_last(w);
+      if (last && last->op == STEP_SCALE_ADD && last->words[1] == a[2] &&
+          a[0] <= UINT16_MAX) {
+        last->op = STEP_SCALE_LOAD_WORD;
+        last->loaded = (uint16_t)a[0];
+        zx_step_seen(w, last);
+        return 1;
+      }
       if (last && last->op == STEP_I32_ADD_K && last->a == a[2]) {
         last->op = STEP_LOAD_OFFSET_WORD;
         last->c = a[0];
@@ -1713,12 +1725,18 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     zx_memory_stack_leave(&r->memory, zx_typed_address(regs[s->b]));
     regs[s->a] = zx_void();
     NEXT()
+    ZX_STEP_CASE(STEP_SCALE_LOAD_WORD)
     ZX_STEP_CASE(STEP_SCALE_ADD) {
       uint32_t offset = (uint32_t)regs[s->b].number * s->words[0];
       NUMBER(s->d, s->words[0]);
       NUMBER(s->a, offset);
       /* The base may alias either preceding destination. */
-      NUMBER(s->words[1], offset + (uint32_t)regs[s->c].number);
+      uint32_t address = offset + (uint32_t)regs[s->c].number;
+      NUMBER(s->words[1], address);
+      if (s->op == STEP_SCALE_LOAD_WORD) {
+        SEEN()
+        NUMBER(s->loaded, zx_memory_word(&r->memory, address));
+      }
       NEXT()
     }
     ZX_STEP_CASE(STEP_LOAD_U8) {
