@@ -227,7 +227,16 @@ enum { ZX_STEP_LOOK = 1 << 16, ZX_STEP_TIDY = 1, ZX_STEP_TRACE = 1 };
 static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps *plan,
                             ZxStep *s, const ZxValue *args, size_t argc);
 
+/* Only successful, pure word calls enter this small per-plan table. A hit
+   at a shallower or equal depth has at least as much recursion budget. */
+typedef struct {
+  uint32_t argument, result, depth;
+} ZxWordCall;
+
+enum { ZX_WORD_CALLS = 16 };
+
 struct ZxSteps {
+  ZxWordCall *memo;
   uint64_t turns;
   /* The original instructions or their tidied form, one for one. */
   const ZxInstruction *code;
@@ -853,6 +862,24 @@ static int zx_step_guarded_global(const ZxSteps *plan) {
   return i < plan->count && steps[i].op == STEP_RETURN && steps[i].a == value;
 }
 
+static int zx_recursive_words(const ZxSteps *plan) {
+  if (!ZX_STEP_TIDY || plan->async || plan->own_arguments || plan->arity != 1 ||
+      plan->arguments != 1 || plan->steps[0].code->op != ZX_OP_I32_ARGUMENT) {
+    return 0;
+  }
+  unsigned calls = 0;
+  for (uint32_t i = 1; i < plan->count; ++i) {
+    const ZxStep *s = plan->steps + i;
+    if (s->op == STEP_DIRECT && s->b == plan->function && s->c == 1) {
+      calls++;
+    } else if (s->op != STEP_RETURN && s->op != STEP_NUMBER && s->op != STEP_MOVE &&
+               !(s->op >= STEP_I32_ADD && s->op < STEP_F64_ADD)) {
+      return 0;
+    }
+  }
+  return calls != 0;
+}
+
 static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t index,
                                                          ZxInstruction **tidied) {
   const ZxProgram *p = &r->program;
@@ -992,7 +1019,18 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
   /* Bind only the final opcodes, after jump resolution and loop rewriting. */
   zx_run_steps(NULL, NULL, NULL, plan, NULL, NULL, 0);
 #endif
-  ZxSteps *fit = realloc(plan, sizeof *plan + plan->count * sizeof *plan->steps);
+  size_t bytes = sizeof *plan + plan->count * sizeof *plan->steps;
+  size_t extra = sizeof(ZxWordCall) * ZX_WORD_CALLS;
+  if (zx_recursive_words(plan) && bytes <= SIZE_MAX - extra) {
+    ZxSteps *cached = realloc(plan, bytes + extra);
+    if (cached) {
+      cached->memo = (ZxWordCall *)((char *)cached + bytes);
+      memset(cached->memo, 0, extra);
+      return cached;
+    }
+    return plan;
+  }
+  ZxSteps *fit = realloc(plan, bytes);
   return fit ? fit : plan;
 }
 
@@ -1777,6 +1815,15 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       if (frame == base) {
         return zx_debug_return(r, frame, value);
       }
+      if (plan->memo && argc == 1 && args[0].type == ZX_NUMBER &&
+          value.type == ZX_NUMBER && args[0].number >= 0 &&
+          args[0].number <= UINT32_MAX && value.number >= 0 &&
+          value.number <= UINT32_MAX) {
+        uint32_t key = (uint32_t)args[0].number, result = (uint32_t)value.number;
+        if (key == args[0].number && result == value.number) {
+          plan->memo[key % ZX_WORD_CALLS] = (ZxWordCall){key, result, r->depth};
+        }
+      }
       const ZxStepFrame *done = (const ZxStepFrame *)(const void *)frame;
       zx_leave_frame(r, frame);
       frame = done->frame.parent;
@@ -1804,6 +1851,18 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       ZxStepFrame *next;
       /* Keep the safepoint above and enter normally on a busy turn, when
          the host can inspect the active frame or replace the function. */
+      if (callee && callee->memo && s->c == 1 && !zx_steps_busy &&
+          regs[from[0]].type == ZX_NUMBER && regs[from[0]].number >= 0 &&
+          regs[from[0]].number <= UINT32_MAX) {
+        double input = regs[from[0]].number;
+        uint32_t key = (uint32_t)input;
+        const ZxWordCall *entry = callee->memo + key % ZX_WORD_CALLS;
+        if (entry->depth > r->depth && entry->argument == key && input == key) {
+          callee->turns++;
+          NUMBER(s->a, entry->result);
+          NEXT()
+        }
+      }
       if (!s->c && callee && callee->guarded_global && r->depth < ZX_CALL_DEPTH &&
           (callee->turns + 1) % ZX_STEP_LOOK) {
         const ZxStep *get = callee->steps;

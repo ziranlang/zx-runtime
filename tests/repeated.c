@@ -56,7 +56,23 @@ enum {
   MOVE_TARGET,
   CONSTANT_CALL,
   CONSTANT_FRAME,
+  WORD_RECURSION,
   FUNCTIONS
+};
+
+/* Sum 1..n with a typed self call. Reusing a result from a shallower
+   invocation must never let the next call exceed its depth budget. */
+static ZxInstruction word_recursion[] = {
+    I(ZX_OP_I32_ARGUMENT, 0, 0),
+    I(ZX_OP_NUMBER, 1, 0, ONE),
+    I(ZX_OP_I32, 2, ZX01_COMPARE, LESS, 0, 1),
+    I(ZX_OP_BRANCH, 2, 5),
+    I(ZX_OP_RETURN, 0),
+    I(ZX_OP_NUMBER, 1, 0, ONE),
+    I(ZX_OP_I32, 3, ZX01_SUB, 0, 0, 1),
+    I(ZX_OP_DIRECT, 4, WORD_RECURSION, 3),
+    I(ZX_OP_I32, 5, ZX01_ADD, 0, 4, 0),
+    I(ZX_OP_RETURN, 5),
 };
 
 static ZxInstruction fib[] = {
@@ -543,6 +559,7 @@ int main(void) {
    .code = body,                                                                       \
    .parameters = types}
   ZxFunction functions[FUNCTIONS] = {
+      [WORD_RECURSION] = FUNCTION(word_recursion, 1, number),
       [FIB] = FUNCTION(fib, 1, number),
       [LOOP] = FUNCTION(loop, 1, number),
       [FAIL] = FUNCTION(fail, 1, any),
@@ -595,6 +612,10 @@ int main(void) {
   assert(!r.steps->sites[FIB].steps);
   assert(call(&r, FIB, zx_number(20), none, 1).number == 6765);
   assert(r.steps->sites[FIB].steps);
+  for (unsigned i = 0; i < 48; ++i) {
+    assert(call(&r, WORD_RECURSION, zx_number(i), none, 1).number == i * (i + 1) / 2);
+  }
+  assert(caught(&r, WORD_RECURSION, zx_number(ZX_CALL_DEPTH), none, 1, &result));
 
   /* One entry is enough for a loop. Words wrap below zero and above 2^32. */
   uint32_t expected = 0;
