@@ -49,13 +49,17 @@ build/repeated: tests/repeated.c src/zx/context.c build/libzx.a
 build/text-joins: tests/text_joins.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
+build/utf-pairs: tests/utf_pairs.c src/zx/context.c build/libzx.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
+
 build/vector-views: tests/vector_views.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
 build/text-search: tests/text_search.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
-check: build/vector-views build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait
+check: build/utf-pairs build/vector-views build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait
+	./build/utf-pairs
 	./build/vector-views
 	./build/text-search
 	./build/isolated-wait
@@ -78,4 +82,4 @@ check: build/vector-views build/reader build/frontend build/conversions build/pl
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/numeric_api.py
 
 clean:
-	rm -f build/vector-views build/libzx.a build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait
+	rm -f build/utf-pairs build/vector-views build/libzx.a build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait

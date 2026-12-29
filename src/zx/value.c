@@ -527,6 +527,55 @@ static inline size_t widen_ascii(const char *s, size_t n, uint16_t *p) {
   return at;
 }
 
+#if defined(ZX_TEXT_SSE2) && defined(__x86_64__)
+/* Eight adjacent two-byte sequences, packed little-endian. Test both prefix
+   patterns and exclude C0/C1 before consuming any input. Mixed and malformed
+   blocks stay at their original position for exact scalar error handling. */
+typedef uint16_t ZxPairs __attribute__((vector_size(16)));
+#define ZX_PAIRS(x) ((ZxPairs){x, x, x, x, x, x, x, x})
+
+static inline bool decode_pairs(const char *in, uint16_t *out) {
+  ZxPairs bytes;
+  memcpy(&bytes, in, sizeof bytes);
+  unsigned mask;
+  __asm__("movdqa %1, %%xmm0\n\tpand %2, %%xmm0\n\tpcmpeqw %3, %%xmm0\n\t"
+          "movdqa %1, %%xmm1\n\tpand %4, %%xmm1\n\tpxor %%xmm2, %%xmm2\n\t"
+          "pcmpeqw %%xmm2, %%xmm1\n\tpandn %%xmm0, %%xmm1\n\tpmovmskb %%xmm1, %0"
+          : "=r"(mask)
+          : "x"(bytes), "x"(ZX_PAIRS(0xc0e0)), "x"(ZX_PAIRS(0x80c0)),
+            "x"(ZX_PAIRS(0x1e))
+          : "xmm0", "xmm1", "xmm2");
+  if (mask != 65535) {
+    return false;
+  }
+  if (out) {
+    ZxPairs units = ((bytes & ZX_PAIRS(31)) << 6) | ((bytes >> 8) & ZX_PAIRS(63));
+    memcpy(out, &units, sizeof units);
+  }
+  return true;
+}
+
+static inline bool encode_pairs(const uint16_t *in, char *out) {
+  ZxPairs units;
+  memcpy(&units, in, sizeof units);
+  unsigned mask;
+  /* Unsigned saturating subtraction checks 0x80..0x7ff in every lane. */
+  __asm__("movdqa %1, %%xmm0\n\tpsubw %2, %%xmm0\n\tpsubusw %3, %%xmm0\n\t"
+          "pxor %%xmm1, %%xmm1\n\tpcmpeqw %%xmm1, %%xmm0\n\tpmovmskb %%xmm0, %0"
+          : "=r"(mask)
+          : "x"(units), "x"(ZX_PAIRS(128)), "x"(ZX_PAIRS(1919))
+          : "xmm0", "xmm1");
+  if (mask != 65535) {
+    return false;
+  }
+  ZxPairs bytes = ZX_PAIRS(0x80c0) | (units >> 6) | ((units & ZX_PAIRS(63)) << 8);
+  memcpy(out, &bytes, sizeof bytes);
+  return true;
+}
+
+#undef ZX_PAIRS
+#endif
+
 static size_t decode_utf8(const char *s, size_t n, uint16_t *p) {
   size_t used = 0;
   for (size_t i = 0; i < n;) {
@@ -536,6 +585,16 @@ static size_t decode_utf8(const char *s, size_t n, uint16_t *p) {
     if (i == n) {
       break;
     }
+#if defined(ZX_TEXT_SSE2) && defined(__x86_64__)
+    if (n - i >= 16 && ((unsigned char)s[i] & 0xe0) == 0xc0 &&
+        decode_pairs(s + i, p ? p + used : NULL)) {
+      do {
+        i += 16;
+        used += 8;
+      } while (n - i >= 16 && decode_pairs(s + i, p ? p + used : NULL));
+      continue;
+    }
+#endif
     unsigned c = (unsigned char)s[i++];
     if (c >= 0x80) {
       unsigned lead = c, count = c >= 0xc2 && c <= 0xdf   ? 1
@@ -832,6 +891,16 @@ size_t zx_encode_utf8(const ZxHeap *string, char *s) {
         continue;
       }
       next_block = i + 16;
+    }
+#endif
+#if defined(ZX_TEXT_SSE2) && defined(__x86_64__)
+    if (string->length - i >= 8 && string->text[i] >= 128 && string->text[i] < 2048 &&
+        encode_pairs(string->text + i, s + at)) {
+      do {
+        i += 8;
+        at += 16;
+      } while (string->length - i >= 8 && encode_pairs(string->text + i, s + at));
+      continue;
     }
 #endif
     unsigned c = string->text[i];
