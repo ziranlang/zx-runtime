@@ -204,8 +204,10 @@ static inline uint32_t zx_memory_zeroed(ZxMemory *m, uint32_t count, uint32_t si
   if (bytes > UINT32_C(1) << 31) {
     return 0;
   }
+  /* A block that no free list held has never been used and still reads as zero. */
+  int used = m->bins[zx_memory_class(bytes ? (uint32_t)bytes : 1)] != 0;
   uint32_t address = zx_memory_alloc(m, (uint32_t)bytes);
-  if (address && bytes) {
+  if (address && used) {
     zx_memory_check(m, address, bytes);
     memset(m->base + address, 0, (size_t)bytes);
   }

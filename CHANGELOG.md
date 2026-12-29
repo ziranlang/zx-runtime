@@ -1,6 +1,6 @@
 # Changelog
 ## [Unreleased]
-- Compiled C and Go functions open stack frames without a call into the runtime. Freeing and copying memory looks at 64 bytes instead of a page for each stored value.
+- Compiled C and Go functions open stack frames without a call into the runtime. Freeing and copying memory looks at 64 bytes instead of a page for each stored value. Zeroed allocations no longer clear memory that was never used.
 - Hosts on x86-64 Linux can keep the machine code of an image between launches. A kept function runs at its first call without decoding, and so do the initializers of modules. Top-level loops of a module run as machine code. Functions without loops skip the intermediate form, and code is written after 32 entries instead of 8 or after 8 passes of a loop.
 - On x86-64 ELF, functions that run often keep typed values in untagged 8-byte registers and run as generated machine code. Hosts that refuse executable memory, and the portable library, run the same steps in a loop.
 - Run long shift, mask and XOR loops with byte tables derived from their word operations.
