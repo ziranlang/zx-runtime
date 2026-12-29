@@ -54,6 +54,8 @@ enum {
   TRANSFER,
   ADD_TARGET,
   MOVE_TARGET,
+  CONSTANT_CALL,
+  CONSTANT_FRAME,
   FUNCTIONS
 };
 
@@ -346,6 +348,22 @@ static ZxInstruction scattered[] = {
     I(ZX_OP_ARRAY, 6, 4, 0, 5, 2), I(ZX_OP_RETURN, 6),
 };
 
+/* The five slots after the arguments include a hole and a repeated write.
+   The following argument overwrite must leave the saved original intact. */
+static ZxInstruction constant_call[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_DIRECT, 2, CONSTANT_FRAME, 1, 0),
+    I(ZX_OP_RETURN, 2),
+};
+static ZxInstruction constant_frame[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),     I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_NUMBER, 6, 0, ONE),  I(ZX_OP_NUMBER, 2, 0, 0x80000000),
+    I(ZX_OP_NUMBER, 6, 0, NINE), I(ZX_OP_NUMBER, 0, 0, TWO),
+    I(ZX_OP_ARGUMENT, 4, 0),     I(ZX_OP_ARRAY, 5, 0, 1, 2, 3, 4, 6),
+    I(ZX_OP_RETURN, 5),
+};
+
 /* Both moves read slots the range then releases. A branch directly to
    the final clear must skip the preceding move. */
 static ZxInstruction transfer[] = {
@@ -558,6 +576,8 @@ int main(void) {
       [TRANSFER] = FUNCTION(transfer, 2, any),
       [ADD_TARGET] = FUNCTION(add_target, 2, any),
       [MOVE_TARGET] = FUNCTION(move_target, 2, any),
+      [CONSTANT_CALL] = FUNCTION(constant_call, 2, any),
+      [CONSTANT_FRAME] = FUNCTION(constant_frame, 2, any),
   };
   ZxRuntime r = {0};
   ZxValue name = zx_string(&r, u"main", 4);
@@ -773,6 +793,17 @@ int main(void) {
   }
   assert(r.steps->sites[GATHER].steps && r.steps->sites[ORDERED].steps &&
          r.steps->sites[SCATTERED].steps);
+
+  for (unsigned i = 0; i < 64; i++) {
+    result = call(&r, CONSTANT_CALL, zx_number(i), zx_boolean(i & 1), 2);
+    assert(result.type == ZX_ARRAY && result.heap->length == 6);
+    const ZxValue *v = result.heap->items;
+    assert(v[0].number == 2 && v[1].number == i && v[2].type == ZX_NUMBER);
+    assert(v[2].number == 0 && signbit(v[2].number) && v[3].type == ZX_VOID);
+    assert(v[4].type == ZX_BOOLEAN && zx_truth(v[4]) == (int)(i & 1));
+    assert(v[5].number == 9);
+  }
+  assert(r.steps->sites[CONSTANT_CALL].steps && r.steps->sites[CONSTANT_FRAME].steps);
 
   for (unsigned i = 0; i < 20; i++) {
     assert(call(&r, FORWARD, zx_boolean(1), zx_direct_closure(&r, FIB), 2).number == 1);
