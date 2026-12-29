@@ -1154,6 +1154,23 @@ static inline void zx_step_copy(ZxValue *to, const ZxValue *from) {
   to->word = word;
 }
 
+/* Arithmetic updates the tag and payload separately. On x86 a wide read
+   spanning those stores can stall. Read each field at its written width,
+   including when a move consumes the preceding move's destination. */
+static inline void zx_transfer_register(ZxValue *to, const ZxValue *from) {
+#if defined(__x86_64__) && defined(ZX_RELATIVE_DISPATCH)
+  uint64_t word;
+  uint32_t type;
+  __asm__("movl %2, %k0\n\tmovq %3, %1"
+          : "=&r"(type), "=r"(word)
+          : "m"(from->type), "m"(from->word));
+  to->type = type;
+  to->word = word;
+#else
+  *to = *from;
+#endif
+}
+
 #if defined(__ANDROID__) && defined(__ARM_NEON)
 /* Fused moves are ordered. A later source may be the previous destination.
    Copy the entire register, including its inactive padding, without touching
@@ -1435,16 +1452,16 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       /* Keep long parallel transfers in order. A destination can be the
          source of the very next move, including across triples. */
       do {
-        regs[s->a] = regs[s->b];
-        regs[s->c] = regs[s->d];
-        regs[s->words[0]] = regs[s->words[1]];
+        zx_transfer_register(regs + s->a, regs + s->b);
+        zx_transfer_register(regs + s->c, regs + s->d);
+        zx_transfer_register(regs + s->words[0], regs + s->words[1]);
         ++s;
       } while (s->op == STEP_MOVE3);
       /* Finish a partial group without another trip through dispatch. */
       if (s->op == STEP_MOVE || s->op == STEP_MOVE2) {
-        regs[s->a] = regs[s->b];
+        zx_transfer_register(regs + s->a, regs + s->b);
         if (s->op == STEP_MOVE2) {
-          regs[s->c] = regs[s->d];
+          zx_transfer_register(regs + s->c, regs + s->d);
         }
         ++s;
       }
@@ -1455,19 +1472,19 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     continue;
 #if !defined(__ANDROID__) || !defined(__ARM_NEON)
     ZX_STEP_CASE(STEP_MOVE2)
-    regs[s->a] = regs[s->b];
-    regs[s->c] = regs[s->d];
+    zx_transfer_register(regs + s->a, regs + s->b);
+    zx_transfer_register(regs + s->c, regs + s->d);
     NEXT()
 #endif
     ZX_STEP_CASE(STEP_MOVE)
-    regs[s->a] = regs[s->b];
+    zx_transfer_register(regs + s->a, regs + s->b);
     NEXT()
     ZX_STEP_CASE(STEP_MOVE2_CLEAR)
-    regs[s->a] = regs[s->b];
-    regs[s->c] = regs[s->d];
+    zx_transfer_register(regs + s->a, regs + s->b);
+    zx_transfer_register(regs + s->c, regs + s->d);
     goto clear_tail;
     ZX_STEP_CASE(STEP_MOVE_CLEAR)
-    regs[s->a] = regs[s->b];
+    zx_transfer_register(regs + s->a, regs + s->b);
   clear_tail:
     zx_clear_values(regs + s->words[0], s->words[1]);
     NEXT()
@@ -1555,9 +1572,9 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
 #endif
     ZX_STEP_CASE(STEP_MOVE_JUMP)
     ZX_STEP_CASE(STEP_MOVE2_JUMP)
-    regs[s->a] = regs[s->b];
+    zx_transfer_register(regs + s->a, regs + s->b);
     if (s->op == STEP_MOVE2_JUMP) {
-      regs[s->c] = regs[s->d];
+      zx_transfer_register(regs + s->c, regs + s->d);
     }
     SEEN()
     s = plan->steps + s->words[0];
