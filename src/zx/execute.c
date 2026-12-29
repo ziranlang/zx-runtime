@@ -177,11 +177,14 @@ enum {
 #define X(name, value) ZX_ENTRY(STEP_F64_##name) ZX_ENTRY(STEP_F64_##name##_K)
                       ZX_FLOAT_STEPS(X)
 #undef X
+                          STEP_COUNT
 };
 #undef ZX_ENTRY
 
+_Static_assert(STEP_COUNT <= UINT8_MAX + 1, "step opcode must fit in one byte");
+
 typedef struct {
-  uint16_t op;
+  uint8_t op;
 
   union {
     uint16_t advance; /* Distance to the true successor of a conditional step. */
@@ -1458,21 +1461,23 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
 #ifdef ZX_RELATIVE_DISPATCH
 #define ZX_STEP_CASE(id) op_##id:
 #define ZX_ENTRY(id) [id] = &&op_##id - &&bad_opcode,
-    static const int32_t offsets[] = {ZX_BASE_STEPS(ZX_ENTRY)
+    /* Cover the full byte so dispatch needs no range branch. Unused entries
+       have displacement zero and therefore still reach bad_opcode. */
+    static const int32_t offsets[UINT8_MAX + 1] = {ZX_BASE_STEPS(ZX_ENTRY)
 #define X(name, value) ZX_ENTRY(STEP_I32_##name) ZX_ENTRY(STEP_I32_##name##_K)
-                                          ZX_I32_STEPS(X)
+                                                       ZX_I32_STEPS(X)
 #undef X
 #define X(name, value) ZX_ENTRY(STEP_COMPARE_##name) ZX_ENTRY(STEP_COMPARE_##name##_K)
-                                              ZX_COMPARE_STEPS(X)
+                                                           ZX_COMPARE_STEPS(X)
 #undef X
 #define X(name, value) ZX_ENTRY(STEP_TEST_##name) ZX_ENTRY(STEP_TEST_##name##_K)
-                                                  ZX_COMPARE_STEPS(X)
+                                                               ZX_COMPARE_STEPS(X)
 #undef X
 #define X(name, value) ZX_ENTRY(STEP_IF_##name) ZX_ENTRY(STEP_IF_##name##_K)
-                                                      ZX_COMPARE_STEPS(X)
+                                                                   ZX_COMPARE_STEPS(X)
 #undef X
 #define X(name, value) ZX_ENTRY(STEP_F64_##name) ZX_ENTRY(STEP_F64_##name##_K)
-                                                          ZX_FLOAT_STEPS(X)
+                                                                       ZX_FLOAT_STEPS(X)
 #undef X
     };
 #undef ZX_ENTRY
