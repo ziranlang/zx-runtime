@@ -464,6 +464,7 @@ typedef struct {
      stack_bytes, or the default size when that is zero. */
   uint32_t stack, stack_limit, stack_bytes, size;
   unsigned char *ref_grains; /* Which bytes may hold a dynamic value. */
+  ZxValue **globals;         /* The slots of each module, once compiled code runs. */
   uint32_t top;
   uint32_t bins[32];
   ZxMemoryRef *refs;

@@ -510,6 +510,7 @@ static inline void zx_memory_dispose(ZxMemory *m) {
   free(m->base);
 #endif
   free(m->ref_grains);
+  free(m->globals);
   free(m->refs);
   memset(m, 0, sizeof *m);
 }
