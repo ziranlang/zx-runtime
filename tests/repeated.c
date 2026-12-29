@@ -35,6 +35,7 @@ enum {
   MOVES,
   TESTS,
   FILL,
+  COPY_BYTES,
   SHADOW,
   GATHER,
   ORDERED,
@@ -192,6 +193,16 @@ static ZxInstruction fill[] = {
     I(ZX_OP_RETURN, 5),
 };
 
+/* The void result reuses the destination address. */
+static ZxInstruction copy_bytes[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_NUMBER, 2, 0, NINE),
+    I(ZX_OP_LINE, 93),
+    I(ZX_OP_TYPED_MEMORY, 0, ZX_MEMORY_COPY, 0, 1, 2),
+    I(ZX_OP_RETURN, 0),
+};
+
 /* Reuse the size register for each result, including the void release. */
 static ZxInstruction shadow[] = {
     I(ZX_OP_ARGUMENT, 0, 0),
@@ -328,6 +339,7 @@ int main(void) {
       [MOVES] = FUNCTION(moves, 1, any),
       [TESTS] = FUNCTION(tests, 1, number),
       [FILL] = FUNCTION(fill, 2, any),
+      [COPY_BYTES] = FUNCTION(copy_bytes, 2, any),
       [SHADOW] = FUNCTION(shadow, 1, number),
       [GATHER] = FUNCTION(gather, 2, any),
       [ORDERED] = FUNCTION(ordered, 3, any),
@@ -403,6 +415,19 @@ int main(void) {
     assert(result.type == ZX_NUMBER && result.number == i * 257);
   }
   assert(r.steps->sites[FILL].tidied);
+  /* Overlapping byte and reference copies before and after planning. */
+  for (unsigned i = 0; i < 32; i++) {
+    uint32_t from = base + (i & 1), to = base + 1 - (i & 1);
+    memset(r.memory.base + base, 0, 16);
+    r.memory.base[from + 8] = (unsigned char)i;
+    if (i & 2) {
+      zx_memory_store_value(&r.memory, from + 1, zx_number(i));
+    }
+    result = call(&r, COPY_BYTES, zx_number(to), zx_number(from), 2);
+    assert(result.type == ZX_VOID && r.memory.base[to + 8] == i);
+    assert(zx_memory_load_value(&r.memory, to + 1).number == (i & 2 ? i : 0));
+  }
+  assert(r.steps->sites[COPY_BYTES].steps);
   uint32_t top = zx_memory_stack_enter(&r.memory, 0);
   for (unsigned i = 0; i < 32; i++) {
     uint32_t size = i % 2 ? 17 : 8;

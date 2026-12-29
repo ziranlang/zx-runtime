@@ -134,6 +134,7 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_ELEMENT)                                                                      \
   X(STEP_ARITHMETIC)                                                                   \
   X(STEP_NUMERIC)                                                                      \
+  X(STEP_MEMORY)                                                                       \
   X(STEP_STACK_ENTER)                                                                  \
   X(STEP_STACK_LEAVE)                                                                  \
   X(STEP_WHOLE)                                                                        \
@@ -608,6 +609,16 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
   case ZX_OP_TYPED_MEMORY:
     if (n != 5 || a[0] >= f->registers || !zx_step_registers(f, a, 2, 5)) {
       return 0;
+    }
+    /* The address-only operations have fixed result kinds. Resolve them
+       once and keep all three inputs until the result is ready. */
+    if (a[1] <= ZX_MEMORY_ZEROED || a[1] == ZX_MEMORY_LENGTH) {
+      ZxStep *step = zx_step_add(w, STEP_MEMORY, a[0], a[2], a[3], a[4]);
+      uint32_t types[3];
+      step->words[0] = a[1];
+      zx01_memory_shape(a[1], types, &step->words[1]);
+      zx_step_seen(w, step);
+      return 1;
     }
     if (a[1] == ZX_MEMORY_ENTER || a[1] == ZX_MEMORY_LEAVE) {
       op = a[1] == ZX_MEMORY_ENTER ? STEP_STACK_ENTER : STEP_STACK_LEAVE;
@@ -1792,6 +1803,16 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       } else {
         regs[s->a] = zx_typed_convert(s->b, ZX01_F64, ZX01_I32, *value);
       }
+      NEXT()
+    }
+    ZX_STEP_CASE(STEP_MEMORY) {
+      SEEN()
+      zx_heap_safepoint(r);
+      uint32_t value = zx_memory_operation(&r->memory, s->words[0],
+                                           zx_typed_address(regs[s->b]),
+                                           zx_typed_address(regs[s->c]),
+                                           zx_typed_address(regs[s->d]));
+      regs[s->a] = s->words[1] ? zx_typed_value(ZX01_I32, value) : zx_void();
       NEXT()
     }
     ZX_STEP_CASE(STEP_STACK_ENTER)

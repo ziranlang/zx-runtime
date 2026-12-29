@@ -412,43 +412,35 @@ static inline void zx_memory_mark(ZxMemory *m, void (*mark)(ZxValue)) {
   }
 }
 
-/* memmove semantics, carrying dynamic values to their new addresses. */
-static void zx_memory_copy(ZxMemory *m, uint32_t to, uint32_t from, uint32_t bytes) {
-  if (!bytes) {
-    return;
-  }
-  zx_memory_check(m, from, bytes);
-  zx_memory_check(m, to, bytes);
-  int refs = zx_memory_range_has_refs(m, from, from + bytes);
-  ZxMemoryRef *moved = NULL;
+/* Collect references before moving any bytes, including overlapping ranges. */
+static __attribute__((noinline)) void
+zx_memory_copy_refs(ZxMemory *m, uint32_t to, uint32_t from, uint32_t bytes) {
   uint32_t count = 0;
-  if (refs) {
-    /* At most one collected reference per source byte, and at most one per
-       table entry; the small path never walks the whole table. */
-    size_t bound = bytes <= ZX_MEMORY_PAGE ? bytes : m->ref_count;
-    moved = malloc(bound * sizeof *moved);
-    if (!moved) {
-      zx_error("out of memory");
-    }
-    if (bytes <= ZX_MEMORY_PAGE) {
-      /* The block lists its own references: collect them from the surviving
-         markers instead of walking the whole table on every small copy. */
-      uint32_t stop = m->size - 3 < from + bytes ? m->size - 3 : from + bytes;
-      for (uint32_t at = from; at < stop; at++) {
-        if (zx_memory_word(m, at) == zx_memory_marker(at)) {
-          const ZxMemoryRef *ref = &m->refs[zx_memory_slot(m, at)];
-          if (ref->address == at) {
-            moved[count++] = (ZxMemoryRef){to + (at - from), ref->value};
-          }
+  /* At most one collected reference per source byte, and at most one per
+     table entry; the small path never walks the whole table. */
+  size_t bound = bytes <= ZX_MEMORY_PAGE ? bytes : m->ref_count;
+  ZxMemoryRef *moved = malloc(bound * sizeof *moved);
+  if (!moved) {
+    zx_error("out of memory");
+  }
+  if (bytes <= ZX_MEMORY_PAGE) {
+    /* The block lists its own references: collect them from the surviving
+       markers instead of walking the whole table on every small copy. */
+    uint32_t stop = m->size - 3 < from + bytes ? m->size - 3 : from + bytes;
+    for (uint32_t at = from; at < stop; at++) {
+      if (zx_memory_word(m, at) == zx_memory_marker(at)) {
+        const ZxMemoryRef *ref = &m->refs[zx_memory_slot(m, at)];
+        if (ref->address == at) {
+          moved[count++] = (ZxMemoryRef){to + (at - from), ref->value};
         }
       }
-    } else {
-      for (uint32_t i = 0; i < m->ref_capacity; i++) {
-        uint32_t address = m->refs[i].address;
-        if (address >= from && address < from + bytes &&
-            zx_memory_word(m, address) == zx_memory_marker(address)) {
-          moved[count++] = (ZxMemoryRef){to + (address - from), m->refs[i].value};
-        }
+    }
+  } else {
+    for (uint32_t i = 0; i < m->ref_capacity; i++) {
+      uint32_t address = m->refs[i].address;
+      if (address >= from && address < from + bytes &&
+          zx_memory_word(m, address) == zx_memory_marker(address)) {
+        moved[count++] = (ZxMemoryRef){to + (address - from), m->refs[i].value};
       }
     }
   }
@@ -457,6 +449,21 @@ static void zx_memory_copy(ZxMemory *m, uint32_t to, uint32_t from, uint32_t byt
     zx_memory_store_value(m, moved[i].address, moved[i].value);
   }
   free(moved);
+}
+
+/* Most copies only need the range checks and the byte move. Keep the
+   temporary reference table and its cleanup off that path. */
+static void zx_memory_copy(ZxMemory *m, uint32_t to, uint32_t from, uint32_t bytes) {
+  if (!bytes) {
+    return;
+  }
+  zx_memory_check(m, from, bytes);
+  zx_memory_check(m, to, bytes);
+  if (!zx_memory_range_has_refs(m, from, from + bytes)) {
+    memmove(m->base + to, m->base + from, bytes);
+    return;
+  }
+  zx_memory_copy_refs(m, to, from, bytes);
 }
 
 /* The bytes before the first zero byte at ADDRESS, which the array must hold. */
