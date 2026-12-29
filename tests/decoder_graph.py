@@ -91,7 +91,10 @@ def main():
     body += function_record(1, 0, [block([], op(1, 4, 16), op(65, 4, 8, 0),
         op(1, 4, 51), op(1, 4, 0xfffffffe), op(1, 4, 8), op(14, 4, 3, 4),
         op(12, 4, 2, 5), op(12, 4, 6, 4), op(12, 4, 7, 5), op(48, 0, 2, 1, 8),
-        op(47, 4, 4, 1), op(65, 0, 9, 0), op(82, 0, 9))])
+        # Store the first slot's address in the second slot. The second load
+        # consumes the first load's result on both cold and planned paths.
+        op(1, 4, 4), op(12, 4, 1, 9), op(48, 0, 2, 10, 1),
+        op(47, 4, 4, 10), op(47, 4, 4, 11), op(65, 0, 9, 0), op(82, 0, 12))])
     body += words(0, 0, 0xffffffff, 0xffffffff, 0)
     image = output / 'decoder-graph.zx'
     image.write_bytes(envelope(1, body))

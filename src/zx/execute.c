@@ -172,10 +172,12 @@ enum {
 
 typedef struct {
   uint16_t op;
+
   union {
     uint16_t advance; /* Distance to the true successor of a conditional step. */
     uint16_t loaded;  /* Destination of an indexed word load. */
   };
+
   /* Source line to record before the step runs, or zero. */
   uint32_t line;
   uint32_t a, b, c, d;
@@ -659,8 +661,8 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     if (op == STEP_STORE_WORD || op == STEP_STORE_POINTER) {
       ZxStep *last = zx_step_last(w);
       if (last && last->op == STEP_I32_ADD_K && last->a == a[1]) {
-        last->op = op == STEP_STORE_WORD ? STEP_STORE_OFFSET_WORD
-                                         : STEP_STORE_OFFSET_POINTER;
+        last->op =
+            op == STEP_STORE_WORD ? STEP_STORE_OFFSET_WORD : STEP_STORE_OFFSET_POINTER;
         last->c = a[2];
         zx_step_seen(w, last);
         return 1;
@@ -700,9 +702,9 @@ static int zx_step_guarded_global(const ZxSteps *plan) {
   }
   const ZxStep *steps = plan->steps, *test = steps + 1;
   uint32_t value = steps->a;
-  if (steps->op != STEP_GLOBAL_GET || test->op != STEP_TEST_0_K ||
-      test->number != 0 || test->b != value || test->a == value ||
-      test->d == value || test->c <= 1 || test->c >= plan->count) {
+  if (steps->op != STEP_GLOBAL_GET || test->op != STEP_TEST_0_K || test->number != 0 ||
+      test->b != value || test->a == value || test->d == value || test->c <= 1 ||
+      test->c >= plan->count) {
     return 0;
   }
   uint32_t i = test->c;
@@ -1399,6 +1401,14 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
         regs[s->words[0]] = regs[s->words[1]];
         ++s;
       } while (s->op == STEP_MOVE3);
+      /* Finish a partial group without another trip through dispatch. */
+      if (s->op == STEP_MOVE || s->op == STEP_MOVE2) {
+        regs[s->a] = regs[s->b];
+        if (s->op == STEP_MOVE2) {
+          regs[s->c] = regs[s->d];
+        }
+        ++s;
+      }
       continue;
       ZX_STEP_CASE(STEP_MOVE2)
       regs[s->a] = regs[s->b];
@@ -1806,9 +1816,14 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       NEXT()
     }
     ZX_STEP_CASE(STEP_LOAD_WORD) {
-      SEEN()
-      NUMBER(s->a, zx_memory_word(&r->memory, (uint32_t)regs[s->b].number + s->d));
-      NEXT()
+      /* Each load may supply the base of the next one. Keep the checks and
+         line updates in order while skipping dispatch between field reads. */
+      do {
+        SEEN()
+        NUMBER(s->a, zx_memory_word(&r->memory, (uint32_t)regs[s->b].number + s->d));
+        ++s;
+      } while (s->op == STEP_LOAD_WORD);
+      continue;
     }
     ZX_STEP_CASE(STEP_LOAD)
     SEEN()
