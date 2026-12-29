@@ -31,6 +31,21 @@ int main(void) {
     roots[i] = zx_number(i);
     data[i + 1] = i % 251;
   }
+#ifdef ZX_LINUX_TEXT_SSE2
+  if (__builtin_cpu_supports("avx512f")) {
+    for (size_t n = 0; n <= 97; n++) {
+      assert(scalar_prefix(roots, n) == n / 16 * 16);
+      for (size_t i = 0; i < n; i++) {
+        for (int tag = -2; tag <= ZX_CELL; tag++) {
+          roots[i].type = tag;
+          size_t stop = tag < 0 || tag >= ZX_STRING ? i : n;
+          assert(scalar_prefix(roots, n) == stop / 16 * 16);
+        }
+        roots[i] = zx_number(i);
+      }
+    }
+  }
+#endif
   ZxHeap h = {.text = units, .length = N};
   assert(zx_encode_utf8(&h, encoded) == 2 * N);
   MEASURE("search", sink = view_search(&v, 253, 0, 1, 0));

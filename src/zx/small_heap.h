@@ -300,7 +300,21 @@ static inline void *zx_heap_block(ZxRuntime *r, size_t bytes, size_t clear) {
   slot = (ZxSlotHeader *)run->next;
   run->next += run->stride;
   slot->page = run->page;
-#if defined(__ANDROID__) && defined(__ARM_NEON)
+#if defined(__GNUC__) && defined(__x86_64__) && defined(__SSE2__) && !defined(__ILP32__)
+  /* The allocator owns precisely this header. Never clear the start of a
+     caller-initialized text or record, even on a reused, unaligned slot. */
+  if (clear == sizeof(ZxHeap)) {
+    _Static_assert(sizeof(ZxHeap) == 64, "x86-64 heap header");
+    ZxHeap *heap = (ZxHeap *)(slot + 1);
+    __asm__("pxor %%xmm0, %%xmm0\n\tmovdqu %%xmm0, (%1)\n\t"
+            "movdqu %%xmm0, 16(%1)\n\tmovdqu %%xmm0, 32(%1)\n\t"
+            "movdqu %%xmm0, 48(%1)"
+            : "=m"(*heap)
+            : "r"(heap)
+            : "xmm0");
+    return heap;
+  }
+#elif defined(__ANDROID__) && defined(__ARM_NEON)
   /* Text and record builders fill the payload themselves. Clear exactly
      their header, leaving the bytes immediately following it untouched. */
   if (clear == sizeof(ZxHeap)) {

@@ -4816,11 +4816,46 @@ static void mark(ZxValue value) {
   mark_into(&pending, value);
 }
 
+#ifdef ZX_LINUX_TEXT_SSE2
+/* Reduce sixteen tags to four unsigned maxima. Only the first word in each
+   slot is a tag. Payload and padding lanes cannot influence the result.
+   Negative tags (including boxed locals) must reach mark_into. */
+__attribute__((target("avx512f"))) static size_t scalar_prefix(const ZxValue *values,
+                                                               size_t count) {
+  _Static_assert(sizeof(ZxValue) == 16 && offsetof(ZxValue, type) == 0 &&
+                     sizeof values->type == 4 && ZX_STRING == 3,
+                 "ZX tag layout");
+  __m512i limit = _mm512_set1_epi32(ZX_STRING - 1);
+  size_t i = 0;
+  for (; count - i >= 16; i += 16) {
+    const ZxValue *p = values + i;
+    unsigned mask;
+    __asm__("vmovdqu32 (%1), %%zmm0\n\tvmovdqu32 128(%1), %%zmm1\n\t"
+            "vpmaxud 64(%1), %%zmm0, %%zmm0\n\tvpmaxud 192(%1), %%zmm1, %%zmm1\n\t"
+            "vpmaxud %%zmm1, %%zmm0, %%zmm0\n\tvpcmpud $1, %%zmm0, %2, %%k1\n\t"
+            "kmovw %%k1, %0"
+            : "=r"(mask)
+            : "r"(p), "v"(limit), "m"(*(const ZxValue(*)[16])p)
+            : "zmm0", "zmm1", "k1");
+    if (mask & 0x1111) {
+      break;
+    }
+  }
+  return i;
+}
+#endif
+
 /* Resolve the thread-local worklist once in the collector. On hosts with
    emulated TLS, resolving it inside this loop's function costs a runtime
    call for every nonempty object, even for arrays of scalars. */
 static void mark_values(ZxHeap **head, const ZxValue *values, size_t count) {
-#if defined(__ANDROID__) && defined(__ARM_NEON)
+#ifdef ZX_LINUX_TEXT_SSE2
+  if (count >= 64 && __builtin_cpu_supports("avx512f")) {
+    size_t skipped = scalar_prefix(values, count);
+    values += skipped;
+    count -= skipped;
+  }
+#elif defined(__ANDROID__) && defined(__ARM_NEON)
   while (count >= 4) {
     if (!zx_scalar_group(values)) {
       for (unsigned i = 0; i < 4; ++i) {

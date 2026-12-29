@@ -12,7 +12,7 @@
 - Search UTF-16 in both directions with ARM NEON or x86 SSE2, retaining AVX-512BW on Linux x86-64. Android ARM and Linux x86-64 also vectorize ASCII conversion. x86-64 converts runs of two-byte UTF-8 in both directions.
 - Functions whose branches copy many values no longer write past a buffer while the image loads.
 - Joining large byte strings can reuse an imported buffer after checking every byte.
-- Allocation skips untouched slots and collection returns unused slots in one pass. Garbage collection reuses page marks across shared snapshots, skips rescanning fully live record pages and avoids repeated thread-local lookups on Android.
+- On x86-64, allocation clears headers with SSE2 and AVX-512 collection skips runs of scalar roots. Allocation skips untouched slots and collection returns unused slots in one pass. Garbage collection reuses page marks across shared snapshots, skips rescanning fully live record pages and avoids repeated thread-local lookups on Android.
 - Large dense array slices avoid clearing storage before copying and can append one item without growing.
 - Native hosts can read embedded resources in place while keeping full startup validation. Resources added later are freed when the app closes.
 - Concurrent first calls keep image decoding errors separate until the caller handles them.
