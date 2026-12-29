@@ -26,7 +26,7 @@ def main():
     args = parser.parse_args()
     output = args.build_dir.resolve(strict=True)
     body = words(1, 2) + b'm\0\0\0' + words(0, 2, 0, 0, 0, 0, 4, 0)
-    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 27 + 1)
+    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 54 + 1)
     body += function_record(0, 0, [block([], op(82))])
     for i in range(1, 2048):
         body += function_record(1, 0, [block([], op(37, 4, i + 1), op(82, 0, 0))])
@@ -77,6 +77,15 @@ def main():
             block([], op(1, 4, 1), op(1, 4, 8), op(1, 4, 64), op(80, 0, 2, 3, *edge)),
             block([4, 4, 4], op(12, 4, 3, 3), op(12, 4, 6, 4), op(12, 4, 7, 7),
                   op(12, 4, 8, 5), op(82, 0, 9))])
+    # Serialize the destination first to exercise the same transfers with
+    # fixed parameter slots, including cycles that require a scratch slot.
+    for edge in product(range(3), repeat=3):
+        body += function_record(1, 0, [
+            block([], op(80, 0, 2, 0)),
+            block([4, 4, 4], op(12, 4, 0, 0), op(12, 4, 3, 1), op(12, 4, 4, 4),
+                  op(12, 4, 5, 2), op(82, 0, 6)),
+            block([], op(1, 4, 1), op(1, 4, 8), op(1, 4, 64),
+                  op(80, 0, 1, 3, *(7 + i for i in edge)))])
     # Repeated calls cross the step threshold. Keep the stride and scaled
     # offset live after unsigned wraparound, then read the stored result back.
     body += function_record(1, 0, [block([], op(1, 4, 16), op(65, 4, 8, 0),

@@ -25,7 +25,7 @@ typedef struct {
 typedef struct {
   uint32_t start, edges[2], count;
   int seen, signature;
-  uint32_t params, *types;
+  uint32_t params, *types, *slots;
   uint32_t scratch, high, clear;
   int looped;
 } Block01;
@@ -724,11 +724,52 @@ static void parameter_type01(Decode01 *d, Block01 *b, unsigned i, uint32_t type)
   b->types[i] = type;
 }
 
+/* Keep the parameter range contiguous for scope cleanup, but choose its
+   order once, from the first forward edge. Preserve existing identities
+   before matching duplicate arguments to the remaining free slots. */
+static void layout01(Block01 *b, uint32_t base, const uint32_t *src) {
+  uint32_t n = b->params, i = 0;
+  while (i < n && (src[i] - base >= n || src[i] - base == i)) {
+    i++;
+  }
+  if (i == n) {
+    return;
+  }
+  uint32_t *slots = b->slots = alloc(n, 3 * sizeof *slots);
+  /* The middle range holds one transfer in physical order. Valid parameter
+     types are nonzero, so the last range also tracks occupied slots. */
+  uint32_t *types = slots + n + n;
+  for (i = 0; i < n; i++) {
+    slots[i] = UINT32_MAX;
+    if (src[i] - base == i) {
+      slots[i] = i;
+      types[i] = b->types[i];
+    }
+  }
+  for (i = 0; i < n; i++) {
+    uint32_t k = src[i] - base;
+    if (k < n && !types[k]) {
+      slots[i] = k;
+      types[k] = b->types[i];
+    }
+  }
+  for (uint32_t k = 0, j = 0; j < n; j++) {
+    if (slots[j] == UINT32_MAX) {
+      while (types[k]) {
+        k++;
+      }
+      slots[j] = k;
+      types[k++] = b->types[j];
+    }
+  }
+}
+
 static void edge01(Decode01 *d, uint32_t *edge) {
   uint32_t target = edge[0];
   require01(d->in, target && target < d->blocks, "invalid branch target");
   Block01 *block = &d->cfg[d->block], *dest = &d->cfg[target];
   block->edges[block->count++] = target;
+  int first = !dest->signature;
   signature01(d, dest, edge[1]);
   for (unsigned i = 0; i < edge[1]; i++) {
     uint32_t id = edge[2 + i];
@@ -736,6 +777,9 @@ static void edge01(Decode01 *d, uint32_t *edge) {
     Value01 value = input01(d, id, type);
     parameter_type01(d, dest, i, value.type);
     edge[2 + i] = value.slot;
+  }
+  if (first && d->block && edge[1] > 1) {
+    layout01(dest, d->base, edge + 2);
   }
 }
 
@@ -806,7 +850,16 @@ static uint32_t schedule01(Decode01 *d, uint32_t base, uint32_t n, uint32_t *src
 static void transfer01(Decode01 *d, uint32_t *edge) {
   uint32_t n = edge[1], *src = edge + 2;
   uint32_t base = d->block || d->ends ? d->base : d->reg;
-  const uint32_t *types = d->cfg[edge[0]].types;
+  Block01 *dest = &d->cfg[edge[0]];
+  const uint32_t *types = dest->types;
+  if (dest->slots) {
+    uint32_t *ordered = dest->slots + n;
+    for (uint32_t i = 0; i < n; i++) {
+      ordered[dest->slots[i]] = src[i];
+    }
+    src = ordered;
+    types = ordered + n;
+  }
   require01(d->in, n <= UINT32_MAX - base, "edge register limit");
   uint32_t temp = d->reg > base + n ? d->reg : base + n;
   uint32_t forward = 0, backward = 0;
@@ -1438,6 +1491,11 @@ static void blocks01(Decode01 *d) {
     uint32_t params = block.parameters;
     if (d->block) {
       signature01(d, &d->cfg[d->block], params);
+      require01(in, params <= UINT32_MAX - base, "block register limit");
+      d->reg = base + params;
+      if (fn->registers < d->reg) {
+        fn->registers = d->reg;
+      }
     } else {
       require01(in, params == d->signature.arity, "block parameter mismatch");
     }
@@ -1446,7 +1504,12 @@ static void blocks01(Decode01 *d) {
       d->op_start = fn->length;
       if (d->block) {
         parameter_type01(d, &d->cfg[d->block], i, type);
-        define01(d, (Value01){.type = type, .slot = reg01(d)});
+        const uint32_t *slots = d->cfg[d->block].slots;
+        uint32_t slot = base + (slots ? slots[i] : i);
+        if (d->ends) {
+          d->ends[slot] = d->position;
+        }
+        define01(d, (Value01){.type = type, .slot = slot});
         continue;
       }
       require01(in, type == zx_image_word(d->signature.types + 4 * i),
@@ -1742,6 +1805,8 @@ static void body01(Decode01 *d) {
   clear_ranges01(d, work);
   promote01(fn);
   for (uint32_t i = 1; i < d->blocks; i++) {
+    free(d->cfg[i].slots);
+    d->cfg[i].slots = NULL;
     free(d->cfg[i].types);
     d->cfg[i].types = NULL;
   }
@@ -1860,6 +1925,7 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
   free(d.ends);
   free(d.uses);
   for (uint32_t i = 1; graph.blocks && i < d.blocks; i++) {
+    free(graph.blocks[i].slots);
     free(graph.blocks[i].types);
   }
   free(operands.words);
