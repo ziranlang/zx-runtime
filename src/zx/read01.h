@@ -1986,7 +1986,7 @@ static void check_operand01(Reader *in, const ZxProgram *p, const ZxInstruction 
    form of a function needs them to hold its values without tags. */
 static void keep_results01(const Decode01 *d) {
   ZxFunction *f = d->fn;
-  if (d->environment || d->initializer || f->captures || d->signature.pack ||
+  if (d->environment || f->captures || d->signature.pack ||
       d->signature.async || !f->length) {
     return;
   }

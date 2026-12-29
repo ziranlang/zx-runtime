@@ -16,7 +16,8 @@ typedef struct {
 struct ZxRuntime;
 struct ZxProgram;
 
-/* Classify a verified image without initializing any guest code. */
+/* Classify a verified image without initializing any guest code. The initializer of its
+ * root module must be decoded, see zx_ready_function. */
 int zx_image_is_library(const struct ZxRuntime *);
 
 /* Machine code for later launches of the same image by the same runner file. Call

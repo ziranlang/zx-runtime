@@ -1376,9 +1376,6 @@ static uint8_t *x86_publish(X86Room *room, const uint8_t *bytes, size_t count,
     return NULL;
   }
   uint8_t *pages = room->base + room->used;
-  if (mprotect(pages, need, PROT_READ | PROT_WRITE)) {
-    return NULL;
-  }
   memcpy(pages + skip, bytes, count);
   x86_fix(pages + skip, fixes, fix_count, (uintptr_t)word_enter, (uintptr_t)plan);
   if (mprotect(pages, need, PROT_READ | PROT_EXEC)) {
@@ -1402,7 +1399,7 @@ static X86Room *x86_room(ZxRuntime *r) {
     r->steps->code = room;
     r->steps->release = x86_release;
     void *base = sysconf(_SC_PAGESIZE) == X86_PAGE
-                     ? mmap(NULL, X86_ROOM, PROT_NONE,
+                     ? mmap(NULL, X86_ROOM, PROT_READ | PROT_WRITE,
                             MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0)
                      : MAP_FAILED;
     if (base != MAP_FAILED) {

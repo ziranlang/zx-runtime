@@ -24,7 +24,7 @@ typedef struct {
   /* The plan, its code and the fixes follow, each at a multiple of eight. */
 } WordRecord;
 
-static const char word_kept_magic[8] = "ZXCODE1";
+static const char word_kept_magic[8] = "ZXCODE2";
 
 enum { WORD_REFUSED = 1 };
 
@@ -128,7 +128,6 @@ static void word_keep(char *to, const ZxWords *plan, const X86Fresh *fresh,
 #undef WORD_DISTANCE
   copy->turns = 0;
   copy->entry = copy->start = NULL;
-  copy->code = NULL;
   copy->closure = NULL;
   uint8_t *code = (uint8_t *)copy + word_eights(size);
   memcpy(code, fresh->code, fresh->size);

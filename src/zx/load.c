@@ -133,7 +133,8 @@ void zx_load_resident(ZxRuntime *r, const unsigned char *bytes, size_t size,
 
 void zx_load_resident_trusted(ZxRuntime *r, const unsigned char *bytes, size_t size,
                               const ZxImageBindings *bindings) {
-  load_resident(r, bytes, size, bindings, 1, DECODE_INITIALIZERS01);
+  /* An earlier launch has checked the initializers. They decode on their first call. */
+  load_resident(r, bytes, size, bindings, 1, DECODE_INDEXED01);
 }
 
 #ifndef ZX_PORTABLE

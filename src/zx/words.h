@@ -105,12 +105,17 @@ static __attribute__((noinline)) void word_step_any(ZxRuntime *r, uint64_t *regs
   }
   word_link(r, regs, s);
   zx_heap_safepoint(r);
-  if (!plan->code) {
-    /* Kept code runs before anything has decoded the function. */
+  const uint32_t *words = (const uint32_t *)(const void *)(box + s->b);
+  ZxInstruction copy = {words[0], words[1], (uint32_t *)(uintptr_t)(words + 2)};
+  const ZxInstruction *instruction = &copy, *code = &copy;
+  if (copy.op == ZX_OP_TYPED_UNBOX) {
+    /* Its message names the expression, which it finds in the code before it. Kept code
+       runs before anything has decoded the function. */
     zx_ready_function(r, plan->function);
-    ((ZxWords *)(uintptr_t)plan)->code = r->program.functions[plan->function].code;
+    code = r->program.functions[plan->function].code;
+    instruction = code + s->k;
   }
-  zx_step_any(r, &word_frame(regs)->frame, plan->code + s->k, plan->code, NULL, 0);
+  zx_step_any(r, &word_frame(regs)->frame, instruction, code, NULL, 0);
   if (s->c) {
     regs[s->a] = word_raw(s->c, values[s->a]);
   }

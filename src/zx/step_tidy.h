@@ -81,6 +81,11 @@ static TidyShape tidy_shape(const ZxInstruction *code) {
   case ZX_OP_NULL:
   case ZX_OP_BUILTIN:
     WRITES(0, 0, 1);
+  case ZX_OP_CLOSURE:
+    if (n > 2) {
+      s.known = 0; /* It captures. */
+    }
+    WRITES(0, 0, 0);
   case ZX_OP_STRING:
   case ZX_OP_ARGUMENT:
   case ZX_OP_GLOBAL_GET:

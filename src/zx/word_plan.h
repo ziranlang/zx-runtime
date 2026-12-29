@@ -143,7 +143,7 @@ typedef union {
 
 typedef struct {
   uint32_t reg;
-  uint8_t type;
+  uint32_t type;
 } ZxWordBox;
 
 /* A loop that a call already in progress can continue in: the instruction and the
@@ -176,7 +176,6 @@ struct ZxWords {
   ZxHeap *closure;
   uint32_t *lines; /* The source line of each step. */
   ZxWordBox *boxes;
-  const ZxInstruction *code; /* The original instructions. */
   ZxWordLoop *loops;
   uint32_t loop_count;
   ZxWordStep steps[];
@@ -831,7 +830,7 @@ static void word_box(WordWriter *w, uint32_t reg, uint32_t type) {
       zx_error("out of memory");
     }
   }
-  w->boxes[w->box_count++] = (ZxWordBox){reg, (uint8_t)type};
+  w->boxes[w->box_count++] = (ZxWordBox){reg, type};
 }
 
 /* Runs the instruction itself on tagged copies of its operands. */
@@ -861,7 +860,13 @@ static void word_any(WordWriter *w, const WordInstruction *in) {
   if (in->shape.extra >= 0) {
     w->failed = 1;
   }
-  word_add(w, WORD_ANY, in->target == TIDY_NONE ? 0 : in->target, w->box_count - first,
+  uint32_t boxes = w->box_count - first;
+  /* The instruction follows its boxes, so that kept code needs no decoded body. */
+  word_box(w, in->code->op, in->code->count);
+  for (uint32_t j = 0; j < in->code->count; j += 2) {
+    word_box(w, a[j], j + 1 < in->code->count ? a[j + 1] : 0);
+  }
+  word_add(w, WORD_ANY, in->target == TIDY_NONE ? 0 : in->target, boxes,
            writes ? in->type : 0, 0, in->pc);
   ZxWordStep *more = word_add(w, 0, 0, 0, 0, 0, first);
   (void)more;
@@ -1303,6 +1308,7 @@ static void word_instruction(WordWriter *w, const WordInstruction *in) {
     word_call(w, in);
     return;
   case ZX_OP_STRING:
+  case ZX_OP_CLOSURE:
   case ZX_OP_NULL:
   case ZX_OP_BUILTIN:
   case ZX_OP_CALL:
@@ -1625,6 +1631,7 @@ static uint32_t word_blocks(const ZxProgram *p, const ZxFunction *f, uint32_t *b
     case ZX_OP_CAPTURE_GET:
     case ZX_OP_CAPTURE_SET:
       return 0;
+    case ZX_OP_CLOSURE:
     case ZX_OP_STRING:
     case ZX_OP_NULL:
     case ZX_OP_BUILTIN:
@@ -1637,7 +1644,9 @@ static uint32_t word_blocks(const ZxProgram *p, const ZxFunction *f, uint32_t *b
       *mixed |= word_results(f)[pc] >= WORD_DYNAMIC;
     }
   }
-  if (dynamic > f->length / 8) {
+  /* An initializer runs once. Its code pays off by saving the next launch the work of
+     decoding it, whatever it does. */
+  if (dynamic > f->length / 8 && p->modules[f->module].init != f - p->functions) {
     return 0;
   }
   block_of[0] = 1;
@@ -2293,7 +2302,6 @@ static ZxWords *zx_words_build(ZxRuntime *r, uint32_t index) {
         loop->count = w.box_count - loop->first;
       }
     }
-    plan->code = f->code;
     plan->boxes = w.boxes;
     plan->closure = zx_direct_closure(r, index).heap;
   }
