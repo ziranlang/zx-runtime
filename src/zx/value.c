@@ -4225,8 +4225,7 @@ ZxFrame zx_native_frame(ZxRuntime *r, ZxValue closure, const ZxValue *args, size
     memcpy(frame.locals, args, f->arity * sizeof *args);
   }
   for (size_t i = 0; i < f->arity; i++) {
-    if (f->parameters[i] != 255 && args[i].type != f->parameters[i] &&
-        !(f->parameters[i] == ZX_OBJECT && args[i].type == ZX_USERDATA)) {
+    if (!zx_parameter_matches(f->parameters[i], args + i)) {
       zx_error("function argument type mismatch");
     }
   }

@@ -1989,12 +1989,7 @@ ZxValue zx_interpret(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t 
 #else
     ZxFrame own, *frame = &own;
 #endif
-  if (zx_untyped_signature(function)) {
-    zx_enter_untyped(r, frame, closure, args, argc, function->registers,
-                     function->locals, function->arity);
-  } else {
-    *frame = zx_native_frame(r, closure, args, argc, function->registers);
-  }
+  zx_enter_checked(r, frame, closure, args, argc, function);
 #ifdef ZX_RESUMABLE
   frame->stack = stack;
   frame->stack_used = used;

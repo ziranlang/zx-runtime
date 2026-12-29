@@ -79,7 +79,15 @@ static void check_frame_reuse(void) {
         stack->values[i] = stale;
       }
       ZxFrame f;
-      zx_enter_untyped(&r, &f, closure, n ? args : NULL, n, 7, fn->locals, n);
+      fn->registers = 7;
+      if (extra) {
+        fn->parameters[0] = ZX_STRING;
+        fn->parameters[2] = ZX_NUMBER;
+        zx_enter_checked(&r, &f, closure, n ? args : NULL, n, fn);
+      } else {
+        memset(fn->parameters, 255, 5);
+        zx_enter_untyped(&r, &f, closure, n ? args : NULL, n, 7, fn->locals, n);
+      }
       r.frame = &f;
       zx_collect(&r);
       assert(r.heap_count == (n ? 2u : 1u));
@@ -101,6 +109,17 @@ static void check_frame_reuse(void) {
       assert(!r.frame && !r.depth && r.stack == stack && stack->used == 1);
     }
   }
+  ZxValue bad[] = {zx_utf8(&r, "first"), zx_number(2), zx_void(), zx_void(), zx_void()};
+  ZxValue error;
+  assert(!zx_protected_call(&r, closure, bad, 5, &error));
+  char *message = zx_to_utf8(&r, error);
+  assert(strstr(message, "function argument type mismatch"));
+  free(message);
+  /* Missing arguments arrive as void at the checked entry. */
+  assert(!zx_protected_call(&r, closure, bad, 1, &error));
+  message = zx_to_utf8(&r, error);
+  assert(strstr(message, "function argument type mismatch"));
+  free(message);
   zx_raise_runtime(NULL);
   zx_dispose(&r);
 }

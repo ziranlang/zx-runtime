@@ -346,7 +346,7 @@ static inline void zx_frame_begin(ZxRuntime *r, ZxFrame *frame, const ZxValue *a
 }
 #endif
 
-/* A verified untyped signature needs no parameter checks. The compiler passes
+/* Arguments here are already checked or accepted by an untyped signature. The compiler passes
    its compact register count here, while direct execution uses the full set.
    A frame that needs a new chunk or a diagnostic goes through the checked
    entry point before changing the current stack or call depth. */
@@ -400,6 +400,27 @@ static inline void zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closur
     zx_clear_values(values, slots);
   }
   zx_debug_enter(r, frame, &r->program.functions[closure.heap->function]);
+}
+
+static inline int zx_parameter_matches(unsigned char tag, const ZxValue *arg) {
+  return tag == 255 || arg->type == tag || (tag == ZX_OBJECT && arg->type == ZX_USERDATA);
+}
+
+/* Validate the caller's values before reusing the in-place frame path. Keep
+   errors on the ordinary entry so depth, arity and type diagnostics retain
+   their order, including when the stack needs to grow. */
+static inline void zx_enter_checked(ZxRuntime *r, ZxFrame *frame, ZxValue closure,
+                                    const ZxValue *args, size_t argc,
+                                    const ZxFunction *fn) {
+  if (argc >= fn->arity) {
+    for (uint32_t i = 0; i < fn->arity; i++) {
+      if (!zx_parameter_matches(fn->parameters[i], args + i)) {
+        *frame = zx_native_frame(r, closure, args, argc, fn->registers);
+        return;
+      }
+    }
+  }
+  zx_enter_untyped(r, frame, closure, args, argc, fn->registers, fn->locals, fn->arity);
 }
 
 /* Entries of each function, and the form its repeated runs use. A form is a plain
