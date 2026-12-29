@@ -237,6 +237,7 @@ enum { ZX_WORD_CALLS = 16 };
 
 struct ZxSteps {
   ZxWordCall *memo;
+  ZxHeap *direct;
   uint64_t turns;
   /* The original instructions or their tidied form, one for one. */
   const ZxInstruction *code;
@@ -1543,6 +1544,16 @@ static __attribute__((noinline)) void zx_step_unboxed(ZxRuntime *r, ZxFrame *fra
   zx_step_any(r, frame, original + pc, original, NULL, 0);
 }
 
+/* The runtime roots its direct closures until disposal. Keep the closure
+   itself here because growing the function table can move its item slots.
+   A plan earned by an indirect call may have no direct closure yet. */
+static inline ZxValue zx_step_closure(ZxRuntime *r, ZxSteps *plan) {
+  if (!plan->direct) {
+    plan->direct = zx_direct_closure(r, plan->function).heap;
+  }
+  return (ZxValue){ZX_FUNCTION, .heap = plan->direct};
+}
+
 /* Starts a call inside the loop. NULL sends it through the ordinary entry,
    which grows the stack or reports the failure. */
 static inline ZxStepFrame *zx_step_enter(ZxRuntime *r, const ZxSteps *plan,
@@ -2219,7 +2230,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
         }
       }
       if (callee && s->c == callee->arity && !callee->own_arguments &&
-          (next = zx_step_enter(r, callee, zx_direct_closure(r, s->b), 0,
+          (next = zx_step_enter(r, callee, zx_step_closure(r, callee), 0,
                                 callee->ordered_arguments ? s->c : 0))) {
         ZxValue *registers = next->frame.registers, *locals = next->frame.locals;
         if (callee->ordered_arguments) {

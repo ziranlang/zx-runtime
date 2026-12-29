@@ -426,8 +426,8 @@ static inline void zx_enter_checked(ZxRuntime *r, ZxFrame *frame, ZxValue closur
   zx_enter_untyped(r, frame, closure, args, argc, fn->registers, fn->locals, fn->arity);
 }
 
-/* Entries of each function, and the form its repeated runs use. A form is a plain
- * allocation without heap references. */
+/* Entries of each function, and the form its repeated runs use. The runtime roots
+ * any borrowed direct closure in its direct_functions array. */
 typedef struct ZxSteps ZxSteps;
 
 /* A host that can compile functions while a program runs sets this. The loop calls

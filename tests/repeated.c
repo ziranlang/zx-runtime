@@ -863,7 +863,28 @@ int main(void) {
   }
   assert(r.steps->sites[CHOOSE].steps && r.steps->sites[CHOOSE].tidied);
 
+  /* Earn the plan indirectly before any direct closure exists. */
+  ZxValue saved = globals[0];
+  globals[0] = zx_closure(&r, ORDERED, NULL, 0);
+  ZxValue ordered_args[] = {zx_number(1), zx_number(2), zx_number(3)};
   for (unsigned i = 0; i < 32; i++) {
+    result = zx_call_values(&r, globals[0], ordered_args, 3);
+    assert(result.heap->items[0].number == 3);
+  }
+  assert(r.steps->sites[ORDERED].steps &&
+         !r.direct_functions.heap->items[ORDERED].heap);
+  globals[0] = saved;
+  zx_collect(&r);
+
+  for (unsigned i = 0; i < 32; i++) {
+    if (i == 16) {
+      ZxHeap *direct = zx_direct_closure(&r, ORDERED).heap;
+      for (unsigned j = 0; j < FUNCTIONS * 2; j++) {
+        zx_array_push(&r, r.direct_functions, none);
+      }
+      zx_collect(&r);
+      assert(zx_direct_closure(&r, ORDERED).heap == direct);
+    }
     r.next_collection = 0;
     result = call(&r, GATHER, zx_number(i), zx_number(i + 3), 2);
     ZxValue *outer_values = result.heap->items;
