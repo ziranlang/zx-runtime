@@ -1,7 +1,7 @@
 #include <float.h>
 #include "guard_ids.h"
 
-static void create_array_element(ZxRuntime *, ZxValue, size_t, ZxValue);
+static void create_array_element(ZxRuntime *, ZxValue, uint64_t, ZxValue);
 
 /* A compiled body with an explicit receiver or an arguments binding has
  * private parameters. Keep those out of the callable's public signature. */

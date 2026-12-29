@@ -100,17 +100,17 @@ static ZxValue new_data_view(ZxRuntime *r, const ZxValue *args, size_t count,
     numeric_range_error(r, "invalid DataView length");
   }
   NumericView *view = allocate(sizeof *view);
-  *view = (NumericView){
-      .span = {buffer->shared ? NULL : buffer->bytes + offset, &buffer->detached},
-      .buffer = args[0],
-      .offset = offset,
-      .length = length,
-      .kind = ZX_TA_DATA_VIEW,
-      .width = 1,
-      .runtime = r,
-      .initial_offset = offset,
-      .initial_length = length,
-      .tracking = tracking};
+  *view = (NumericView){.span = {buffer->shared ? NULL : buffer->bytes + offset,
+                                 &buffer->detached, ZX_TA_DATA_VIEW},
+                        .buffer = args[0],
+                        .offset = offset,
+                        .length = length,
+                        .kind = ZX_TA_DATA_VIEW,
+                        .width = 1,
+                        .runtime = r,
+                        .initial_offset = offset,
+                        .initial_length = length,
+                        .tracking = tracking};
   ZxValue result = zx_userdata(r, &data_view_class, view, zx_void());
   result.heap->items[1] = proto;
   return result;

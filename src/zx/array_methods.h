@@ -103,7 +103,7 @@ static ZxValue object_tag(ZxRuntime *, ZxValue);
 
 /* Array result methods create own properties. They must not call inherited
  * setters, even when a custom species constructor supplies the result. */
-static void create_array_element(ZxRuntime *r, ZxValue array, size_t index,
+static void create_array_element(ZxRuntime *r, ZxValue array, uint64_t index,
                                  ZxValue value) {
   if (array.type == ZX_ARRAY && !array.heap->data && index < UINT32_MAX) {
     put_array_index(r, array, index, value);
@@ -124,7 +124,7 @@ static int array_like_has(ZxRuntime *, ZxValue, size_t);
 static ZxValue array_like_item(ZxRuntime *, ZxValue, size_t);
 
 static void append_flat(ZxRuntime *r, ZxValue out, ZxValue item, double depth,
-                        unsigned nesting, size_t *written) {
+                        unsigned nesting, uint64_t *written) {
   ZxValue live[] = {out, item};
   ZxRoots roots = {r->roots, live, 2};
   r->roots = &roots;
@@ -361,7 +361,9 @@ static ZxValue array_result(ZxRuntime *r, size_t length, int dense) {
 }
 
 static ZxValue array_flat(ZxRuntime *r, ZxValue source, double depth) {
-  size_t length = array_like_length(r, source), written = 0;
+  size_t length = array_like_length(r, source);
+  /* Flattened property indices can exceed the host address width on wasm32. */
+  uint64_t written = 0;
   ZxValue live[] = {source, zx_array(r, NULL, 0)};
   ZxRoots roots = {r->roots, live, 2};
   r->roots = &roots;
@@ -378,7 +380,8 @@ static ZxValue array_flat(ZxRuntime *r, ZxValue source, double depth) {
  * callback has shortened it. */
 static ZxValue visit_array(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *args,
                            size_t n, bool whole) {
-  size_t length = array_like_length(r, v), start = 0, written = 0;
+  size_t length = array_like_length(r, v), start = 0;
+  uint64_t written = 0;
   if (!n || args[0].type != ZX_FUNCTION) {
     property_error(r, "array callback must be a function");
   }
