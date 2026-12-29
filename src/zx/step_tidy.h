@@ -421,9 +421,13 @@ static int tidy_before(const Tidy *t, const ZxInstruction *code, uint64_t *now) 
 
 /* Finds the registers read after each branch target. With REMOVE the final walk
  * also drops writes without a reader. */
-static void tidy_live(Tidy *t, const ZxInstruction *code, ZxInstruction *remove) {
+static void tidy_live(Tidy *t, const ZxInstruction *code, ZxInstruction *remove,
+                      const unsigned char *loops, int has_loop) {
   size_t bytes = t->words * sizeof *t->now;
-  for (int again = 1, last = 0; again || last;) {
+  /* A reverse walk reaches every forward target before its predecessors.
+     Only a change at a backward target can affect earlier work in the walk.
+     Without back edges even dead writes can go on the first visit. */
+  for (int again = 1, last = remove && !has_loop; again || last;) {
     int changed = 0;
     memset(t->now, 0, bytes);
     for (uint32_t pc = t->f->length; pc-- > 0;) {
@@ -444,7 +448,9 @@ static void tidy_live(Tidy *t, const ZxInstruction *code, ZxInstruction *remove)
       if (t->label[pc] != TIDY_NONE) {
         uint64_t *set = t->live + (size_t)t->label[pc] * t->words;
         for (uint32_t i = 0; i < t->words; i++) {
-          changed |= (t->now[i] & ~set[i]) != 0;
+          if (loops[pc / 8] & (1u << (pc % 8))) {
+            changed |= (t->now[i] & ~set[i]) != 0;
+          }
           set[i] |= t->now[i];
           t->now[i] = set[i];
         }
@@ -529,6 +535,7 @@ static ZxInstruction *zx_steps_tidy(const ZxFunction *f) {
   t.now = t.live;
   uint32_t *next = valid ? (uint32_t *)(void *)(t.code + f->length) : NULL;
   uint32_t labels = 1, entry = f->length;
+  int has_loop = 0;
   for (uint32_t pc = 0; valid && pc < f->length; pc++) {
     t.label[pc] = TIDY_NONE;
   }
@@ -543,6 +550,7 @@ static ZxInstruction *zx_steps_tidy(const ZxFunction *f) {
         t.label[target] = labels++;
       }
       if (target <= pc) {
+        has_loop = 1;
         loops[target / 8] |= (unsigned char)(1u << (target % 8));
       }
       entry = entry < pc ? entry : pc;
@@ -573,7 +581,7 @@ static ZxInstruction *zx_steps_tidy(const ZxFunction *f) {
   if (valid) {
     /* Traces enter loops with the registers the original code reads there. The
        sets of the tidied code grow from these. */
-    tidy_live(&t, f->code, NULL);
+    tidy_live(&t, f->code, NULL, loops, has_loop);
     memset(t.now, 0, words * sizeof *t.now);
     tidy_land(&t);
     for (uint32_t pc = 0; pc < f->length; pc++) {
@@ -620,7 +628,7 @@ static ZxInstruction *zx_steps_tidy(const ZxFunction *f) {
         t.facts[s.target] = fact;
       }
     }
-    tidy_live(&t, t.code, t.code);
+    tidy_live(&t, t.code, t.code, loops, has_loop);
   }
   free(t.facts);
   free(t.label);
