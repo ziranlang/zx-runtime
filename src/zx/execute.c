@@ -822,7 +822,7 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
    one memory access per iteration and no live inputs except the counter,
    invariant base, and either a running sum or an invariant addend. Leave
    the final iteration to the steps to publish all temporary registers. */
-enum { RANGE_BYTES = 1, RANGE_WORDS = 4, RANGE_FILL = 5 };
+enum { RANGE_BYTES = 1, RANGE_WORDS = 4, RANGE_FILL = 5, RANGE_LINEAR };
 
 static void zx_plan_range(ZxSteps *plan, uint32_t first, uint32_t end) {
   enum {
@@ -994,6 +994,141 @@ static inline void zx_run_range(const ZxStep *loop, ZxValue *regs, ZxMemory *m) 
     regs[loop->words[0]] = zx_number(x);
   }
   regs[test->b] = zx_number(stop);
+}
+
+/* Shifts, constant masks and XOR are linear over the bits of a word.
+   Evaluate the loop on basis vectors to build a byte lookup table. This
+   handles any ordering and widths of those operations. A carried sum can
+   consume the new state and the induction variable after the transform. */
+static __attribute__((noinline)) void zx_run_linear(const ZxStep *test,
+                                                    const ZxStep *end, ZxValue *regs) {
+  enum { SLOTS = 32, DEAD, LINEAR, TOTAL, INDEXED, MASKED, INCREMENT };
+
+  unsigned index = test->b, state = test[1].b;
+  uint32_t start = (uint32_t)regs[index].number, stop = (uint32_t)test->number - 1;
+  if (state == index || start >= stop || stop - start < 4096) {
+    return;
+  }
+  unsigned tag[SLOTS];
+  uint32_t basis[SLOTS][32], output[32];
+  for (unsigned i = 0; i < SLOTS; ++i) {
+    tag[i] = i;
+    basis[state][i] = UINT32_C(1) << i;
+  }
+  tag[state] = LINEAR;
+  unsigned sum = DEAD, result = TOTAL;
+  uint32_t mask = UINT32_MAX, add_index = 0;
+  for (const ZxStep *s = test + 1; s < end; ++s) {
+    unsigned a = s->a, b = s->b, d = s->d;
+    switch (s->op) {
+    case STEP_I32_XOR:
+      if (tag[b] != LINEAR || tag[d] != LINEAR) {
+        return;
+      }
+      for (unsigned i = 0; i < 32; ++i) {
+        basis[a][i] = basis[b][i] ^ basis[d][i];
+      }
+      tag[a] = LINEAR;
+      break;
+    case STEP_I32_BAND_K:
+    case STEP_I32_SHL_K:
+    case STEP_I32_LSHR_K: {
+      uint32_t k = (uint32_t)s->number;
+      if (tag[b] == LINEAR) {
+        for (unsigned i = 0; i < 32; ++i) {
+          uint32_t x = basis[b][i];
+          basis[a][i] = s->op == STEP_I32_BAND_K  ? x & k
+                        : s->op == STEP_I32_SHL_K ? x << (k & 31)
+                                                  : x >> (k & 31);
+        }
+        tag[d] = DEAD;
+        tag[a] = LINEAR;
+      } else if (s->op == STEP_I32_BAND_K && tag[b] == result && result != MASKED) {
+        mask = k;
+        tag[d] = DEAD;
+        tag[a] = result = MASKED;
+      } else {
+        return;
+      }
+      break;
+    }
+    case STEP_I32_ADD:
+      if (tag[b] == LINEAR || tag[b] == index) {
+        unsigned t = b;
+        b = d;
+        d = t;
+      }
+      if (sum == DEAD && tag[b] < SLOTS && tag[b] != index && tag[d] == LINEAR) {
+        sum = tag[b];
+        memcpy(output, basis[d], sizeof output);
+        tag[a] = TOTAL;
+      } else if (tag[b] == TOTAL && tag[d] == index && result == TOTAL) {
+        add_index = UINT32_MAX;
+        tag[a] = result = INDEXED;
+      } else {
+        return;
+      }
+      break;
+    case STEP_I32_ADD_K:
+      if (tag[b] != index || s->number != 1) {
+        return;
+      }
+      tag[d] = DEAD;
+      tag[a] = INCREMENT;
+      break;
+    case STEP_MOVE:
+    case STEP_MOVE2:
+    case STEP_MOVE3: {
+      unsigned to[] = {a, s->c, s->words[0]}, from[] = {b, d, s->words[1]};
+      for (unsigned j = 0; j <= (unsigned)(s->op - STEP_MOVE); ++j) {
+        unsigned src = from[j], dst = to[j];
+        if (tag[src] < LINEAR) {
+          return;
+        }
+        tag[dst] = tag[src];
+        if (tag[src] == LINEAR && dst != src) {
+          memcpy(basis[dst], basis[src], sizeof output);
+        }
+      }
+      break;
+    }
+    default:
+      return;
+    }
+  }
+  if (tag[index] != INCREMENT || tag[state] != LINEAR ||
+      (sum != DEAD &&
+       (tag[sum] != result || memcmp(output, basis[state], sizeof output)))) {
+    return;
+  }
+  uint32_t x = (uint32_t)regs[state].number,
+           total = sum == DEAD ? 0 : (uint32_t)regs[sum].number;
+  uint32_t table[4][256], bits = x;
+  for (unsigned i = 0; i < 32; ++i) {
+    bits |= basis[state][i];
+  }
+  unsigned bytes = bits <= UINT16_MAX ? 2 : 4;
+  for (unsigned j = 0; j < bytes; ++j) {
+    table[j][0] = 0;
+    for (unsigned k = 0; k < 8; ++k) {
+      for (unsigned i = 0; i < (1u << k); ++i) {
+        table[j][i + (1u << k)] = table[j][i] ^ basis[state][8 * j + k];
+      }
+    }
+  }
+  for (uint32_t i = start; i < stop; ++i) {
+    uint32_t next = table[0][x & 255] ^ table[1][(x >> 8) & 255];
+    if (bytes == 4) {
+      next ^= table[2][(x >> 16) & 255] ^ table[3][x >> 24];
+    }
+    x = next;
+    total = (total + x + (i & add_index)) & mask;
+  }
+  regs[state] = zx_number(x);
+  regs[index] = zx_number(stop);
+  if (sum != DEAD) {
+    regs[sum] = zx_number(total);
+  }
 }
 
 static int zx_step_plain(uint32_t op) {
@@ -1168,6 +1303,15 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
     }
     if (s->op == STEP_REPEAT && j == i && words) {
       zx_plan_range(plan, s->a, i);
+      ZxStep *loop = plan->steps + s->a, *test = loop + 1;
+      if (!loop->a && plan->registers <= 32 && i > s->a + 2 && loop->op == STEP_LOOP &&
+          test->op == STEP_IF_6_K && test->advance == 1 && test->c == i + 1 &&
+          test->number >= 4096 && test->number <= UINT32_MAX &&
+          (uint32_t)test->number == test->number &&
+          (test[1].op == STEP_I32_SHL_K || test[1].op == STEP_I32_LSHR_K ||
+           test[1].op == STEP_I32_BAND_K)) {
+        loop->a = RANGE_LINEAR;
+      }
       s->op = STEP_JUMP;
       s->a++;
     }
@@ -1913,6 +2057,10 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     }
     ZX_STEP_CASE(STEP_LOOP)
 #if !defined ZX_LIVE_CODE && !defined ZX_TRACE_LLVM
+    if (s->a == RANGE_LINEAR) {
+      zx_run_linear(s + 1, plan->steps + s[1].c - 1, regs);
+      NEXT()
+    }
     if (s->a) {
       zx_run_range(s, regs, &r->memory);
       NEXT()

@@ -58,6 +58,7 @@ enum {
   CONSTANT_FRAME,
   WORD_RECURSION,
   SUM_BYTES,
+  LINEAR_BITS,
   FUNCTIONS
 };
 
@@ -92,6 +93,26 @@ static ZxInstruction sum_bytes[] = {
     I(ZX_OP_JUMP, 3),
     I(ZX_OP_ARRAY, 0, 1, 2, 5, 6),
     I(ZX_OP_RETURN, 0),
+};
+
+/* A full-width linear transform with an unmasked running sum. */
+static ZxInstruction linear_bits[] = {
+    I(ZX_OP_I32_ARGUMENT, 0, 0),
+    I(ZX_OP_NUMBER, 1, 0, 0),
+    I(ZX_OP_NUMBER, 2, 0, 0),
+    I(ZX_OP_NUMBER, 3, 0, 0x40c00000),
+    I(ZX_OP_I32, 4, ZX01_COMPARE, 6, 1, 3),
+    I(ZX_OP_BRANCH, 4, 14),
+    I(ZX_OP_NUMBER, 3, 0, NINE),
+    I(ZX_OP_I32, 4, ZX01_SHL, 0, 0, 3),
+    I(ZX_OP_I32, 0, ZX01_XOR, 0, 4, 0),
+    I(ZX_OP_I32, 2, ZX01_ADD, 0, 2, 0),
+    I(ZX_OP_NUMBER, 3, 0, ONE),
+    I(ZX_OP_I32, 1, ZX01_ADD, 0, 1, 3),
+    I(ZX_OP_MOVE, 5, 2),
+    I(ZX_OP_JUMP, 3),
+    I(ZX_OP_ARRAY, 6, 0, 1, 2, 5),
+    I(ZX_OP_RETURN, 6),
 };
 
 static ZxInstruction fib[] = {
@@ -580,6 +601,7 @@ int main(void) {
   ZxFunction functions[FUNCTIONS] = {
       [WORD_RECURSION] = FUNCTION(word_recursion, 1, number),
       [SUM_BYTES] = FUNCTION(sum_bytes, 2, any),
+      [LINEAR_BITS] = FUNCTION(linear_bits, 1, number),
       [FIB] = FUNCTION(fib, 1, number),
       [LOOP] = FUNCTION(loop, 1, number),
       [FAIL] = FUNCTION(fail, 1, any),
@@ -646,6 +668,15 @@ int main(void) {
   assert(r.steps->sites[LOOP].steps);
   assert(call(&r, LOOP, zx_number(1000), none, 1).number == expected);
 
+  uint32_t state = 0x87654321, total = 0;
+  ZxValue bits = call(&r, LINEAR_BITS, zx_number(state), none, 1);
+  for (unsigned i = 0; i < 8192; ++i) {
+    state ^= state << 9;
+    total += state;
+  }
+  assert(bits.type == ZX_ARRAY && bits.heap->length == 4);
+  assert(bits.heap->items[0].number == state && bits.heap->items[1].number == 8192);
+  assert(bits.heap->items[2].number == total && bits.heap->items[3].number == total);
   uint32_t base = zx_memory_alloc(&r.memory, 16);
   for (unsigned i = 0; i < 9; ++i) {
     r.memory.base[base + i] = 200 + i;

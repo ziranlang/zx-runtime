@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- Run long shift, mask and XOR loops with byte tables derived from their word operations.
 - Loop batches handle word XOR, checked byte, 16-bit and pointer reads, contiguous word fills and masked byte and word sums directly.
 - Reuse completed calls in pure recursive word functions while preserving call depth limits.
 - Preserve negated conditions used after a branch. Pass block arguments directly to their final registers and combine literal frame sizes with stack entry.
