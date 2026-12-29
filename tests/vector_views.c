@@ -56,6 +56,47 @@ static void searches(void) {
   }
 }
 
+static void floating_searches(void) {
+  unsigned char raw[640];
+  const double data[] = {0.0, -0.0, 1.0, -INFINITY, INFINITY, NAN, 0x1p-149, -3.5, 1.0};
+  const double keys[] = {-0.0,     1.0,  -INFINITY,     INFINITY, NAN,
+                         0x1p-149, -3.5, 1.0 + 0x1p-30, 0x1p128,  0x1p-150};
+  for (unsigned width = 4; width <= 8; width *= 2) {
+    for (int n = 1; n <= 69; n++) {
+      unsigned char *b = raw + 1 + n % 13;
+      NumericView v = {.span.data = b,
+                       .length = n,
+                       .width = width,
+                       .kind = width == 4 ? ZX_TA_F32 : ZX_TA_F64};
+      for (int i = 0; i < n; i++) {
+        double d = data[i % 9];
+        float f = (float)d;
+        if (width == 4) {
+          memcpy(b + i * width, &f, width);
+        } else {
+          memcpy(b + i * width, &d, width);
+        }
+      }
+      for (unsigned k = 0; k < sizeof keys / sizeof *keys; k++) {
+        for (int step = -1; step <= 1; step += 2) {
+          for (int from = 0; from < n; from++) {
+            int expected = -1;
+            for (int i = from; i >= 0 && i < n; i += step) {
+              if (data[i % 9] == keys[k] || (isnan(keys[k]) && isnan(data[i % 9]))) {
+                expected = i;
+                break;
+              }
+            }
+            assert(view_search(&v, keys[k], from, step, 1) == expected);
+            assert(view_search(&v, keys[k], from, step, 0) ==
+                   (isnan(keys[k]) ? -1 : expected));
+          }
+        }
+      }
+    }
+  }
+}
+
 static void reversal(void) {
   unsigned char raw[1100], out[1100], expected[1100];
   for (unsigned width = 1; width <= 8; width *= 2) {
@@ -81,6 +122,7 @@ static void reversal(void) {
 
 int main(void) {
   searches();
+  floating_searches();
   reversal();
   puts("numeric views ok");
 }

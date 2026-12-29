@@ -1,7 +1,7 @@
 # Changelog
 
 ## [Unreleased]
-- Search integer arrays and reverse numeric arrays in vector blocks on Linux x86-64 and ARM NEON.
+- Search integer arrays and reverse numeric arrays in vector blocks on Linux x86-64 and ARM NEON. Search floating-point arrays with AVX on Linux x86-64.
 - Preserve large flattened array indices on 32-bit hosts and identify DataView spans explicitly.
 - Repeated functions combine constant-offset word loads and branches on globals into fewer interpreter steps.
 - Provider discovery can read verified images without decoding unrelated functions or module initializers.

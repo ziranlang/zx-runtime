@@ -274,6 +274,34 @@ static inline uint64_t view_matches(uint64_t mask, unsigned width) {
   return mask & (mask >> 2) & UINT64_C(0x1111111111111111);
 }
 
+/* Compare full vectors only. The caller searches the remaining lanes in order. */
+__attribute__((target("avx"))) static size_t
+view_scan_float(const unsigned char *data, size_t count, double wanted, unsigned width,
+                int reverse, int nans) {
+  size_t lanes = 32 / width;
+  for (size_t i = 0; count - i >= lanes; i += lanes) {
+    size_t base = reverse ? count - i - lanes : i;
+    const unsigned char *block = data + base * width;
+    unsigned mask;
+    /* An unordered self-comparison finds NaNs regardless of their payload. */
+    if (width == 4) {
+      __m256 x = _mm256_loadu_ps((const float *)block);
+      __m256 eq = nans ? _mm256_cmp_ps(x, x, _CMP_UNORD_Q)
+                       : _mm256_cmp_ps(x, _mm256_set1_ps((float)wanted), _CMP_EQ_OQ);
+      mask = _mm256_movemask_ps(eq);
+    } else {
+      __m256d x = _mm256_loadu_pd((const double *)block);
+      __m256d eq = nans ? _mm256_cmp_pd(x, x, _CMP_UNORD_Q)
+                        : _mm256_cmp_pd(x, _mm256_set1_pd(wanted), _CMP_EQ_OQ);
+      mask = _mm256_movemask_pd(eq);
+    }
+    if (mask) {
+      return base + (reverse ? 31 - __builtin_clz(mask) : __builtin_ctz(mask));
+    }
+  }
+  return SIZE_MAX;
+}
+
 __attribute__((target("avx512bw"))) static size_t
 view_scan512(const unsigned char *data, size_t n, uint32_t pattern, unsigned width,
              int reverse) {
@@ -404,6 +432,29 @@ static double view_search(NumericView *view, double wanted, double from, int ste
   }
 #endif
   nans = nans && isnan(wanted);
+#ifdef ZX_LINUX_TEXT_SSE2
+  if ((view->kind == ZX_TA_F32 || view->kind == ZX_TA_F64) && view->span.data &&
+      __builtin_cpu_supports("avx")) {
+    /* Rounding the search key to a nearby float would create false matches. */
+    if ((!nans && isnan(wanted)) ||
+        (view->kind == ZX_TA_F32 && isfinite(wanted) &&
+         (fabs(wanted) > __FLT_MAX__ || (double)(float)wanted != wanted))) {
+      return -1;
+    }
+    int reverse = step < 0;
+    size_t begin = reverse ? 0 : (size_t)from;
+    size_t count = reverse ? (size_t)from + 1 : view->length - begin;
+    size_t lanes = 32 / view->width;
+    if (count >= lanes) {
+      size_t hit = view_scan_float(bytes + begin * view->width, count, wanted,
+                                   view->width, reverse, nans);
+      if (hit != SIZE_MAX) {
+        return begin + hit;
+      }
+      from += step * (double)(count - count % lanes);
+    }
+  }
+#endif
 
 #define SEARCH(type, unordered)                                                        \
   for (ptrdiff_t i = (ptrdiff_t)from; i >= 0 && i < length; i += step) {               \
