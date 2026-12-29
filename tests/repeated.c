@@ -30,6 +30,7 @@ enum {
   ENDLESS,
   OFFSET,
   WRAPPED_LOAD,
+  SIGNED_INDEX,
   WORD_TEST,
   BOUND_TEST,
   WIDE,
@@ -207,6 +208,26 @@ static ZxInstruction wrapped_load[] = {
     I(ZX_OP_LINE, 83),
     I(ZX_OP_TYPED_LOAD, 3, ZX_LOAD_POINTER, 2),
     I(ZX_OP_RETURN, 3),
+};
+
+/* The second read consumes the pointer and overwrites the original base.
+   Keep both results live and report the line of whichever read failed. */
+static ZxInstruction chained_load[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_LINE, 88),
+    I(ZX_OP_TYPED_LOAD, 1, ZX_LOAD_POINTER, 0),
+    I(ZX_OP_LINE, 89),
+    I(ZX_OP_TYPED_LOAD, 0, ZX_LOAD_I32, 1),
+    I(ZX_OP_I32, 2, ZX01_ADD, 0, 0, 1),
+    I(ZX_OP_RETURN, 2),
+};
+
+static ZxInstruction signed_index[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_I32, 0, ZX01_ADD, 0, 0, 1),
+    I(ZX_OP_TYPED_LOAD, 0, ZX_LOAD_S8, 0),
+    I(ZX_OP_RETURN, 0),
 };
 
 /* One successor still needs the computed address. */
@@ -495,6 +516,7 @@ int main(void) {
       [BOUND_TEST] = FUNCTION(bound_test, 1, number),
       [WIDE] = FUNCTION(wide, 1, number),
       [WRAPPED_LOAD] = FUNCTION(wrapped_load, 1, number),
+      [SIGNED_INDEX] = FUNCTION(signed_index, 2, any),
       [LIVE_ADDRESS] = FUNCTION(live_address, 2, any),
       [STORE_OFFSET] = FUNCTION(store_offset, 1, number),
       [INDEXED] = FUNCTION(indexed, 2, any),
@@ -542,6 +564,12 @@ int main(void) {
   assert(call(&r, LOOP, zx_number(1000), none, 1).number == expected);
 
   uint32_t base = zx_memory_alloc(&r.memory, 16);
+  for (unsigned i = 0; i < 256; i++) {
+    r.memory.base[base + (i & 7)] = (unsigned char)i;
+    result = call(&r, SIGNED_INDEX, zx_number(base), zx_number(i & 7), 2);
+    assert(result.number == (uint32_t)(int8_t)i);
+  }
+  assert(r.steps->sites[SIGNED_INDEX].steps);
   zx_memory_set_word(&r.memory, base, 0x12345678);
   zx_memory_set_word(&r.memory, base + 2, 0xabcdef01);
   for (unsigned i = 0; i < 32; i++) {
@@ -761,8 +789,11 @@ int main(void) {
   /* An invalid read still traps at the load line after warmup, including
      when a subsequent branch records a different line. */
   ZxFunction loads[] = {FUNCTION(wrapped_load, 1, number),
-                        FUNCTION(word_test, 1, number),
-                        FUNCTION(bound_test, 1, number)};
+                        FUNCTION(word_test, 1, number), FUNCTION(bound_test, 1, number),
+                        FUNCTION(chained_load, 1, number),
+                        FUNCTION(chained_load, 1, number)};
+  const char *locations[] = {
+      "main:83:", "main:84:", "main:86:", "main:88:", "main:89:"};
   for (unsigned test = 0; test < sizeof loads / sizeof *loads; test++) {
     ZxRuntime check = {0};
     name = zx_string(&check, u"main", 4);
@@ -775,14 +806,24 @@ int main(void) {
                                 .function_count = 1};
     base = zx_memory_alloc(&check.memory, 8);
     for (unsigned i = 0; i < 32; i++) {
-      call(&check, 0, zx_number(base + 1), none, 1);
+      if (test >= 3) {
+        zx_memory_set_word(&check.memory, base, base + 4);
+        zx_memory_set_word(&check.memory, base + 4, i);
+        assert(call(&check, 0, zx_number(base), none, 1).number == base + 4 + i);
+      } else {
+        call(&check, 0, zx_number(base + 1), none, 1);
+      }
     }
     assert(check.steps->sites[0].tidied);
     ZxValue invalid = zx_number(test ? UINT32_MAX : 0);
+    if (test == 4) {
+      zx_memory_set_word(&check.memory, base, UINT32_MAX);
+      invalid = zx_number(base);
+    }
     assert(
         !zx_protected_call(&check, zx_direct_closure(&check, 0), &invalid, 1, &result));
     assert(check.trapped);
-    failed_at(&check, result, test == 2 ? "main:86:" : test ? "main:84:" : "main:83:");
+    failed_at(&check, result, locations[test]);
     check.program = (ZxProgram){0};
     zx_dispose(&check);
   }

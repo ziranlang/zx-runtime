@@ -1529,6 +1529,10 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
           step[-1].handler = &&add_jump;
         }
       }
+      if (i && step[-1].op == STEP_LOAD_WORD && step->op == STEP_LOAD_WORD &&
+          step[-1].a == step->b) {
+        step[-1].handler = &&load_pair;
+      }
       step->handler = (char *) && bad_opcode + offsets[step->op];
     }
     return zx_void();
@@ -2069,9 +2073,10 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       uint32_t address = (uint32_t)regs[s->b].number + (uint32_t)regs[s->d].number;
       NUMBER(s->a, address);
       SEEN()
-      if (s->words[0] == ZX_LOAD_U8) {
+      if (s->words[0] == ZX_LOAD_U8 || s->words[0] == ZX_LOAD_S8) {
         zx_memory_check(&r->memory, address, 1);
-        NUMBER(s->c, r->memory.base[address]);
+        uint32_t byte = r->memory.base[address];
+        NUMBER(s->c, s->words[0] == ZX_LOAD_U8 ? byte : (uint32_t)(int8_t)byte);
       } else {
         regs[s->c] = zx_typed_load(r, s->words[0], regs[s->a]);
       }
@@ -2104,6 +2109,19 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       NUMBER(s->c, zx_memory_word(&r->memory, (uint32_t)address));
       NEXT()
     }
+#ifdef ZX_THREADED
+  load_pair: {
+    /* Keep the intermediate pointer in an integer register. Both loads
+       retain their own bounds check, location and destination. */
+    SEEN()
+    uint32_t word = zx_memory_word(&r->memory, (uint32_t)regs[s->b].number + s->d);
+    NUMBER(s->a, word);
+    ++s;
+    SEEN()
+    NUMBER(s->a, zx_memory_word(&r->memory, word + s->d));
+    NEXT()
+  }
+#endif
     ZX_STEP_CASE(STEP_WORD_BOUND)
     ZX_STEP_CASE(STEP_SCALE_LOAD_WORD)
     ZX_STEP_CASE(STEP_SCALE_ADD)
@@ -2127,7 +2145,10 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
           NUMBER(s->a, zx_memory_word(&r->memory, (uint32_t)regs[s->b].number + s->d));
         } else {
           uint32_t offset = (uint32_t)regs[s->b].number * s->words[0];
-          NUMBER(s->d, s->words[0]);
+          /* The product often replaces the literal in the same slot. */
+          if (s->d != s->a) {
+            NUMBER(s->d, s->words[0]);
+          }
           NUMBER(s->a, offset);
           /* The base may alias either preceding destination. */
           uint32_t address = offset + (uint32_t)regs[s->c].number;
