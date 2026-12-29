@@ -1389,7 +1389,10 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     continue;
 #if defined(__ANDROID__) && defined(__ARM_NEON)
     ZX_STEP_CASE(STEP_MOVE2)
+#endif
     ZX_STEP_CASE(STEP_MOVE3)
+  move_group:
+#if defined(__ANDROID__) && defined(__ARM_NEON)
     /* Dispatch adjacent triples directly, without re-entering the full switch. */
     do {
       zx_move_register(regs + s->a, regs + s->b);
@@ -1399,9 +1402,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       }
       ++s;
     } while (s->op == STEP_MOVE3);
-    continue;
 #else
-      ZX_STEP_CASE(STEP_MOVE3)
       /* Keep long parallel transfers in order. A destination can be the
          source of the very next move, including across triples. */
       do {
@@ -1418,11 +1419,16 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
         }
         ++s;
       }
-      continue;
-      ZX_STEP_CASE(STEP_MOVE2)
-      regs[s->a] = regs[s->b];
-      regs[s->c] = regs[s->d];
-      NEXT()
+#endif
+    if (s->op == STEP_JUMP) {
+      goto transfer_jump;
+    }
+    continue;
+#if !defined(__ANDROID__) || !defined(__ARM_NEON)
+    ZX_STEP_CASE(STEP_MOVE2)
+    regs[s->a] = regs[s->b];
+    regs[s->c] = regs[s->d];
+    NEXT()
 #endif
     ZX_STEP_CASE(STEP_MOVE)
     regs[s->a] = regs[s->b];
@@ -1509,7 +1515,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
         s->d = batch ? ZX_STEP_REPLAY : 1;
       }
       s = top + 1;
-      continue;
+      goto transfer;
     }
 #ifdef ZX_LIVE_CODE
     ZX_STEP_CASE(STEP_TURN)
@@ -1519,8 +1525,14 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     continue;
 #endif
     ZX_STEP_CASE(STEP_JUMP)
+  transfer_jump:
     SEEN()
     s = plan->steps + s->a;
+  transfer:
+    /* Block parameters often start with a group of register moves. */
+    if (s->op == STEP_MOVE3) {
+      goto move_group;
+    }
     continue;
     ZX_STEP_CASE(STEP_TEST_GLOBAL)
     zx_step_copy(regs + s->a, &r->program.modules[s->b].globals[s->d]);
