@@ -197,6 +197,8 @@ struct ZxSteps {
   /* The body reads or replaces a parameter slot after entry, so arguments
      need storage of their own. */
   unsigned char own_arguments;
+  /* Each direct argument initializes the same numbered register. */
+  unsigned char ordered_arguments;
   /* A call starts a task, which only the ordinary call does. */
   unsigned char async;
   /* Leading steps that copy the arguments of a verified direct call, and
@@ -737,6 +739,7 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
 #endif
   /* The verifier matched each direct argument with its parameter, so those
      calls can write the leading registers without converting them again. */
+  plan->ordered_arguments = 1;
   while (plan->arguments < f->arity && plan->arguments < plan->count) {
     const ZxStep *s = &plan->steps[plan->arguments];
     if (s->op != STEP_ANY || s->line ||
@@ -748,8 +751,12 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
     if (plan->plain == plan->arguments && s->code->op == ZX_OP_ARGUMENT) {
       plan->plain++;
     }
+    if (s->code->args[0] != plan->arguments) {
+      plan->ordered_arguments = 0;
+    }
     plan->arguments++;
   }
+  plan->ordered_arguments &= plan->arguments == f->arity;
   ZxSteps *fit = realloc(plan, sizeof *plan + plan->count * sizeof *plan->steps);
   return fit ? fit : plan;
 }
@@ -926,7 +933,8 @@ static __attribute__((noinline)) void zx_step_unboxed(ZxRuntime *r, ZxFrame *fra
 /* Starts a call inside the loop. NULL sends it through the ordinary entry,
    which grows the stack or reports the failure. */
 static inline ZxStepFrame *zx_step_enter(ZxRuntime *r, const ZxSteps *plan,
-                                         ZxValue closure, size_t extra) {
+                                         ZxValue closure, size_t extra,
+                                         uint32_t initialized) {
   ZxStackChunk *caller = r->stack, *stack = caller;
   size_t used = stack->used, start = used;
   size_t slots = (size_t)plan->registers + plan->locals;
@@ -964,7 +972,7 @@ static inline ZxStepFrame *zx_step_enter(ZxRuntime *r, const ZxSteps *plan,
   zx_frame_begin(r, frame, NULL, 0);
   frame->entered = ZX_ENTERED_STEP;
 #endif
-  zx_clear_values(values, plan->registers);
+  zx_clear_values(values + initialized, plan->registers - initialized);
   zx_clear_values(frame->locals + plan->arity, plan->locals - plan->arity);
   return next;
 }
@@ -1431,11 +1439,22 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       ZxSteps *callee = s->b < r->steps->count ? r->steps->sites[s->b].steps : NULL;
       ZxStepFrame *next;
       if (callee && s->c == callee->arity && !callee->own_arguments &&
-          (next = zx_step_enter(r, callee, zx_direct_closure(r, s->b), 0))) {
+          (next = zx_step_enter(r, callee, zx_direct_closure(r, s->b), 0,
+                                callee->ordered_arguments ? s->c : 0))) {
         ZxValue *registers = next->frame.registers, *locals = next->frame.locals;
-        zx_step_arguments(locals, regs, from, 0, callee->arity);
-        for (uint32_t i = 0; i < callee->arguments; i++) {
-          zx_step_copy(registers + callee->steps[i].code->args[0], regs + from[i]);
+        if (callee->ordered_arguments) {
+          /* Fill the skipped prefix before the first possible safepoint.
+             Locals retain the original arguments even if registers change. */
+          for (uint32_t i = 0; i < s->c; i++) {
+            ZxValue value = regs[from[i]];
+            registers[i] = value;
+            locals[i] = value;
+          }
+        } else {
+          zx_step_arguments(locals, regs, from, 0, callee->arity);
+          for (uint32_t i = 0; i < callee->arguments; i++) {
+            zx_step_copy(registers + callee->steps[i].code->args[0], regs + from[i]);
+          }
         }
         zx_step_keep(next, frame, plan, s, args, argc);
         frame = &next->frame;
@@ -1508,7 +1527,8 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
         }
         uint32_t extra = callee->own_arguments || count != callee->arity ? count : 0;
         ZxStepFrame *next;
-        if (matched == callee->arity && (next = zx_step_enter(r, callee, fn, extra))) {
+        if (matched == callee->arity &&
+            (next = zx_step_enter(r, callee, fn, extra, 0))) {
           ZxValue *locals = next->frame.locals, *own = locals + callee->locals;
           if (self) {
             zx_step_copy(locals, regs + s->b);

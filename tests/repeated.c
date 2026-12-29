@@ -31,6 +31,9 @@ enum {
   MOVES,
   TESTS,
   FILL,
+  GATHER,
+  ORDERED,
+  SCATTERED,
   FUNCTIONS
 };
 
@@ -137,6 +140,27 @@ static ZxInstruction fill[] = {
     I(ZX_OP_RETURN, 5),
 };
 
+/* Both calls read the same source twice. The first callee overwrites an
+   argument register, then projects the original argument again. The second
+   uses nonconsecutive destinations and reads an untouched register. */
+static ZxInstruction gather[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_DIRECT, 2, ORDERED, 1, 0, 1),
+    I(ZX_OP_DIRECT, 3, SCATTERED, 1, 2, 1),
+    I(ZX_OP_RETURN, 3),
+};
+static ZxInstruction ordered[] = {
+    I(ZX_OP_ARGUMENT, 0, 0), I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_ARGUMENT, 2, 2), I(ZX_OP_I32, 0, ZX01_ADD, 0, 0, 1),
+    I(ZX_OP_ARGUMENT, 3, 0), I(ZX_OP_ARRAY, 4, 0, 1, 2, 3),
+    I(ZX_OP_RETURN, 4),
+};
+static ZxInstruction scattered[] = {
+    I(ZX_OP_ARGUMENT, 4, 0),       I(ZX_OP_ARGUMENT, 0, 1), I(ZX_OP_ARGUMENT, 5, 2),
+    I(ZX_OP_ARRAY, 6, 4, 0, 5, 2), I(ZX_OP_RETURN, 6),
+};
+
 /* The second equality is a taken branch target. Its false path reads the
    boolean result and its true path reads the constant written by the test. */
 static ZxInstruction tests[] = {
@@ -199,7 +223,7 @@ static void check_clear(void) {
 
 int main(void) {
   check_clear();
-  unsigned char any[] = {255, 255}, number[] = {ZX_NUMBER};
+  unsigned char any[] = {255, 255, 255}, number[] = {ZX_NUMBER};
 #define FUNCTION(body, count, types)                                                   \
   {.arity = count,                                                                     \
    .locals = count,                                                                    \
@@ -208,12 +232,20 @@ int main(void) {
    .code = body,                                                                       \
    .parameters = types}
   ZxFunction functions[FUNCTIONS] = {
-      [FIB] = FUNCTION(fib, 1, number),         [LOOP] = FUNCTION(loop, 1, number),
-      [FAIL] = FUNCTION(fail, 1, any),          [OUTER] = FUNCTION(outer, 2, any),
-      [KEEP] = FUNCTION(keep, 1, number),       [REASSIGN] = FUNCTION(reassign, 1, any),
-      [ENDLESS] = FUNCTION(endless, 1, number), [OFFSET] = FUNCTION(offset, 1, number),
-      [MOVES] = FUNCTION(moves, 1, any),        [TESTS] = FUNCTION(tests, 1, number),
+      [FIB] = FUNCTION(fib, 1, number),
+      [LOOP] = FUNCTION(loop, 1, number),
+      [FAIL] = FUNCTION(fail, 1, any),
+      [OUTER] = FUNCTION(outer, 2, any),
+      [KEEP] = FUNCTION(keep, 1, number),
+      [REASSIGN] = FUNCTION(reassign, 1, any),
+      [ENDLESS] = FUNCTION(endless, 1, number),
+      [OFFSET] = FUNCTION(offset, 1, number),
+      [MOVES] = FUNCTION(moves, 1, any),
+      [TESTS] = FUNCTION(tests, 1, number),
       [FILL] = FUNCTION(fill, 2, any),
+      [GATHER] = FUNCTION(gather, 2, any),
+      [ORDERED] = FUNCTION(ordered, 3, any),
+      [SCATTERED] = FUNCTION(scattered, 3, any),
   };
   ZxRuntime r = {0};
   ZxValue name = zx_string(&r, u"main", 4);
@@ -270,6 +302,19 @@ int main(void) {
     assert(result.number == i % 3);
   }
   assert(r.steps->sites[TESTS].steps);
+
+  for (unsigned i = 0; i < 32; i++) {
+    r.next_collection = 0;
+    result = call(&r, GATHER, zx_number(i), zx_number(i + 3), 2);
+    ZxValue *outer_values = result.heap->items;
+    assert(outer_values[0].number == i + 3 && outer_values[2].number == i + 3);
+    assert(outer_values[3].type == ZX_VOID);
+    ZxValue *inner = outer_values[1].heap->items;
+    assert(inner[0].number == 2 * i + 3 && inner[1].number == i);
+    assert(inner[2].number == i + 3 && inner[3].number == i + 3);
+  }
+  assert(r.steps->sites[GATHER].steps && r.steps->sites[ORDERED].steps &&
+         r.steps->sites[SCATTERED].steps);
 
   /* Collect at every chance while each level holds a live array. */
   for (int i = 0; i < 12; i++) {
