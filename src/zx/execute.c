@@ -169,8 +169,11 @@ enum {
 #define X(name, value) ZX_ENTRY(STEP_TEST_##name) ZX_ENTRY(STEP_TEST_##name##_K)
               ZX_COMPARE_STEPS(X)
 #undef X
+#define X(name, value) ZX_ENTRY(STEP_IF_##name) ZX_ENTRY(STEP_IF_##name##_K)
+                  ZX_COMPARE_STEPS(X)
+#undef X
 #define X(name, value) ZX_ENTRY(STEP_F64_##name) ZX_ENTRY(STEP_F64_##name##_K)
-                  ZX_FLOAT_STEPS(X)
+                      ZX_FLOAT_STEPS(X)
 #undef X
 };
 #undef ZX_ENTRY
@@ -550,6 +553,7 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     zx_step_seen(w,
                  zx_step_add(w, a[0] < pc ? STEP_REPEAT : STEP_JUMP, 0, a[0], pc, 0));
     return 1;
+  case TIDY_LAST_BRANCH:
   case ZX_OP_BRANCH: {
     REGISTERS(0, 1)
     if (n != 2 || a[1] >= f->length) {
@@ -567,7 +571,10 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
       zx_step_seen(w, last);
     } else if (last && last->a == a[0] && last->op >= STEP_COMPARE_0 &&
                last->op <= STEP_COMPARE_9_K) {
-      last->op += STEP_TEST_0 - STEP_COMPARE_0;
+      /* A fused literal in a separate slot may still have readers. */
+      int literal = (last->op - STEP_COMPARE_0) & 1;
+      int discard = code->op == TIDY_LAST_BRANCH && (!literal || last->d == last->a);
+      last->op += (discard ? STEP_IF_0 : STEP_TEST_0) - STEP_COMPARE_0;
       last->c = a[1];
       zx_step_seen(w, last);
     } else {
@@ -748,7 +755,8 @@ static int zx_step_guarded_global(const ZxSteps *plan) {
   }
   const ZxStep *steps = plan->steps, *test = steps + 1;
   uint32_t value = steps->a;
-  if (steps->op != STEP_GLOBAL_GET || test->op != STEP_TEST_0_K || test->number != 0 ||
+  if (steps->op != STEP_GLOBAL_GET ||
+      (test->op != STEP_TEST_0_K && test->op != STEP_IF_0_K) || test->number != 0 ||
       test->b != value || test->a == value || test->d == value || test->c <= 1 ||
       test->c >= plan->count) {
     return 0;
@@ -845,7 +853,7 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
       s->words[0] = zx_step_forward(plan, i, at[s->words[0]]);
     } else if (s->op == STEP_BRANCH || s->op == STEP_TEST_GLOBAL ||
                s->op == STEP_TEST_SAME ||
-               (s->op >= STEP_TEST_0 && s->op <= STEP_TEST_9_K)) {
+               (s->op >= STEP_TEST_0 && s->op <= STEP_IF_9_K)) {
       s->c = zx_step_forward(plan, i, at[s->c]);
       uint32_t next = zx_step_forward(plan, i, i + 1);
       s->advance = next > i && next - i <= UINT16_MAX ? (uint16_t)(next - i) : 1;
@@ -1439,8 +1447,11 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
 #define X(name, value) ZX_ENTRY(STEP_TEST_##name) ZX_ENTRY(STEP_TEST_##name##_K)
                                                   ZX_COMPARE_STEPS(X)
 #undef X
+#define X(name, value) ZX_ENTRY(STEP_IF_##name) ZX_ENTRY(STEP_IF_##name##_K)
+                                                      ZX_COMPARE_STEPS(X)
+#undef X
 #define X(name, value) ZX_ENTRY(STEP_F64_##name) ZX_ENTRY(STEP_F64_##name##_K)
-                                                      ZX_FLOAT_STEPS(X)
+                                                          ZX_FLOAT_STEPS(X)
 #undef X
     };
 #undef ZX_ENTRY
@@ -1954,7 +1965,14 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
           }
         }
         ++s;
-        if (s->op == STEP_TEST_6) {
+        if (s->op == STEP_IF_6) {
+          SEEN()
+          s = zx_step_branch(regs[s->b].number < regs[s->d].number, s, plan->steps);
+        } else if (s->op == STEP_IF_0_K || s->op == STEP_IF_1_K) {
+          SEEN()
+          double x = regs[s->b].number, y = s->number;
+          s = zx_step_branch(s->op == STEP_IF_0_K ? x == y : x != y, s, plan->steps);
+        } else if (s->op == STEP_TEST_6) {
           SEEN()
           int holds = regs[s->b].number < regs[s->d].number;
           regs[s->a] = (ZxValue){ZX_BOOLEAN, .number = holds};
@@ -2076,6 +2094,20 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     CONSTANT                                                                           \
     regs[s->a] = (ZxValue){ZX_BOOLEAN, .number = (value)};                             \
     NEXT()                                                                             \
+  }                                                                                    \
+  ZX_STEP_CASE(STEP_IF_##name) {                                                       \
+    SEEN()                                                                             \
+    OPERANDS                                                                           \
+    s = zx_step_branch((value), s, plan->steps);                                       \
+    continue;                                                                          \
+  }                                                                                    \
+  ZX_STEP_CASE(STEP_IF_##name##_K) {                                                   \
+    do {                                                                               \
+      SEEN()                                                                           \
+      double x = regs[s->b].number, y = s->number;                                     \
+      s = zx_step_branch((value), s, plan->steps);                                     \
+    } while (name <= 1 && s->op == STEP_IF_##name##_K);                                \
+    continue;                                                                          \
   }                                                                                    \
   ZX_STEP_CASE(STEP_TEST_##name) {                                                     \
     SEEN()                                                                             \

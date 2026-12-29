@@ -35,6 +35,7 @@ enum {
   INDEXED,
   MOVES,
   TESTS,
+  PREDICATES,
   CHOOSE,
   FILL,
   COPY_BYTES,
@@ -309,6 +310,23 @@ static ZxInstruction tests[] = {
     I(ZX_OP_RETURN, 2),
 };
 
+/* The first comparison overwrites its own input. The second result dies on
+   both edges, but its literal is returned on the false edge. */
+static ZxInstruction predicates[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_I32, 0, ZX01_COMPARE, 6, 0, 1),
+    I(ZX_OP_BRANCH, 0, 6),
+    I(ZX_OP_NUMBER, 2, 0, ONE),
+    I(ZX_OP_RETURN, 2),
+    I(ZX_OP_NUMBER, 3, 0, TWO),
+    I(ZX_OP_I32, 4, ZX01_COMPARE, 0, 1, 3),
+    I(ZX_OP_BRANCH, 4, 11),
+    I(ZX_OP_NUMBER, 2, 0, NINE),
+    I(ZX_OP_RETURN, 2),
+    I(ZX_OP_RETURN, 3),
+};
+
 /* A select can overwrite the Boolean it just read. Branch on the selected
    value to cover numbers and heap values as well as Booleans. */
 static ZxInstruction choose[] = {
@@ -388,6 +406,7 @@ int main(void) {
       [INDEXED] = FUNCTION(indexed, 2, any),
       [MOVES] = FUNCTION(moves, 1, any),
       [CHOOSE] = FUNCTION(choose, 2, any),
+      [PREDICATES] = FUNCTION(predicates, 2, any),
       [TESTS] = FUNCTION(tests, 1, number),
       [FILL] = FUNCTION(fill, 2, any),
       [COPY_BYTES] = FUNCTION(copy_bytes, 2, any),
@@ -530,11 +549,16 @@ int main(void) {
   assert(r.steps->sites[TRANSFER].steps);
 
   for (unsigned i = 0; i < 36; i++) {
+    result = call(&r, PREDICATES, zx_number(2), zx_number(i % 3 + 1), 2);
+    assert(result.type == ZX_NUMBER && result.number == (i % 3 == 2 ? 1
+                                                         : i % 3    ? 9
+                                                                    : 2));
     result = call(&r, TESTS, zx_number(i % 3), none, 1);
     assert(result.type == (i % 3 == 2 ? ZX_NUMBER : ZX_BOOLEAN));
     assert(result.number == i % 3);
   }
   assert(r.steps->sites[TESTS].steps);
+  assert(r.steps->sites[PREDICATES].tidied);
   ZxValue conditions[] = {zx_number(-0.0),
                           zx_number(NAN),
                           zx_number(INFINITY),
