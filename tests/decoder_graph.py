@@ -25,8 +25,8 @@ def main():
     parser.add_argument('--build-dir', type=Path, default=ROOT / 'build')
     args = parser.parse_args()
     output = args.build_dir.resolve(strict=True)
-    body = words(1, 2) + b'm\0\0\0' + words(0, 2, 0, 0, 0, 0, 4, 0)
-    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 54 + 1 + 6)
+    body = words(1, 2) + b'm\0\0\0' + words(0, 3, 0, 0, 0, 0, 4, 0, 1, 4, 4, 0)
+    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 54 + 1 + 6 + 1)
     body += function_record(0, 0, [block([], op(82))])
     for i in range(1, 2048):
         body += function_record(1, 0, [block([], op(37, 4, i + 1), op(82, 0, 0))])
@@ -107,6 +107,12 @@ def main():
             body += function_record(1, 0, [block([], *ops),
                 block([], op(65, 0, 9, 0), op(1, 4, 31), op(82, 0, 9)),
                 block([], op(65, 0, 9, 0), op(1, 4, 37), op(82, 0, 10))])
+    # Keep an argument and an entry value live while a shared definition
+    # crosses a scope exit and a scratch slot is reused in the last block.
+    body += function_record(2, 0, [
+        block([4], op(1, 4, 5), op(80, 0, 1, 0)),
+        block([], op(1, 4, 20), op(1, 4, 99), op(87, 0, 2, 0)),
+        block([], op(12, 4, 0, 1), op(12, 4, 4, 2), op(82, 0, 5))])
     body += words(0, 0, 0xffffffff, 0xffffffff, 0)
     image = output / 'decoder-graph.zx'
     image.write_bytes(envelope(1, body))

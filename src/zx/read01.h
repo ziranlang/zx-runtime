@@ -124,8 +124,8 @@ typedef struct {
   Value01 *values;
   uint32_t count, capacity, block, blocks, text, reg, code_capacity;
   uint32_t base, declared, position;
-  uint32_t *ends, end_count; /* per temporary, the position of its last use */
-  uint32_t first_home;       /* the register of the first persistent home */
+  uint32_t *ends;      /* per temporary, the position of its last use */
+  uint32_t first_home; /* the register of the first persistent home */
   uint32_t *pending_operands;
   Use01 *uses;
   uint32_t use_count, use_capacity;
@@ -928,7 +928,7 @@ static void decode_op01(Decode01 *d, int last) {
   if (last && !d->block && d->ends) {
     /* Only entry definitions used after entry need fixed slots. Other entry
        results die at its edge, whose copies may reuse their scratch slots. */
-    d->base = 0;
+    d->base = d->home_count ? d->first_home + d->home_count : 0;
     for (uint32_t i = 0; i < d->count; i++) {
       Value01 *value = &d->values[i];
       if (value->type != ZX01_CELL && value->slot != UINT32_MAX &&
@@ -1489,9 +1489,8 @@ static void blocks01(Decode01 *d) {
   d->position = 0;
   for (d->block = 0; d->block < d->blocks; d->block++) {
     d->reg = base;
-    if (d->ends && base < d->end_count) {
-      memset(d->ends + base, 0, (d->end_count - base) * sizeof *d->ends);
-    }
+    /* Parameters and reg01 initialize each lifetime before the slot can
+       be reused. No other entry in the scratch suffix is read. */
     d->cfg[d->block].start = fn->length;
     d->cfg[d->block].scratch = base;
     d->cfg[d->block].clear = 0;
@@ -1541,6 +1540,12 @@ static void blocks01(Decode01 *d) {
       arg[0] = reg01(d);
       arg[1] = i;
       define01(d, (Value01){.type = type, .slot = arg[0]});
+    }
+    if (!d->block && d->home_count) {
+      /* Keep ordered argument registers first. The shared slots after them
+         stay out of both entry allocation and later scratch ranges. */
+      memset(d->ends + d->reg, 0xff, d->home_count * sizeof *d->ends);
+      d->reg += d->home_count;
     }
     uint32_t ops = block.count;
     require01(in, ops > 0, "empty block");
@@ -1616,7 +1621,7 @@ static void clear_ranges01(Decode01 *d, uint32_t *work) {
 static void homes01(Decode01 *d, uint32_t *work) {
   uint32_t words = d->blocks / 32 + (d->blocks % 32 != 0);
   uint32_t *heads = alloc(d->blocks, sizeof *heads);
-  d->first_home = d->fn->registers;
+  d->first_home = d->fn->arity;
   Use01 *pred = alloc(d->blocks, 2 * sizeof *pred);
   uint32_t edges = 0;
   for (uint32_t b = 0; b < d->blocks; b++) {
@@ -1722,54 +1727,24 @@ static void body01(Decode01 *d) {
     }
   }
   require01(in, end == d->blocks, "unreachable block");
-  uint32_t temporaries = fn->registers;
   if (d->shared) {
-    /* Local temporaries overlap between blocks. Give only shared definitions
-       a persistent home beyond both the scratch range and parallel copies.
-       Cells already live in stable slots. Re-emit after the graph is known. */
+    /* Reserve shared registers between arguments and scratch. Their indices
+       are then stable even if compaction changes the number of temporaries
+       or creates a parallel-copy cycle. One replay suffices. */
     d->dom = dominators01(d);
     homes01(d, work);
-    d->end_count = fn->registers;
-    d->ends = alloc(d->end_count, sizeof *d->ends);
-    for (unsigned pass = 0; pass < 2; pass++) {
-      d->used = 0;
-      for (uint32_t i = 0; i < d->blocks; ++i) {
-        d->cfg[i].count = 0;
-      }
-      for (uint32_t i = 0; i < d->home_count; i++) {
-        d->homes[i][2 * ((d->blocks + 31) / 32)] = 0;
-      }
-      fn->length = d->environment = 0;
-      fn->locals = fn->arity;
-      d->declared = d->count;
-      d->count = 0;
-      in->at = d->body_start;
-      blocks01(d);
-      if (!pass) {
-        /* Persistent homes must follow the compact scratch range, not the
-           discovery pass's monotonic range. Re-emit once with their final
-           addresses; branch snapshots participate in the measured bound. The
-           compact range can also be the longer one: slots that are used again
-           meet more often in the copies of an edge, and those need snapshots. */
-        uint32_t scratch = d->base;
-        for (uint32_t i = 0; i < d->blocks; i++) {
-          if (d->cfg[i].scratch > scratch) {
-            scratch = d->cfg[i].scratch;
-          }
-        }
-        if (scratch == temporaries) {
-          break;
-        }
-        uint32_t old = temporaries;
-        fn->registers = scratch + d->home_count;
-        d->first_home = temporaries = scratch;
-        for (uint32_t i = 0; i < d->count; i++) {
-          if (d->values[i].saved) {
-            d->values[i].saved = d->values[i].saved - old + scratch;
-          }
-        }
-      }
+    d->ends = alloc(fn->registers, sizeof *d->ends);
+    d->used = 0;
+    for (uint32_t i = 0; i < d->blocks; ++i) {
+      d->cfg[i].count = 0;
     }
+    fn->length = d->environment = 0;
+    fn->locals = fn->arity;
+    fn->registers = fn->arity + d->home_count;
+    d->declared = d->count;
+    d->count = 0;
+    in->at = d->body_start;
+    blocks01(d);
     free(d->dom);
     d->dom = NULL;
     for (uint32_t i = 0; i < d->home_count; i++) {
@@ -1803,7 +1778,7 @@ static void body01(Decode01 *d) {
        and promoted cells are outside the range. */
     if (op->op == ZX_OP_CLEAR && !op->args[1]) {
       op->args[0] += d->base;
-      op->args[1] = temporaries - op->args[0];
+      op->args[1] = fn->registers - op->args[0];
     }
     if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
       uint32_t *dest = &op->args[op->op == ZX_OP_BRANCH];
