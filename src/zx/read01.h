@@ -138,7 +138,7 @@ typedef struct {
   Use01 *uses;
   uint32_t use_count, use_capacity;
   size_t body_start;
-  int initializer, environment, shared;
+  int initializer, environment, shared, references;
   /* The image has lines, perhaps also of this function. */
   int lines;
   /* Set once a value or effect falls outside bool, integer and float. */
@@ -1105,6 +1105,7 @@ static void decode_op01(Decode01 *d, int last) {
     out[1] = a[0];
     break;
   case ZX01_CALL: {
+    d->references = 1;
     require01(in, n && n <= (UINT32_MAX - 1) / 2 && a[0] < d->program->function_count,
               "invalid direct call");
     /* Keep argument types after the execution operands until forward targets
@@ -1121,6 +1122,7 @@ static void decode_op01(Decode01 *d, int last) {
     break;
   }
   case ZX01_RESOURCE:
+    d->references = 1;
     SHAPE(BYTES, 1);
     out = emit01(d, ZX_OP_RESOURCE, 2);
     out[0] = v.slot = reg01(d);
@@ -1381,6 +1383,7 @@ static void decode_op01(Decode01 *d, int last) {
     break;
   }
   case ZX01_CLOSURE: {
+    d->references = 1;
     require01(in, n && type == ZX01_FN && a[0] < d->program->function_count,
               "invalid closure");
     for (uint32_t i = 1; i < n; i++) {
@@ -1404,6 +1407,7 @@ static void decode_op01(Decode01 *d, int last) {
     out[1] = a[1];
     break;
   case ZX01_INTRINSIC:
+    d->references = 1;
     primitive01(d, a, n, &v);
     break;
   case ZX01_BRANCH: {
@@ -2414,8 +2418,10 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
    * function. Every emitted instruction writes its type before it is read. */
   unsigned char *result_types = NULL;
   uint32_t result_capacity = 0;
-  const Signature01 **signatures =
-      lazy ? NULL : alloc(p->function_count, sizeof *signatures);
+  /* Resolve forward references in function order after reading all headers.
+     Leaf bodies need no second instruction walk. Intrinsics can carry an
+     arithmetic callee, so keep those bodies in the work list as well. */
+  uint32_t *pending = NULL, pending_count = 0, pending_capacity = 0;
   if (layout) {
     layout->function_offsets = alloc(p->function_count, sizeof(size_t));
   }
@@ -2432,9 +2438,6 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     uint32_t signature_index = index01(in, ns);
     Signature01 s = sig[signature_index];
     f->wire_signature = signature_index;
-    if (signatures) {
-      signatures[i] = &sig[signature_index];
-    }
     f->captures = word(in);
     f->arity = s.pack ? 0 : s.arity;
     f->locals = f->arity;
@@ -2492,6 +2495,12 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
                   .text = text};
     body01(&d);
     function_end01(in);
+    if (d.references) {
+      if (pending_count == pending_capacity) {
+        pending = grow01(pending, &pending_capacity, sizeof *pending);
+      }
+      pending[pending_count++] = i;
+    }
     in->length = image_length;
     values = d.values;
     capacity = d.capacity;
@@ -2532,16 +2541,12 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   size_t scalar_calls = 0;
   int dynamic_target = 0, uses_resources = 0;
   uint32_t max_resource = 0;
-  for (uint32_t i = 0; i < p->function_count; i++) {
-    ZxFunction *f = &p->functions[i];
+  for (uint32_t i = 0; i < pending_count; i++) {
+    ZxFunction *f = &p->functions[pending[i]];
     for (uint32_t j = 0; j < f->length; j++) {
       ZxInstruction *op = &f->code[j];
       if (op->op == ZX_OP_DIRECT) {
-        /* A lazy caller resolves against the retained signature table; the
-           callee's body is only needed for the trivial-accessor inline. */
-        resolve_call01(in, p, op,
-                       lazy ? &sig[p->functions[op->args[1]].wire_signature]
-                            : signatures[op->args[1]]);
+        resolve_call01(in, p, op, &sig[p->functions[op->args[1]].wire_signature]);
         if (f->types && op->op == ZX_OP_DIRECT) {
           if (scalar_calls == SIZE_MAX) {
             zx_error("ZX01 call graph limit");
@@ -2564,6 +2569,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
       }
     }
   }
+  free(pending);
   if (dynamic_target) {
     scalar_calls01(p, scalar_calls);
   }
@@ -2573,8 +2579,6 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     *reader = (ZxImageReader){in->data, in->length,   sig,        imports, blobs,
                               ns,       import_count, blob_count, text,    NULL};
     p->reader = reader;
-  } else {
-    free(signatures);
   }
   if (layout) {
     layout->resources = in->at;
