@@ -1,4 +1,4 @@
-"""Restore locked files from public Gitea repositories or local Git objects."""
+"""Restore locked files from public repositories or local Git objects."""
 import argparse
 import hashlib
 import json
@@ -10,7 +10,8 @@ from urllib.parse import quote
 
 
 def download(name, revision, wanted):
-    url = f'https://git.waozi.xyz/ziran/{name}/archive/{revision}.tar.gz'
+    # Gitea asks for a browser cookie on source archives. The mirror has the same commits.
+    url = f'https://github.com/ziranlang/{name}/archive/{revision}.tar.gz'
     with tempfile.TemporaryFile() as archive:
         subprocess.run(['curl', '-fsSL', '--retry', '2', url], stdout=archive, check=True)
         archive.seek(0)
