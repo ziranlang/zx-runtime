@@ -117,6 +117,28 @@ void zx_context_dispose(ZxContext *context, size_t size) {
   }
 }
 
+#elif defined(ZX_NO_WAITS)
+
+/* Without Asyncify a web build has no second stack. */
+void zx_context_create(ZxContext *context, size_t size, size_t guard,
+                       void (*entry)(void)) {
+  (void)context;
+  (void)size;
+  (void)guard;
+  (void)entry;
+  zx_error("this web build cannot run coroutines or wait (ZIRAN_WEB_WAITS=0)");
+}
+
+void zx_context_switch(void **save, void *load) {
+  (void)save;
+  (void)load;
+}
+
+void zx_context_dispose(ZxContext *context, size_t size) {
+  (void)context;
+  (void)size;
+}
+
 #elif defined(__EMSCRIPTEN__)
 #include <emscripten/fiber.h>
 
@@ -295,13 +317,13 @@ static void *context_make(void *stack, size_t size, void (*entry)(void)) {
 #error "Stackful fibers need a context switch for this architecture"
 #endif
 
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) || defined(ZX_NO_WAITS)
 void zx_context_dispose_caller(void *context) {
   (void)context;
 }
 #endif
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(ZX_NO_WAITS)
 void zx_context_create(ZxContext *context, size_t size, size_t guard,
                        void (*entry)(void)) {
 #ifdef __EMSCRIPTEN__
