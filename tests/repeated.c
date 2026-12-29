@@ -2,6 +2,7 @@
    code. Results, collection, errors and unwinding must not change with it. */
 #include "zx/heap.h"
 #include "zx/ops01.h"
+#include "zx/memory.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -18,7 +19,7 @@ enum { ONE = 0x3ff00000, TWO = 0x40000000, NINE = 0x40220000 };
 
 enum { LESS = 2 };
 
-enum { FIB, LOOP, FAIL, OUTER, KEEP, REASSIGN, ENDLESS, FUNCTIONS };
+enum { FIB, LOOP, FAIL, OUTER, KEEP, REASSIGN, ENDLESS, OFFSET, FUNCTIONS };
 
 static ZxInstruction fib[] = {
     I(ZX_OP_LINE, 10),
@@ -84,6 +85,23 @@ static ZxInstruction endless[] = {
     I(ZX_OP_RETURN, 1),
 };
 
+/* Test a changing global, an aliased address and a jump directly to a load. */
+static ZxInstruction offset[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_GLOBAL_GET, 1, 0, 0),
+    I(ZX_OP_BRANCH, 1, 7),
+    I(ZX_OP_NUMBER, 2, 0, TWO),
+    I(ZX_OP_I32, 0, ZX01_ADD, 0, 0, 2),
+    I(ZX_OP_TYPED_LOAD, 3, ZX_LOAD_I32, 0),
+    I(ZX_OP_RETURN, 3),
+    I(ZX_OP_GLOBAL_GET, 4, 0, 1),
+    I(ZX_OP_BRANCH, 4, 11),
+    I(ZX_OP_NUMBER, 2, 0, TWO),
+    I(ZX_OP_I32, 0, ZX01_ADD, 0, 0, 2),
+    I(ZX_OP_TYPED_LOAD, 0, ZX_LOAD_POINTER, 0),
+    I(ZX_OP_RETURN, 0),
+};
+
 static ZxValue call(ZxRuntime *r, uint32_t id, ZxValue a, ZxValue b, size_t n) {
   ZxValue args[] = {a, b};
   return zx_call_values(r, zx_direct_closure(r, id), args, n);
@@ -143,11 +161,12 @@ int main(void) {
       [FIB] = FUNCTION(fib, 1, number),         [LOOP] = FUNCTION(loop, 1, number),
       [FAIL] = FUNCTION(fail, 1, any),          [OUTER] = FUNCTION(outer, 2, any),
       [KEEP] = FUNCTION(keep, 1, number),       [REASSIGN] = FUNCTION(reassign, 1, any),
-      [ENDLESS] = FUNCTION(endless, 1, number),
+      [ENDLESS] = FUNCTION(endless, 1, number), [OFFSET] = FUNCTION(offset, 1, number),
   };
   ZxRuntime r = {0};
   ZxValue name = zx_string(&r, u"main", 4);
-  ZxModule module = {0};
+  ZxValue globals[2] = {0};
+  ZxModule module = {.globals = globals, .slots = 2};
   r.program = (ZxProgram){.strings = &name,
                           .string_count = 1,
                           .modules = &module,
@@ -169,6 +188,17 @@ int main(void) {
   assert(call(&r, LOOP, zx_number(1000), none, 1).number == expected);
   assert(r.steps->sites[LOOP].steps);
   assert(call(&r, LOOP, zx_number(1000), none, 1).number == expected);
+
+  uint32_t base = zx_memory_alloc(&r.memory, 16);
+  zx_memory_set_word(&r.memory, base, 0x12345678);
+  zx_memory_set_word(&r.memory, base + 2, 0xabcdef01);
+  for (unsigned i = 0; i < 32; i++) {
+    globals[0] = zx_boolean(i & 1);
+    globals[1] = zx_boolean(i & 2);
+    result = call(&r, OFFSET, zx_number(base), none, 1);
+    assert(result.number == zx_memory_word(&r.memory, base + (i % 4 ? 2 : 0)));
+  }
+  assert(r.steps->sites[OFFSET].steps);
 
   /* Collect at every chance while each level holds a live array. */
   for (int i = 0; i < 12; i++) {

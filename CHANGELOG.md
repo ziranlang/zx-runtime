@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Repeated functions combine constant-offset word loads and branches on globals into fewer interpreter steps.
 - Provider discovery can read verified images without decoding unrelated functions or module initializers.
 - Linux batches unsigned arithmetic, sums periodic branches directly and preserves floating-point addition order.
 - Hosts can forbid synchronous atomic waits per agent, including immediate waits. Isolated heaps support timed waits.

@@ -117,6 +117,7 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_REPEAT)                                                                       \
   X(STEP_JUMP)                                                                         \
   ZX_TURN_STEP(X)                                                                      \
+  X(STEP_TEST_GLOBAL)                                                                  \
   X(STEP_BRANCH)                                                                       \
   X(STEP_RETURN)                                                                       \
   X(STEP_DIRECT)                                                                       \
@@ -133,6 +134,7 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_NUMERIC)                                                                      \
   X(STEP_WHOLE)                                                                        \
   X(STEP_LOAD_U8)                                                                      \
+  X(STEP_LOAD_OFFSET_WORD)                                                             \
   X(STEP_LOAD_WORD)                                                                    \
   X(STEP_LOAD)                                                                         \
   X(STEP_STORE_I8)                                                                     \
@@ -495,7 +497,12 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
       return 0;
     }
     ZxStep *last = zx_step_last(w);
-    if (last && last->a == a[0] && last->op == STEP_SAME) {
+    if (last && last->a == a[0] && last->op == STEP_GLOBAL_GET) {
+      last->op = STEP_TEST_GLOBAL;
+      last->d = last->c;
+      last->c = a[1];
+      zx_step_seen(w, last);
+    } else if (last && last->a == a[0] && last->op == STEP_SAME) {
       last->op = STEP_TEST_SAME;
       last->c = a[1];
       zx_step_seen(w, last);
@@ -561,6 +568,15 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     op = a[1] == ZX_LOAD_U8                               ? STEP_LOAD_U8
          : a[1] == ZX_LOAD_I32 || a[1] == ZX_LOAD_POINTER ? STEP_LOAD_WORD
                                                           : STEP_LOAD;
+    if (op == STEP_LOAD_WORD) {
+      ZxStep *last = zx_step_last(w);
+      if (last && last->op == STEP_I32_ADD_K && last->a == a[2]) {
+        last->op = STEP_LOAD_OFFSET_WORD;
+        last->c = a[0];
+        zx_step_seen(w, last);
+        return 1;
+      }
+    }
     zx_step_seen(w, zx_step_add(w, op, a[0], a[2], a[1], 0));
     return 1;
   case ZX_OP_TYPED_STORE:
@@ -659,7 +675,8 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
     ZxStep *s = &plan->steps[i];
     if (s->op == STEP_JUMP || s->op == STEP_REPEAT) {
       s->a = at[s->b];
-    } else if (s->op == STEP_BRANCH || s->op == STEP_TEST_SAME ||
+    } else if (s->op == STEP_BRANCH || s->op == STEP_TEST_GLOBAL ||
+               s->op == STEP_TEST_SAME ||
                (s->op >= STEP_TEST_0 && s->op <= STEP_TEST_9_K)) {
       s->c = at[s->c];
     }
@@ -1338,6 +1355,11 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     SEEN()
     s = plan->steps + s->a;
     continue;
+    ZX_STEP_CASE(STEP_TEST_GLOBAL)
+    zx_step_copy(regs + s->a, &r->program.modules[s->b].globals[s->d]);
+#ifndef ZX_ARM_DISPATCH
+    /* fall through */
+#endif
     ZX_STEP_CASE(STEP_BRANCH) {
       SEEN()
       s = zx_step_branch(zx_condition(regs[s->a]), s, plan->steps);
@@ -1574,6 +1596,16 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       uint32_t address = (uint32_t)regs[s->b].number;
       zx_memory_check(&r->memory, address, 1);
       NUMBER(s->a, r->memory.base[address]);
+      NEXT()
+    }
+    ZX_STEP_CASE(STEP_LOAD_OFFSET_WORD) {
+      /* Read the base before writing either operand. The address, constant
+         and loaded result can share slots and all writes stay observable. */
+      double address = zx_word_add(regs[s->b].number, s->number);
+      NUMBER(s->d, s->number);
+      NUMBER(s->a, address);
+      SEEN()
+      NUMBER(s->c, zx_memory_word(&r->memory, (uint32_t)address));
       NEXT()
     }
     ZX_STEP_CASE(STEP_LOAD_WORD) {
