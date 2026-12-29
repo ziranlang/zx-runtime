@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
     } else {
       zx_load(&r, bytes, (size_t)size);
     }
-    assert(r.program.function_count == 2058 + 54 + 1 + 6 + 2);
+    assert(r.program.function_count == 2058 + 54 + 1 + 6 + 4);
     for (uint32_t i = 1; i < r.program.function_count; i++) {
       if (mode & 1) {
         assert(!r.program.functions[i].decoded);
@@ -58,12 +58,24 @@ int main(int argc, char **argv) {
       /* Forward chain to a dynamic body, a scalar cycle, a cycle with a
        * dynamic escape, and alternating block counts with shared SSA. */
       if (i <= 2048 || i == 2051 || i == 2052 || i == 2056 ||
-          i == r.program.function_count - 2) {
+          (i >= r.program.function_count - 4 && i < r.program.function_count - 1)) {
         assert(!f->types);
       } else if (i == 2049 || i == 2050) {
         assert((f->types != NULL) == !(mode & 1));
       } else {
         assert(f->types);
+      }
+      /* Stale text, a parallel-copy snapshot and scalar-only scratch. */
+      uint32_t tail = r.program.function_count - i;
+      if (tail == 4 || tail == 3 || tail == 1) {
+        unsigned clears = 0;
+        for (uint32_t pc = 0; pc < f->length; ++pc) {
+          if (f->code[pc].op == ZX_OP_CLEAR) {
+            assert(f->code[pc].args[1] == (tail == 4 ? 2u : tail == 3 ? 1u : 0u));
+            clears++;
+          }
+        }
+        assert(clears == 1);
       }
       /* Shared constants go straight to their persistent registers, even
          when the consuming block precedes its producer in the image. */
@@ -91,7 +103,7 @@ int main(int argc, char **argv) {
       ZxValue result = zx_call(&r, zx_closure(&r, i, NULL, 0), NULL, 0);
       unsigned expected = i == 2056 ? 50 : 43;
       if (i >= 2058 + 54) {
-        static const unsigned answers[] = {27, 31, 37, 37, 31, 31, 37, 43};
+        static const unsigned answers[] = {27, 31, 37, 37, 31, 31, 37, 43, 43, 43};
         expected = answers[i - (2058 + 54)];
         uint32_t top = r.memory.stack;
         for (int repeat = 0; repeat < 16; repeat++) {

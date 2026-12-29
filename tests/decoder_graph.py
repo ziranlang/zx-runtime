@@ -26,7 +26,7 @@ def main():
     args = parser.parse_args()
     output = args.build_dir.resolve(strict=True)
     body = words(1, 2) + b'm\0\0\0' + words(0, 3, 0, 0, 0, 0, 4, 0, 1, 4, 4, 0)
-    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 54 + 1 + 6 + 2)
+    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 54 + 1 + 6 + 4)
     body += function_record(0, 0, [block([], op(82))])
     for i in range(1, 2048):
         body += function_record(1, 0, [block([], op(37, 4, i + 1), op(82, 0, 0))])
@@ -107,6 +107,19 @@ def main():
             body += function_record(1, 0, [block([], *ops),
                 block([], op(65, 0, 9, 0), op(1, 4, 31), op(82, 0, 9)),
                 block([], op(65, 0, 9, 0), op(1, 4, 37), op(82, 0, 10))])
+    # A longer predecessor leaves a text reference in slot one. The next
+    # block writes a scalar in slot zero, then releases both but not the
+    # scalar-only tail above them.
+    body += function_record(1, 0, [
+        block([], op(80, 0, 1, 0)),
+        block([], op(1, 4, 10), op(2, 9, 0), op(1, 4, 11), op(80, 0, 2, 0)),
+        block([], op(1, 4, 12), op(87, 0, 3, 0)),
+        block([], op(1, 4, 43), op(82, 0, 4))])
+    # A backward transfer swaps two text parameters using a third slot.
+    body += function_record(1, 0, [
+        block([], op(80, 0, 2, 0)),
+        block([9, 9], op(1, 4, 43), op(82, 0, 2)),
+        block([], op(2, 9, 0), op(2, 9, 0), op(87, 0, 1, 2, 4, 3))])
     # Resolve a boxed value's type before its defining block is decoded.
     # Replay must retain the shared slot while unboxing the forward use.
     body += function_record(1, 0, [

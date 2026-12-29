@@ -382,6 +382,15 @@ static int constant01(uint32_t op) {
          op == ZX_OP_UNDEFINED || op == ZX_OP_NATIVE || op == ZX_OP_BUILTIN;
 }
 
+/* Each new scratch lifetime begins with a write. At scope exit only slots
+   that may still hold heap references need to be cleared. */
+static void reference01(Decode01 *d, uint32_t slot) {
+  Block01 *block = &d->cfg[d->block];
+  if (slot >= block->scratch && slot != UINT32_MAX) {
+    block->scratch = slot + 1;
+  }
+}
+
 static void define01(Decode01 *d, Result01 v) {
   if (d->count == d->capacity) {
     d->values = grow01(d->values, &d->capacity, sizeof *d->values);
@@ -422,7 +431,13 @@ static void define01(Decode01 *d, Result01 v) {
   entry->result = v;
   d->count++;
   /* An encoder's undefined constant is unused or only a void return. */
-  d->nonscalar |= !zx01_scalar(v.type) && !v.undefined;
+  if (!zx01_scalar(v.type) && !v.undefined) {
+    d->nonscalar = 1;
+    /* Cell indices name locals or captures, not scratch registers. */
+    if (v.type != ZX01_CELL) {
+      reference01(d, v.slot);
+    }
+  }
 }
 
 /* A dominating block may be serialized after its use. Index declarations
@@ -797,6 +812,10 @@ static void edge01(Decode01 *d, uint32_t *edge) {
 
 static void move01(Decode01 *d, uint32_t to, uint32_t from, uint32_t type) {
   if (from != to) {
+    /* A parallel-copy cycle can leave a reference above the parameters. */
+    if (!zx01_scalar(type)) {
+      reference01(d, to);
+    }
     uint32_t *args = emit01(d, ZX_OP_MOVE, 2);
     args[0] = to;
     args[1] = from;
@@ -892,9 +911,6 @@ static void transfer01(Decode01 *d, uint32_t *edge) {
   }
   if (temp > d->fn->registers) {
     d->fn->registers = temp;
-  }
-  if (temp > d->cfg[d->block].scratch) {
-    d->cfg[d->block].scratch = temp;
   }
 }
 
@@ -1323,6 +1339,7 @@ static void decode_op01(Decode01 *d, int last) {
       Result01 cell = VALUE(i, CELL);
       out = emit01(d, cell.capture ? ZX_OP_CELL_CAPTURE : ZX_OP_CELL_LOCAL, 2);
       out[0] = a[i] = reg01(d);
+      reference01(d, a[i]);
       out[1] = cell.slot;
     }
     out = emit01(d, ZX_OP_CLOSURE, n + 1);
@@ -1558,9 +1575,6 @@ static void blocks01(Decode01 *d) {
       decode_op01(d, i + 1 == ops);
     }
     pad01(in);
-    if (d->reg > d->cfg[d->block].scratch) {
-      d->cfg[d->block].scratch = d->reg;
-    }
     if (!d->block) {
       d->base = base = d->ends ? d->base : d->reg;
     }
@@ -1568,7 +1582,7 @@ static void blocks01(Decode01 *d) {
 }
 
 /* A scratch slot can retain a value from an ordinary predecessor, including a
- * longer loop iteration. Propagate the greatest possibly occupied end across
+ * longer loop iteration. Propagate the greatest possible reference end across
  * the CFG. Scope exits kill the suffix after their transferred parameters;
  * parallel-copy snapshots are included in each block's scratch high-water.
  * Entry values, shared definitions and promoted cells are outside this range. */
@@ -1778,19 +1792,19 @@ static void body01(Decode01 *d) {
     ZxInstruction *op = &fn->code[i];
     op->args = operands;
     operands += op->count;
-    /* Block temporaries share one range. A scope exit releases the entire
-       range, including stale slots from a longer predecessor. Entry values
-       and promoted cells are outside the range. */
+    /* Keep scope boundaries and instruction positions even when no slots
+       retain references. clear_ranges01 fills in the nonempty lengths. */
     if (op->op == ZX_OP_CLEAR && !op->args[1]) {
       op->args[0] += d->base;
-      op->args[1] = fn->registers - op->args[0];
     }
     if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
       uint32_t *dest = &op->args[op->op == ZX_OP_BRANCH];
       *dest = *dest < d->blocks ? d->cfg[*dest].start : *dest - d->blocks;
     }
   }
-  clear_ranges01(d, work);
+  if (d->nonscalar) {
+    clear_ranges01(d, work);
+  }
   promote01(fn);
   for (uint32_t i = 1; i < d->blocks; i++) {
     free(d->cfg[i].slots);
