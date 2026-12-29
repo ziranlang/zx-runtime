@@ -4,6 +4,7 @@
 #include "zx/ops01.h"
 #include "zx/memory.h"
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -34,6 +35,7 @@ enum {
   INDEXED,
   MOVES,
   TESTS,
+  CHOOSE,
   FILL,
   COPY_BYTES,
   SHADOW,
@@ -286,6 +288,15 @@ static ZxInstruction tests[] = {
     I(ZX_OP_RETURN, 2),
 };
 
+/* A select can overwrite the Boolean it just read. Branch on the selected
+   value to cover numbers and heap values as well as Booleans. */
+static ZxInstruction choose[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),     I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_NUMBER, 2, 0, ONE),  I(ZX_OP_TYPED_SELECT, 0, 0, 1, 2),
+    I(ZX_OP_BRANCH, 0, 6),       I(ZX_OP_RETURN, 2),
+    I(ZX_OP_NUMBER, 3, 0, NINE), I(ZX_OP_RETURN, 3),
+};
+
 static ZxValue call(ZxRuntime *r, uint32_t id, ZxValue a, ZxValue b, size_t n) {
   ZxValue args[] = {a, b};
   return zx_call_values(r, zx_direct_closure(r, id), args, n);
@@ -355,6 +366,7 @@ int main(void) {
       [STORE_OFFSET] = FUNCTION(store_offset, 1, number),
       [INDEXED] = FUNCTION(indexed, 2, any),
       [MOVES] = FUNCTION(moves, 1, any),
+      [CHOOSE] = FUNCTION(choose, 2, any),
       [TESTS] = FUNCTION(tests, 1, number),
       [FILL] = FUNCTION(fill, 2, any),
       [COPY_BYTES] = FUNCTION(copy_bytes, 2, any),
@@ -489,6 +501,22 @@ int main(void) {
     assert(result.number == i % 3);
   }
   assert(r.steps->sites[TESTS].steps);
+  ZxValue conditions[] = {zx_number(-0.0),
+                          zx_number(NAN),
+                          zx_number(INFINITY),
+                          zx_number(-2),
+                          zx_boolean(0),
+                          zx_boolean(1),
+                          none,
+                          name};
+  for (unsigned i = 0; i < 64; i++) {
+    ZxValue condition = conditions[i % (sizeof conditions / sizeof *conditions)];
+    int select = (i / 8) % 2;
+    result = call(&r, CHOOSE, zx_boolean(select), condition, 2);
+    assert(result.type == ZX_NUMBER &&
+           result.number == (select && !zx_truth(condition) ? 9 : 1));
+  }
+  assert(r.steps->sites[CHOOSE].steps && r.steps->sites[CHOOSE].tidied);
 
   for (unsigned i = 0; i < 32; i++) {
     r.next_collection = 0;

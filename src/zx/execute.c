@@ -1354,6 +1354,18 @@ static inline void zx_step_arguments(ZxValue *to, const ZxValue *regs,
 #endif
 }
 
+/* Conditions often follow separate tag and payload stores. Read the tag at
+   its own width and avoid passing a whole register for primitive tests. */
+static inline int zx_step_condition(const ZxValue *value) {
+  if (value->type == ZX_BOOLEAN) {
+    return value->number != 0;
+  }
+  if (value->type == ZX_NUMBER) {
+    return value->number != 0 && !isnan(value->number);
+  }
+  return zx_truth(zx_read_value(value));
+}
+
 static inline int zx_step_same(const ZxValue *a, const ZxValue *b) {
   if (a->type != b->type) {
     return 0;
@@ -1504,7 +1516,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     zx_clear_values(regs + s->a, 1);
     NEXT()
     ZX_STEP_CASE(STEP_SELECT)
-    zx_step_copy(regs + s->a, regs + (zx_condition(regs[s->b]) ? s->c : s->d));
+    zx_step_copy(regs + s->a, regs + (zx_step_condition(regs + s->b) ? s->c : s->d));
     NEXT()
     ZX_STEP_CASE(STEP_CONVERT)
     SEEN()
@@ -1592,11 +1604,11 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     ZX_STEP_CASE(STEP_TEST_GLOBAL)
     zx_step_copy(regs + s->a, &r->program.modules[s->b].globals[s->d]);
     SEEN()
-    s = zx_step_branch(zx_condition(regs[s->a]), s, plan->steps);
+    s = zx_step_branch(zx_step_condition(regs + s->a), s, plan->steps);
     continue;
     ZX_STEP_CASE(STEP_BRANCH) {
       SEEN()
-      s = zx_step_branch(zx_condition(regs[s->a]), s, plan->steps);
+      s = zx_step_branch(zx_step_condition(regs + s->a), s, plan->steps);
       continue;
     }
     ZX_STEP_CASE(STEP_RETURN) {
