@@ -2243,7 +2243,14 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
 #endif
       regs[s->a].type = value.type;
       regs[s->a].word = value.word;
-      NEXT()
+      ++s;
+#ifdef ZX_THREADED
+      /* A caller can test a global immediately after a direct call. */
+      if (s->op == STEP_TEST_GLOBAL) {
+        goto op_STEP_TEST_GLOBAL;
+      }
+#endif
+      continue;
     }
     ZX_STEP_CASE(STEP_DIRECT) {
       SEEN()
@@ -2302,6 +2309,12 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
         argc = callee->arity;
         zx_step_begin(frame, plan, args, argc);
         s = plan->steps + plan->arguments;
+#ifdef ZX_THREADED
+        /* Constants commonly follow the arguments of a direct call. */
+        if (s->op == STEP_NUMBER) {
+          goto op_STEP_NUMBER;
+        }
+#endif
         continue;
       }
       ZxValue values[8];
