@@ -47,17 +47,22 @@ static inline const char *zx01_roles(uint32_t op) {
   return zx_wire_intrinsic(op, &schema) ? schema.roles : NULL;
 }
 
-/* The operand that names a function of the image, or NULL. */
+/* Zero-based function operand positions. ARITH and UNARY have shorter
+ * forms without a function. The linker also uses this list for tracing. */
+#define ZX_FUNCTION_OPERANDS(X)                                                        \
+  X(CLOSURE, 1)                                                                        \
+  X(DIRECT, 1)                                                                         \
+  X(ARITH, 4)                                                                          \
+  X(UNARY, 3)
+
 static inline uint32_t *zx_function_operand(uint32_t op, uint32_t *args,
                                             uint32_t count) {
   switch (op) {
-  case ZX_OP_CLOSURE:
-  case ZX_OP_DIRECT:
-    return count > 1 ? args + 1 : NULL;
-  case ZX_OP_ARITH:
-    return count > 4 ? args + 4 : NULL;
-  case ZX_OP_UNARY:
-    return count > 3 ? args + 3 : NULL;
+#define ZX_FUNCTION_CASE(name, index)                                                  \
+  case ZX_OP_##name:                                                                   \
+    return count > index ? args + index : NULL;
+    ZX_FUNCTION_OPERANDS(ZX_FUNCTION_CASE)
+#undef ZX_FUNCTION_CASE
   default:
     return NULL;
   }
