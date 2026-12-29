@@ -200,6 +200,7 @@ void zx_decode_function(ZxRuntime *r, uint32_t index) {
 void zx_image_release(ZxProgram *p) {
   if (p->reader) {
     ZxImageReader *reader = p->reader;
+    free(reader->binding_bits);
     free(reader->sig);
     free(reader->imports);
     free(reader->blobs);

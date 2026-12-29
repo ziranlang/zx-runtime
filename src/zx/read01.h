@@ -50,6 +50,7 @@ typedef struct ZxImageReader {
   Binding01 *imports;
   Blob01 *blobs;
   uint32_t sig_count, import_count, blob_count, text;
+  unsigned char *binding_bits; /* owned during a possibly throwing visit */
 } ZxImageReader;
 
 static int equal01(ZxValue text, const char *ascii) {
@@ -1966,6 +1967,7 @@ static void parents01(Reader *in, ZxProgram *p, const Signature01 *sig, uint32_t
 /* A visitor needs all builtins. Provider discovery only needs to know if
    this function contains a host reference, then reads its decoded code. */
 static int scan_bindings01(Reader scan, ZxRuntime *r, const ZxImageBindings *bindings) {
+  int found = 0;
   uint32_t blocks = vector01(&scan, 4);
   for (uint32_t b = 0; b < blocks; b++) {
     Zx01Block block = block01(&scan);
@@ -1980,13 +1982,51 @@ static int scan_bindings01(Reader scan, ZxRuntime *r, const ZxImageBindings *bin
         if (!bindings) {
           return 1;
         }
+        found = 1;
         bindings->visit(bindings->host, r, ZX_OP_BUILTIN, zx01_operand(&item, 1, 0));
       }
     }
     pad01(&scan);
   }
   function_end01(&scan);
-  return 0;
+  return found;
+}
+
+/* Only deferred bodies need a wire scan. An index bit says to scan the
+ * original bytes again, preserving every visit and its position in order. */
+static void visit_bindings01(ZxRuntime *r, const ZxImageBindings *bindings,
+                             const Binding01 *imports, uint32_t import_count,
+                             const unsigned char *known, unsigned char *record) {
+  ZxProgram *p = &r->program;
+  /* Bind declarations once, including imports that occur only on cold paths. */
+  for (uint32_t i = 0; i < import_count; i++) {
+#ifndef __ANDROID__
+    if (imports[i].android) {
+      continue;
+    }
+#endif
+    bindings->visit(bindings->host, r, imports[i].op, imports[i].name);
+  }
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    ZxFunction *f = &p->functions[i];
+    if (f->body) {
+      /* Undecoded bodies: the header walk yields the full operand count,
+         so scanning the wire finds every intrinsic without decoding. */
+      unsigned char mask = (unsigned char)(1u << (i % 8));
+      if (!known || (known[i / 8] & mask)) {
+        Reader scan = resident_body01(p->reader->image, p->reader->size, f->body);
+        if (scan_bindings01(scan, r, bindings) && record) {
+          record[i / 8] |= mask;
+        }
+      }
+      continue;
+    }
+    for (uint32_t j = 0; j < f->length; j++) {
+      if (f->code[j].op == ZX_OP_BUILTIN) {
+        bindings->visit(bindings->host, r, f->code[j].op, f->code[j].args[1]);
+      }
+    }
+  }
 }
 
 enum { DECODE_ALL01, DECODE_INITIALIZERS01, DECODE_PROVIDERS01, DECODE_INDEXED01 };
@@ -2317,7 +2357,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     /* Keep the decode tables for first-call decoding. */
     ZxImageReader *reader = alloc(1, sizeof *reader);
     *reader = (ZxImageReader){in->data, in->length,   sig,        imports, blobs,
-                              ns,       import_count, blob_count, text};
+                              ns,       import_count, blob_count, text,    NULL};
     p->reader = reader;
   } else {
     free(signatures);
@@ -2412,30 +2452,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     layout->end = in->at;
   }
   if (bindings) {
-    /* Bind declarations once, including imports that occur only on cold paths. */
-    for (uint32_t i = 0; i < import_count; i++) {
-#ifndef __ANDROID__
-      if (imports[i].android) {
-        continue;
-      }
-#endif
-      bindings->visit(bindings->host, r, imports[i].op, imports[i].name);
-    }
-    for (uint32_t i = 0; i < p->function_count; i++) {
-      ZxFunction *f = &p->functions[i];
-      if (f->body) {
-        /* Undecoded bodies: the header walk yields the full operand count,
-           so scanning the wire finds every intrinsic without decoding. */
-        Reader scan = resident_body01(in->data, in->length, f->body);
-        scan_bindings01(scan, r, bindings);
-        continue;
-      }
-      for (uint32_t j = 0; j < f->length; j++) {
-        if (f->code[j].op == ZX_OP_BUILTIN) {
-          bindings->visit(bindings->host, r, f->code[j].op, f->code[j].args[1]);
-        }
-      }
-    }
+    visit_bindings01(r, bindings, imports, import_count, NULL, NULL);
   }
   if (!lazy) {
     free(imports);
