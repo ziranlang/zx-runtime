@@ -53,7 +53,9 @@ void zx_memory_release(ZxMemory *);
 /* The interpreter and the bulk operations check their ranges on every host. */
 static inline void zx_memory_check(const ZxMemory *m, uint32_t address,
                                    uint64_t bytes) {
-  if (bytes > m->size || address > m->size - bytes) {
+  /* The memory size is 32 bits. Reject larger lengths before adding so
+     the end cannot wrap. Fixed-width loads and stores need one comparison. */
+  if (bytes > UINT32_MAX || address + bytes > m->size) {
     zx_memory_trap((ZxMemory *)m);
   }
 }

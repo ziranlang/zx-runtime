@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Check fixed-width memory accesses with one end comparison and reject oversized ranges before addition.
 - Skip clearing dead numeric and boolean registers at scope exits while releasing possible heap references.
 - Test numeric conditions directly in repeated ZX branches and selections.
 - Combine register moves and forward jumps. Avoid wide reads after separate tag and payload writes on x86-64 ELF.
