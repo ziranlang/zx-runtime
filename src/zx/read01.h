@@ -106,6 +106,7 @@ typedef struct {
   Block01 *blocks;
   uint32_t *work;
   uint32_t capacity;
+  uint32_t *readers, reader_capacity;
 } Graph01;
 
 typedef struct {
@@ -747,9 +748,61 @@ static void move01(Decode01 *d, uint32_t to, uint32_t from, uint32_t type) {
   }
 }
 
-/* All non-entry blocks reuse the same temporary slots. Pick the copy
-   direction that needs fewer snapshots. Identity moves never overwrite
-   their sources. Cycles still save every endangered input before writing. */
+/* A mixed parallel copy has no safe linear direction. Write slots whose
+   old value has no readers, following each newly freed source. What remains
+   is a set of disjoint cycles, all of which can reuse one scratch slot. */
+static uint32_t schedule01(Decode01 *d, uint32_t base, uint32_t n, uint32_t *src,
+                           const uint32_t *types, uint32_t temp) {
+  Graph01 *graph = d->graph;
+  if (graph->reader_capacity < n) {
+    uint32_t *readers = alloc(n, sizeof *readers);
+    free(graph->readers);
+    graph->readers = readers;
+    graph->reader_capacity = n;
+  } else {
+    memset(graph->readers, 0, n * sizeof *graph->readers);
+  }
+  uint32_t *readers = graph->readers;
+  for (uint32_t i = 0; i < n; i++) {
+    uint32_t k = src[i] - base;
+    if (k < n) {
+      readers[k]++;
+    }
+  }
+  for (uint32_t i = 0; i < n; i++) {
+    uint32_t k = i;
+    while (!readers[k] && src[k] != base + k) {
+      uint32_t next = src[k] - base;
+      move01(d, base + k, src[k], types[k]);
+      src[k] = base + k;
+      if (next >= n) {
+        break;
+      }
+      readers[next]--;
+      k = next;
+    }
+  }
+  uint32_t end = temp;
+  for (uint32_t i = 0; i < n; i++) {
+    if (src[i] == base + i) {
+      continue;
+    }
+    require01(d->in, temp < UINT32_MAX, "edge register limit");
+    end = temp + 1;
+    move01(d, temp, src[i], types[i]);
+    for (uint32_t k = src[i] - base; k != i;) {
+      uint32_t next = src[k] - base;
+      move01(d, base + k, src[k], types[k]);
+      src[k] = base + k;
+      k = next;
+    }
+    move01(d, base + i, temp, types[i]);
+  }
+  return end;
+}
+
+/* All non-entry blocks reuse the same temporary slots. Shifts and disjoint
+   transfers can be emitted directly in one of the two linear orders. */
 static void transfer01(Decode01 *d, uint32_t *edge) {
   uint32_t n = edge[1], *src = edge + 2;
   uint32_t base = d->block || d->ends ? d->base : d->reg;
@@ -764,13 +817,12 @@ static void transfer01(Decode01 *d, uint32_t *edge) {
       backward += k > i;
     }
   }
-  int reverse = backward < forward;
-  for (uint32_t i = 0; forward && backward && i < n; ++i) {
-    uint32_t k = src[i] - base;
-    if (k < n && src[k] != src[i] && (reverse ? k > i : k < i)) {
-      require01(d->in, temp < UINT32_MAX, "edge register limit");
-      move01(d, temp, src[i], types[i]);
-      src[i] = temp++;
+  if (forward && backward) {
+    temp = schedule01(d, base, n, src, types, temp);
+  } else {
+    for (uint32_t i = 0; i < n; i++) {
+      uint32_t k = forward ? n - 1 - i : i;
+      move01(d, base + k, src[k], types[k]);
     }
   }
   if (temp > d->fn->registers) {
@@ -778,10 +830,6 @@ static void transfer01(Decode01 *d, uint32_t *edge) {
   }
   if (temp > d->cfg[d->block].scratch) {
     d->cfg[d->block].scratch = temp;
-  }
-  for (unsigned i = 0; i < n; i++) {
-    uint32_t k = reverse ? n - 1 - i : i;
-    move01(d, base + k, src[k], types[k]);
   }
 }
 
@@ -1817,6 +1865,7 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
   free(operands.words);
   free(graph.blocks);
   free(graph.work);
+  free(graph.readers);
   if (!decoded) {
     free(d.result_types);
     free(d.values);
@@ -2346,6 +2395,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   free(operands.words);
   free(graph.blocks);
   free(graph.work);
+  free(graph.readers);
   for (uint32_t i = 0; i < p->module_count; i++) {
     uint32_t id = p->modules[i].init;
     require01(in, id < p->function_count, "invalid initializer");
