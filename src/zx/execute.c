@@ -1357,9 +1357,9 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     continue;
     ZX_STEP_CASE(STEP_TEST_GLOBAL)
     zx_step_copy(regs + s->a, &r->program.modules[s->b].globals[s->d]);
-#ifndef ZX_ARM_DISPATCH
-    /* fall through */
-#endif
+    SEEN()
+    s = zx_step_branch(zx_condition(regs[s->a]), s, plan->steps);
+    continue;
     ZX_STEP_CASE(STEP_BRANCH) {
       SEEN()
       s = zx_step_branch(zx_condition(regs[s->a]), s, plan->steps);
