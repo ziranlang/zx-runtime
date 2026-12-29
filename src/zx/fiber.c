@@ -210,7 +210,7 @@ void zx_fiber_mark(const ZxFiber *fiber, void (*mark)(ZxValue)) {
 
 void zx_fiber_dispose(ZxFiber *fiber) {
   if (fiber->memory_limit) {
-    zx_memory_free(fiber->memory, fiber->memory_limit);
+    zx_memory_stack_free(fiber->memory, fiber->memory_limit);
   }
 #ifdef ZX_RESUMABLE
   zx_fiber_waiting_free(fiber);

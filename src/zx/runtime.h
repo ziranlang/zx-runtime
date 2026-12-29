@@ -457,13 +457,15 @@ struct ZxRoots {
 typedef struct ZxMemoryRef ZxMemoryRef;
 
 typedef struct {
+  /* Compiled code reads the base and the grains and moves the stack itself, so these
+     fields stay first and in this order. */
   unsigned char *base;
-  uint32_t size, top;
   /* The running execution's shadow stack, allocated on first use with
      stack_bytes, or the default size when that is zero. */
-  uint32_t stack, stack_limit, stack_bytes;
+  uint32_t stack, stack_limit, stack_bytes, size;
+  unsigned char *ref_grains; /* Which bytes may hold a dynamic value. */
+  uint32_t top;
   uint32_t bins[32];
-  unsigned char *ref_pages;
   ZxMemoryRef *refs;
   uint32_t ref_count, ref_capacity;
   int refused; /* The host had no room for the first page. */

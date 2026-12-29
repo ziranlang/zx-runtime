@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- Compiled C and Go functions open stack frames without a call into the runtime. Freeing and copying memory looks at 64 bytes instead of a page for each stored value.
 - Hosts on x86-64 Linux can keep the machine code of an image between launches. A kept function runs at its first call without decoding. Functions without loops skip the intermediate form, and code is written after 32 entries instead of 8 or after 8 passes of a loop.
 - On x86-64 ELF, functions that run often keep typed values in untagged 8-byte registers and run as generated machine code. Hosts that refuse executable memory, and the portable library, run the same steps in a loop.
 - Run long shift, mask and XOR loops with byte tables derived from their word operations.
@@ -23,24 +24,20 @@
 - Functions whose branches copy many values no longer write past a buffer while the image loads.
 - Joining large byte strings can reuse an imported buffer after checking every byte.
 - On x86-64, allocation clears headers with SSE2 and AVX-512 collection skips runs of scalar roots. Allocation skips untouched slots and collection returns unused slots in one pass. Garbage collection reuses page marks across shared snapshots, skips rescanning fully live record pages and avoids repeated thread-local lookups on Android.
-- Large dense array slices avoid clearing storage before copying and can append one item without growing.
 - Native hosts can read embedded resources in place while keeping full startup validation. Resources added later are freed when the app closes.
 - Concurrent first calls keep image decoding errors separate until the caller handles them.
 - Numeric views expose their original offset and list iteration preserves values across conversions.
 - Desktop builds can fetch only the required files from large source repositories.
 - Native hosts share JSON argument validation and result encoding for ZX libraries.
-
-- Listing the fields of plain records allocates less memory during repeated renders.
+- Listing the fields of plain records allocates less memory during repeated renders. Large dense array slices avoid clearing storage before copying and can append one item without growing.
 
 - Native fibers use Mach-O symbols on Apple silicon and Intel Macs.
-
 - `window_state` of the runtime tells the services that the window goes to the background or comes back.
 - The end of a scope also frees the values that several blocks shared, so a big list goes as soon as nothing reads it.
 - `Object.keys`, `for`-`in` and property descriptors ask the host about its objects, and `zx_list_iterator` walks a list of the host as it changes.
 - `Array.from`, spread and typed arrays walk maps, sets, texts and all iterators also where an image has no parent for them. Before, `Array.from(map.keys())` was empty in small programs.
 - `LOCALE` keeps its last answers and the last date formatter: a date in a named language takes 19 µs instead of 285.
-- 32-bit Android phones read local dates before 1901 and after 2038.
-- `LOCALE` reads every installed ICU from version 68 on. Without ICU a program keeps its dates and time zones.
+- 32-bit Android phones read local dates before 1901 and after 2038. `LOCALE` reads every installed ICU from version 68 on. Without ICU a program keeps its dates and time zones.
 - An object of the host keeps the fields that a program gives it, and `DELETE` asks the host too.
 - `PROPERTY_DEFINE` on an object with its own rules asks that object, also in a program with an HTML page.
 - `FUNCTION_WRAP` can give a function its receiver and the function being constructed together.

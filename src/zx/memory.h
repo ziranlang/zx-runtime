@@ -20,8 +20,12 @@
    stale entries and marks the others. */
 enum {
   ZX_MEMORY_RESERVED = 16,
-  ZX_MEMORY_PAGE = 4096,
+  ZX_MEMORY_GRAIN_BITS = 6,
+  ZX_MEMORY_GRAIN = 1 << ZX_MEMORY_GRAIN_BITS, /* What a ref_grains flag stands for. */
   ZX_MEMORY_STACK = 1u << 20,
+  /* Room kept below the limit for the frame of a compiled function that calls nothing.
+   */
+  ZX_MEMORY_RED = 1024,
   ZX_MEMORY_FIBER_STACK = 1u << 16
 };
 
@@ -77,11 +81,11 @@ static inline int zx_memory_grow(ZxMemory *m, uint64_t needed) {
   if (size > ZX_MEMORY_LIMIT) {
     size = ZX_MEMORY_LIMIT;
   }
-  unsigned char *pages = realloc(m->ref_pages, (size_t)(size / ZX_MEMORY_PAGE));
-  if (!pages) {
+  unsigned char *grains = realloc(m->ref_grains, (size_t)(size / ZX_MEMORY_GRAIN));
+  if (!grains) {
     return 0;
   }
-  m->ref_pages = pages;
+  m->ref_grains = grains;
 #ifdef ZX_MEMORY_GUARDED
   if (!zx_memory_commit(m, (uint32_t)size)) {
     m->refused = !m->size;
@@ -105,8 +109,8 @@ static inline int zx_memory_grow(ZxMemory *m, uint64_t needed) {
   }
   m->base = base;
 #endif
-  memset(pages + m->size / ZX_MEMORY_PAGE, 0,
-         (size_t)((size - m->size) / ZX_MEMORY_PAGE));
+  memset(grains + m->size / ZX_MEMORY_GRAIN, 0,
+         (size_t)((size - m->size) / ZX_MEMORY_GRAIN));
   m->size = (uint32_t)size;
   if (!m->top) {
     m->top = ZX_MEMORY_RESERVED;
@@ -211,15 +215,25 @@ static inline uint32_t zx_memory_zeroed(ZxMemory *m, uint32_t count, uint32_t si
 /* Shadow stack frames for addressable locals, temporaries and variadic
    arguments. Frames are released in order by the function that took them.
    Each fiber runs on its own shadow stack, swapped with its execution. */
-static inline uint32_t zx_memory_stack_enter(ZxMemory *m, uint32_t bytes) {
-  if (!m->stack_limit) {
-    uint32_t size = m->stack_bytes ? m->stack_bytes : ZX_MEMORY_STACK;
-    m->stack_limit = zx_memory_alloc(m, size);
-    if (!m->stack_limit) {
-      zx_error("out of memory");
-    }
-    m->stack = m->stack_limit + size;
+static inline void zx_memory_stack_start(ZxMemory *m) {
+  if (m->stack_limit) {
+    return;
   }
+  uint32_t size = m->stack_bytes ? m->stack_bytes : ZX_MEMORY_STACK;
+  uint32_t block = zx_memory_alloc(m, size);
+  if (!block) {
+    zx_error("out of memory");
+  }
+  m->stack_limit = block + ZX_MEMORY_RED;
+  m->stack = block + size;
+}
+
+static inline void zx_memory_stack_free(ZxMemory *m, uint32_t limit) {
+  zx_memory_free(m, limit - ZX_MEMORY_RED);
+}
+
+static inline uint32_t zx_memory_stack_enter(ZxMemory *m, uint32_t bytes) {
+  zx_memory_stack_start(m);
   uint32_t frame = (bytes + 15) & ~UINT32_C(15);
   if (m->stack < m->stack_limit || frame > m->stack - m->stack_limit) {
     zx_memory_stack_error(m);
@@ -238,7 +252,7 @@ static inline void zx_memory_stack_leave(ZxMemory *m, uint32_t bytes) {
    before the stack existed and means its top. */
 static inline void zx_memory_stack_restore(ZxMemory *m, uint32_t saved) {
   uint32_t size = m->stack_bytes ? m->stack_bytes : ZX_MEMORY_STACK;
-  m->stack = saved || !m->stack_limit ? saved : m->stack_limit + size;
+  m->stack = saved || !m->stack_limit ? saved : m->stack_limit - ZX_MEMORY_RED + size;
 }
 
 /* ---------- dynamic values stored in C memory ---------- */
@@ -272,7 +286,7 @@ static inline void zx_memory_put(ZxMemory *m, uint32_t address, ZxValue value) {
     m->ref_count++;
   }
   m->refs[at] = (ZxMemoryRef){address, value};
-  m->ref_pages[address / ZX_MEMORY_PAGE] = 1;
+  m->ref_grains[address / ZX_MEMORY_GRAIN] = 1;
 }
 
 static inline void zx_memory_store_value(ZxMemory *m, uint32_t address, ZxValue value) {
@@ -291,40 +305,36 @@ static inline ZxValue zx_memory_load_value(const ZxMemory *m, uint32_t address) 
   return ref->address ? ref->value : zero;
 }
 
-static int zx_memory_has_refs(const ZxMemory *m, uint32_t first, uint32_t end) {
-  if (!m->ref_count || first >= end) {
-    return 0;
+/* The first address from FIRST up to END with a surviving marker, or END. A reference
+   can only exist there. Markers live at any byte address, so a flagged grain is read
+   one byte at a time. One that turns out to hold none loses its flag: a stack frame
+   once used for a value costs a later copy nothing. */
+static uint32_t zx_memory_next_ref(ZxMemory *m, uint32_t first, uint32_t end) {
+  if (!m->ref_count) {
+    return end;
   }
-  for (uint32_t page = first / ZX_MEMORY_PAGE; page <= (end - 1) / ZX_MEMORY_PAGE;
-       page++) {
-    if (m->ref_pages[page]) {
-      return 1;
+  while (first < end) {
+    uint32_t grain = first / ZX_MEMORY_GRAIN, start = grain * ZX_MEMORY_GRAIN;
+    uint32_t next = start + ZX_MEMORY_GRAIN, stop = next < end ? next : end;
+    if (m->ref_grains[grain]) {
+      /* A word that straddles the end of the array cannot hold a marker. */
+      uint32_t last = m->size - 3 < next ? m->size - 3 : next, at = first;
+      while (at < last && zx_memory_word(m, at) != zx_memory_marker(at)) {
+        at++;
+      }
+      if (at < stop) {
+        return at;
+      }
+      if (at >= last) {
+        for (at = start; at < first && zx_memory_word(m, at) != zx_memory_marker(at);
+             at++) {
+        }
+        m->ref_grains[grain] = at < first;
+      }
     }
+    first = stop;
   }
-  return 0;
-}
-
-/* A reference can only exist where its marker survived in the block itself,
-   so small ranges scan the block exactly, one byte at a time: markers live
-   at arbitrary byte addresses and a word-grained scan misses unaligned
-   references. Check the page flags first, since most small C buffers never
-   share a page with a dynamic value. */
-static int zx_memory_range_has_refs(const ZxMemory *m, uint32_t first, uint32_t end) {
-  if (!zx_memory_has_refs(m, first, end)) {
-    return 0;
-  }
-  if (end - first > ZX_MEMORY_PAGE) {
-    return 1;
-  }
-  /* Words straddling the end of linear memory cannot hold markers: storing
-     one would already have written past the array. */
-  uint32_t stop = m->size - 3 < end ? m->size - 3 : end;
-  for (uint32_t at = first; at < stop; at++) {
-    if (zx_memory_word(m, at) == zx_memory_marker(at)) {
-      return 1;
-    }
-  }
-  return 0;
+  return end;
 }
 
 /* Remove one entry and close its probe chain by pulling later chain members
@@ -358,93 +368,54 @@ static void zx_memory_erase(ZxMemory *m, uint32_t address) {
   }
 }
 
-/* Rebuild the table without the entries in [first, end), or without stale
-   entries when first equals end. Small ranges no longer come through here:
-   they erase locally. Large ranges and the collector, which walks every
-   entry anyway, still do. */
-static void zx_memory_rebuild(ZxMemory *m, uint32_t first, uint32_t end,
-                              void (*mark)(ZxValue)) {
+/* Rebuild the table without stale entries and mark the values of the others. */
+static inline void zx_memory_mark(ZxMemory *m, void (*mark)(ZxValue)) {
+  if (!m->ref_count) {
+    return;
+  }
   ZxMemoryRef *old = m->refs;
   uint32_t capacity = m->ref_capacity;
-  m->refs = calloc(capacity ? capacity : 1, sizeof *m->refs);
+  m->refs = calloc(capacity, sizeof *m->refs);
   if (!m->refs) {
     zx_error("out of memory");
   }
   m->ref_count = 0;
-  if (first == end) {
-    memset(m->ref_pages, 0, m->size / ZX_MEMORY_PAGE);
-  }
+  memset(m->ref_grains, 0, m->size / ZX_MEMORY_GRAIN);
   for (uint32_t i = 0; i < capacity; i++) {
     uint32_t address = old[i].address;
-    if (!address || (address >= first && address < end) ||
-        (first == end && zx_memory_word(m, address) != zx_memory_marker(address))) {
+    if (!address || zx_memory_word(m, address) != zx_memory_marker(address)) {
       continue;
     }
     m->refs[zx_memory_slot(m, address)] = old[i];
     m->ref_count++;
-    m->ref_pages[address / ZX_MEMORY_PAGE] = 1;
-    if (mark) {
-      mark(old[i].value);
-    }
+    m->ref_grains[address / ZX_MEMORY_GRAIN] = 1;
+    mark(old[i].value);
   }
   free(old);
 }
 
+/* A reference survives only where its marker did, so the freed bytes list their own.
+   The collector drops the stale ones. */
 static void zx_memory_drop_refs(ZxMemory *m, uint32_t first, uint32_t end) {
-  if (!zx_memory_has_refs(m, first, end)) {
-    return;
-  }
-  if (end - first > ZX_MEMORY_PAGE) {
-    zx_memory_rebuild(m, first, end, NULL);
-    return;
-  }
-  /* Small blocks carry their own proof: a reference survives only where its
-     marker survived, so scan the freed bytes and delete each hit locally.
-     The collector still handles stale entries wholesale. */
-  uint32_t stop = m->size - 3 < end ? m->size - 3 : end;
-  for (uint32_t at = first; at < stop; at++) {
-    if (zx_memory_word(m, at) == zx_memory_marker(at)) {
-      zx_memory_erase(m, at);
-    }
-  }
-}
-
-static inline void zx_memory_mark(ZxMemory *m, void (*mark)(ZxValue)) {
-  if (m->ref_count) {
-    zx_memory_rebuild(m, 0, 0, mark);
+  for (uint32_t at = first; (at = zx_memory_next_ref(m, at, end)) < end; at++) {
+    zx_memory_erase(m, at);
   }
 }
 
 /* Collect references before moving any bytes, including overlapping ranges. */
 static __attribute__((noinline)) void
 zx_memory_copy_refs(ZxMemory *m, uint32_t to, uint32_t from, uint32_t bytes) {
-  uint32_t count = 0;
-  /* At most one collected reference per source byte, and at most one per
-     table entry; the small path never walks the whole table. */
-  size_t bound = bytes <= ZX_MEMORY_PAGE ? bytes : m->ref_count;
+  uint32_t count = 0, end = from + bytes;
+  /* At most one reference per source byte, and at most one per table entry. */
+  size_t bound = bytes < m->ref_count ? bytes : m->ref_count;
   ZxMemoryRef *moved = malloc(bound * sizeof *moved);
   if (!moved) {
     zx_error("out of memory");
   }
-  if (bytes <= ZX_MEMORY_PAGE) {
-    /* The block lists its own references: collect them from the surviving
-       markers instead of walking the whole table on every small copy. */
-    uint32_t stop = m->size - 3 < from + bytes ? m->size - 3 : from + bytes;
-    for (uint32_t at = from; at < stop; at++) {
-      if (zx_memory_word(m, at) == zx_memory_marker(at)) {
-        const ZxMemoryRef *ref = &m->refs[zx_memory_slot(m, at)];
-        if (ref->address == at) {
-          moved[count++] = (ZxMemoryRef){to + (at - from), ref->value};
-        }
-      }
-    }
-  } else {
-    for (uint32_t i = 0; i < m->ref_capacity; i++) {
-      uint32_t address = m->refs[i].address;
-      if (address >= from && address < from + bytes &&
-          zx_memory_word(m, address) == zx_memory_marker(address)) {
-        moved[count++] = (ZxMemoryRef){to + (address - from), m->refs[i].value};
-      }
+  for (uint32_t at = from; (at = zx_memory_next_ref(m, at, end)) < end; at++) {
+    const ZxMemoryRef *ref = &m->refs[zx_memory_slot(m, at)];
+    if (ref->address == at) {
+      moved[count++] = (ZxMemoryRef){to + (at - from), ref->value};
     }
   }
   memmove(m->base + to, m->base + from, bytes);
@@ -462,7 +433,7 @@ static void zx_memory_copy(ZxMemory *m, uint32_t to, uint32_t from, uint32_t byt
   }
   zx_memory_check(m, from, bytes);
   zx_memory_check(m, to, bytes);
-  if (!zx_memory_range_has_refs(m, from, from + bytes)) {
+  if (zx_memory_next_ref(m, from, from + bytes) == from + bytes) {
     memmove(m->base + to, m->base + from, bytes);
     return;
   }
@@ -536,7 +507,7 @@ static inline void zx_memory_dispose(ZxMemory *m) {
 #else
   free(m->base);
 #endif
-  free(m->ref_pages);
+  free(m->ref_grains);
   free(m->refs);
   memset(m, 0, sizeof *m);
 }

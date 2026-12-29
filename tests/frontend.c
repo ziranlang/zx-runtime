@@ -57,17 +57,17 @@ static void check_nested(void) {
   }
 }
 
-/* Reference flags describe the page containing the marker's first byte.
-   A small range can start on a clean page and end on a dirty one. */
+/* Reference flags describe the 64 bytes containing the marker's first byte.
+   A small range can start in clean bytes and end in others. */
 static void check_memory_pages(void) {
   ZxRuntime r = {0};
   ZxMemory *m = &r.memory;
-  uint32_t page = ZX_MEMORY_PAGE;
+  uint32_t page = 4096;
   assert(zx_memory_alloc(m, 4 * page));
   zx_memory_store_value(m, page + 1, zx_number(19));
   zx_memory_set_word(m, 25, zx_memory_marker(25));
-  assert(!zx_memory_range_has_refs(m, 24, 48));
-  assert(zx_memory_range_has_refs(m, page - 8, page + 8));
+  assert(zx_memory_next_ref(m, 24, 48) == 48);
+  assert(zx_memory_next_ref(m, page - 8, page + 8) == page + 1);
   zx_memory_copy(m, 3 * page - 10, page - 8, 16);
   assert(zx_memory_load_value(m, 3 * page - 1).number == 19);
   assert(m->ref_count == 2);

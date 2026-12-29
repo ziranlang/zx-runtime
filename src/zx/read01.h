@@ -391,6 +391,11 @@ static void reference01(Decode01 *d, uint32_t slot) {
   }
 }
 
+static int scalar_slot01(const ZxProgram *p, uint32_t module, uint32_t slot) {
+  const ZxModule *m = &p->modules[module];
+  return m->types && zx01_scalar(m->types[slot]);
+}
+
 static void define01(Decode01 *d, const Result01 *v) {
   if (d->count == d->capacity) {
     d->values = grow01(d->values, &d->capacity, sizeof *d->values);
@@ -1491,7 +1496,8 @@ static void decode_op01(Decode01 *d, int last) {
     define01(d, &v);
   } else if (op != ZX01_JUMP && op != ZX01_BRANCH && op != ZX01_RETURN &&
              op != ZX01_LINE && op != ZX01_SCOPE_EXIT && op != ZX01_CALL &&
-             op != ZX01_STORE && op != ZX01_MEMORY) {
+             op != ZX01_STORE && op != ZX01_MEMORY &&
+             (op != ZX01_GLOBAL_SET || !scalar_slot01(d->program, a[0], a[1]))) {
     d->nonscalar = 1;
   }
   if (a != small) {
@@ -2057,16 +2063,6 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
          decoded yet keeps the plain call and skips the accessor inline. */
       resolve_call01(&in, p, op,
                      &reader->sig[p->functions[op->args[1]].wire_signature]);
-      /* An accessor may now be a global read or write. Only remaining
-         calls require an already decoded scalar target. */
-      if (f->types && op->op == ZX_OP_DIRECT) {
-        const ZxFunction *target = &p->functions[op->args[1]];
-        if ((target != f && __atomic_load_n(&target->body, __ATOMIC_ACQUIRE)) ||
-            !target->types) {
-          free(f->types);
-          f->types = NULL;
-        }
-      }
     } else if (op->op == ZX_OP_CLOSURE) {
       ZxFunction *target = &p->functions[op->args[1]];
       require01(&in, p->modules[target->module].init != op->args[1],
@@ -2078,50 +2074,6 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
       require01(&in, op->args[1] < p->resource_count, "invalid resource index");
     }
   }
-}
-
-/* Propagate the absence of scalar metadata through reverse call edges. Each
- * candidate is removed once, including cycles that reach a dynamic callee;
- * scalar-only recursive components retain their metadata. Build scratch only
- * if a candidate actually calls a non-scalar function. */
-static void scalar_calls01(ZxProgram *p, size_t calls) {
-  typedef struct {
-    size_t next;
-    uint32_t caller;
-  } Call01;
-
-  size_t *heads = alloc(p->function_count, sizeof *heads);
-  uint32_t *work = alloc(p->function_count, sizeof *work);
-  Call01 *edges = alloc(calls, sizeof *edges);
-  size_t used = 0;
-  uint32_t end = 0;
-  for (uint32_t i = 0; i < p->function_count; i++) {
-    const ZxFunction *f = &p->functions[i];
-    if (!f->types) {
-      work[end++] = i;
-    }
-    for (uint32_t j = 0; f->types && j < f->length; j++) {
-      const ZxInstruction *op = &f->code[j];
-      if (op->op == ZX_OP_DIRECT) {
-        uint32_t target = op->args[1];
-        edges[used] = (Call01){heads[target], i};
-        heads[target] = ++used;
-      }
-    }
-  }
-  for (uint32_t i = 0; i < end; i++) {
-    for (size_t e = heads[work[i]]; e; e = edges[e - 1].next) {
-      ZxFunction *f = &p->functions[edges[e - 1].caller];
-      if (f->types) {
-        free(f->types);
-        f->types = NULL;
-        work[end++] = edges[e - 1].caller;
-      }
-    }
-  }
-  free(edges);
-  free(work);
-  free(heads);
 }
 
 /* The functions that make the parents of whole kinds of values. */
@@ -2552,10 +2504,9 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     ZxFunction *f = &p->functions[id];
     require01(in, f->module == i, "initializer belongs to another module");
   }
-  /* Collect call graph sizes and the largest resource reference while
-     resolving operands. Resource records follow the function table. */
-  size_t scalar_calls = 0;
-  int dynamic_target = 0, uses_resources = 0;
+  /* Find the largest resource reference while resolving operands. Resource
+     records follow the function table. */
+  int uses_resources = 0;
   uint32_t max_resource = 0;
   for (uint32_t i = 0; i < pending_count; i++) {
     ZxFunction *f = &p->functions[pending[i]];
@@ -2563,13 +2514,6 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
       ZxInstruction *op = &f->code[j];
       if (op->op == ZX_OP_DIRECT) {
         resolve_call01(in, p, op, &sig[p->functions[op->args[1]].wire_signature]);
-        if (f->types && op->op == ZX_OP_DIRECT) {
-          if (scalar_calls == SIZE_MAX) {
-            zx_error("ZX01 call graph limit");
-          }
-          scalar_calls++;
-          dynamic_target |= !p->functions[op->args[1]].types;
-        }
       } else if (op->op == ZX_OP_CLOSURE) {
         ZxFunction *target = &p->functions[op->args[1]];
         require01(in, p->modules[target->module].init != op->args[1],
@@ -2586,9 +2530,6 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     }
   }
   free(pending);
-  if (dynamic_target) {
-    scalar_calls01(p, scalar_calls);
-  }
   if (lazy) {
     /* Keep the decode tables for first-call decoding. */
     ZxImageReader *reader = alloc(1, sizeof *reader);
