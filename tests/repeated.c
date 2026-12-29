@@ -28,6 +28,8 @@ enum {
   REASSIGN,
   ENDLESS,
   OFFSET,
+  WRAPPED_LOAD,
+  LIVE_ADDRESS,
   STORE_OFFSET,
   INDEXED,
   MOVES,
@@ -121,6 +123,27 @@ static ZxInstruction offset[] = {
     I(ZX_OP_I32, 0, ZX01_ADD, 0, 0, 2),
     I(ZX_OP_TYPED_LOAD, 0, ZX_LOAD_POINTER, 0),
     I(ZX_OP_RETURN, 0),
+};
+
+static ZxInstruction wrapped_load[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_NUMBER, 1, 0xffe00000u, 0x41efffff), /* UINT32_MAX */
+    I(ZX_OP_I32, 2, ZX01_ADD, 0, 0, 1),
+    I(ZX_OP_LINE, 83),
+    I(ZX_OP_TYPED_LOAD, 3, ZX_LOAD_POINTER, 2),
+    I(ZX_OP_RETURN, 3),
+};
+
+/* One successor still needs the computed address. */
+static ZxInstruction live_address[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_ARGUMENT, 1, 1),
+    I(ZX_OP_NUMBER, 2, 0, TWO),
+    I(ZX_OP_I32, 3, ZX01_ADD, 0, 0, 2),
+    I(ZX_OP_TYPED_LOAD, 4, ZX_LOAD_I32, 3),
+    I(ZX_OP_BRANCH, 1, 7),
+    I(ZX_OP_RETURN, 3),
+    I(ZX_OP_RETURN, 4),
 };
 
 /* Store the computed address itself, then store the offset constant. */
@@ -298,6 +321,8 @@ int main(void) {
       [REASSIGN] = FUNCTION(reassign, 1, any),
       [ENDLESS] = FUNCTION(endless, 1, number),
       [OFFSET] = FUNCTION(offset, 1, number),
+      [WRAPPED_LOAD] = FUNCTION(wrapped_load, 1, number),
+      [LIVE_ADDRESS] = FUNCTION(live_address, 2, any),
       [STORE_OFFSET] = FUNCTION(store_offset, 1, number),
       [INDEXED] = FUNCTION(indexed, 2, any),
       [MOVES] = FUNCTION(moves, 1, any),
@@ -346,6 +371,14 @@ int main(void) {
     assert(result.number == zx_memory_word(&r.memory, base + (i % 4 ? 2 : 0)));
   }
   assert(r.steps->sites[OFFSET].steps);
+  for (unsigned i = 0; i < 32; i++) {
+    uint32_t address = base + (i & 1);
+    result = call(&r, WRAPPED_LOAD, zx_number(address + 1), none, 1);
+    assert(result.number == zx_memory_word(&r.memory, address));
+    result = call(&r, LIVE_ADDRESS, zx_number(base), zx_boolean(i & 1), 2);
+    assert(result.number == (i & 1 ? base + 2 : zx_memory_word(&r.memory, base + 2)));
+  }
+  assert(r.steps->sites[WRAPPED_LOAD].tidied && r.steps->sites[LIVE_ADDRESS].tidied);
   for (unsigned i = 0; i < 32; i++) {
     uint32_t index = (i & 1) | ((i & 2) ? UINT32_C(0x80000000) : 0);
     uint32_t address = base + index * 2;
@@ -466,6 +499,25 @@ int main(void) {
   assert(r.trapped);
   r.program = (ZxProgram){0};
   zx_dispose(&r);
+  /* A wrapped invalid read still traps at the load line after warmup. */
+  ZxRuntime check = {0};
+  name = zx_string(&check, u"main", 4);
+  ZxFunction load = FUNCTION(wrapped_load, 1, number);
+  ZxModule empty = {0};
+  check.program = (ZxProgram){.strings = &name, .string_count = 1,
+                              .modules = &empty, .module_count = 1,
+                              .functions = &load, .function_count = 1};
+  base = zx_memory_alloc(&check.memory, 8);
+  for (unsigned i = 0; i < 32; i++) {
+    call(&check, 0, zx_number(base + 1), none, 1);
+  }
+  assert(check.steps->sites[0].tidied);
+  ZxValue invalid = zx_number(0);
+  assert(!zx_protected_call(&check, zx_direct_closure(&check, 0), &invalid, 1, &result));
+  assert(check.trapped);
+  failed_at(&check, result, "main:83:");
+  check.program = (ZxProgram){0};
+  zx_dispose(&check);
   puts("PASS repeated functions, loops, collection, errors and call limits");
   return 0;
 }

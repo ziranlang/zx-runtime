@@ -612,6 +612,7 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
       return 1;
     }
     break;
+  case TIDY_LAST_LOAD:
   case ZX_OP_TYPED_LOAD:
     if (n != 3 || a[0] >= f->registers || a[2] >= f->registers) {
       return 0;
@@ -629,6 +630,16 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
         return 1;
       }
       if (last && last->op == STEP_I32_ADD_K && last->a == a[2]) {
+        /* A propagated constant uses the address slot itself. If both
+           writes die at this load, keep only the base and word offset. */
+        if (code->op == TIDY_LAST_LOAD && last->d == last->a && last->number >= 0 &&
+            last->number <= UINT32_MAX && (uint32_t)last->number == last->number) {
+          last->op = STEP_LOAD_WORD;
+          last->a = a[0];
+          last->d = (uint32_t)last->number;
+          zx_step_seen(w, last);
+          return 1;
+        }
         last->op = STEP_LOAD_OFFSET_WORD;
         last->c = a[0];
         zx_step_seen(w, last);
@@ -1796,7 +1807,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     }
     ZX_STEP_CASE(STEP_LOAD_WORD) {
       SEEN()
-      NUMBER(s->a, zx_memory_word(&r->memory, (uint32_t)regs[s->b].number));
+      NUMBER(s->a, zx_memory_word(&r->memory, (uint32_t)regs[s->b].number + s->d));
       NEXT()
     }
     ZX_STEP_CASE(STEP_LOAD)

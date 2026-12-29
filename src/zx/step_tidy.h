@@ -16,7 +16,8 @@ enum {
   TIDY_SCALAR,     /* result, step, left, right */
   TIDY_CONSTANT,   /* result, step, left, right as two words */
   TIDY_ARITHMETIC, /* result, operator, left, right */
-  TIDY_NUMERIC     /* result, operand */
+  TIDY_NUMERIC,    /* result, operand */
+  TIDY_LAST_LOAD   /* typed load whose address dies here */
 };
 
 enum { TIDY_ANY, TIDY_NUMBER, TIDY_WORD, TIDY_SMALL };
@@ -126,6 +127,7 @@ static TidyShape tidy_shape(const ZxInstruction *code) {
   case ZX_OP_TYPED_SELECT:
     WRITES(1, 4, 0);
   case ZX_OP_TYPED_UNBOX:
+  case TIDY_LAST_LOAD:
   case ZX_OP_TYPED_LOAD:
     WRITES(2, 3, 0);
   case ZX_OP_TYPED_MEMORY:
@@ -439,6 +441,14 @@ static void tidy_live(Tidy *t, const ZxInstruction *code, ZxInstruction *remove,
             t->live + (size_t)t->label[at->args[at->op == ZX_OP_BRANCH]] * t->words;
         for (uint32_t i = 0; i < t->words; i++) {
           t->now[i] = target[i] | (at->op == ZX_OP_BRANCH ? t->now[i] : 0);
+        }
+      }
+      /* The final walk knows every successor, including trace loop entries.
+         Mark the last use before adding the address to the live set. */
+      if (last && at->op == ZX_OP_TYPED_LOAD && at->count == 3) {
+        uint32_t address = at->args[2];
+        if (address == at->args[0] || !(t->now[address / 64] >> (address % 64) & 1)) {
+          remove[pc].op = TIDY_LAST_LOAD;
         }
       }
       if (!tidy_before(t, at, t->now) && last && tidy_shape(at).pure) {
