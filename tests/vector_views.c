@@ -77,6 +77,18 @@ static void floating_searches(void) {
           memcpy(b + i * width, &d, width);
         }
       }
+      /* A lone match at each end exercises the overlapping final vector. */
+      for (int step = -1; step <= 1; step += 2) {
+        int end = step > 0 ? n - 1 : 0;
+        unsigned char *slot = b + end * width;
+        unsigned char saved[8];
+        memcpy(saved, slot, width);
+        float f = 42.5f;
+        double d = 42.5;
+        memcpy(slot, width == 4 ? (void *)&f : (void *)&d, width);
+        assert(view_search(&v, d, n - 1 - end, step, 0) == end);
+        memcpy(slot, saved, width);
+      }
       for (unsigned k = 0; k < sizeof keys / sizeof *keys; k++) {
         for (int step = -1; step <= 1; step += 2) {
           for (int from = 0; from < n; from++) {

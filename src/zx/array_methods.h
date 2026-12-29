@@ -302,6 +302,40 @@ view_scan_float(const unsigned char *data, size_t count, double wanted, unsigned
   return SIZE_MAX;
 }
 
+/* Each compare yields one bit per element. Overlap the last block only after
+   the preceding block missed, so the entire load stays inside the search range. */
+__attribute__((target("avx512f"))) static size_t
+view_scan_float512(const unsigned char *data, size_t count, double wanted,
+                   unsigned width, int reverse, int nans) {
+#define SCAN_FLOAT512(suffix, lanes, key, predicate)                                   \
+  do {                                                                                 \
+    size_t last = count - lanes;                                                       \
+    for (size_t i = 0;; i += last - i < lanes ? last - i : lanes) {                    \
+      size_t base = reverse ? last - i : i;                                            \
+      unsigned mask = _mm512_cmp_##suffix##_mask(                                      \
+          key, _mm512_loadu_##suffix(data + base * width), predicate);                 \
+      if (mask) {                                                                      \
+        return base + (reverse ? 31 - __builtin_clz(mask) : __builtin_ctz(mask));      \
+      }                                                                                \
+      if (i == last) {                                                                 \
+        return SIZE_MAX;                                                               \
+      }                                                                                \
+    }                                                                                  \
+  } while (0)
+  /* Comparing against zero with UNORD finds only NaNs in the array. */
+  if (width == 4) {
+    if (nans) {
+      SCAN_FLOAT512(ps, 16, _mm512_setzero_ps(), _CMP_UNORD_Q);
+    }
+    SCAN_FLOAT512(ps, 16, _mm512_set1_ps((float)wanted), _CMP_EQ_OQ);
+  }
+  if (nans) {
+    SCAN_FLOAT512(pd, 8, _mm512_setzero_pd(), _CMP_UNORD_Q);
+  }
+  SCAN_FLOAT512(pd, 8, _mm512_set1_pd(wanted), _CMP_EQ_OQ);
+#undef SCAN_FLOAT512
+}
+
 __attribute__((target("avx512bw"))) static size_t
 view_scan512(const unsigned char *data, size_t n, uint32_t pattern, unsigned width,
              int reverse) {
@@ -445,6 +479,11 @@ static double view_search(NumericView *view, double wanted, double from, int ste
     size_t begin = reverse ? 0 : (size_t)from;
     size_t count = reverse ? (size_t)from + 1 : view->length - begin;
     size_t lanes = 32 / view->width;
+    if (count >= 2 * lanes && __builtin_cpu_supports("avx512f")) {
+      size_t hit = view_scan_float512(bytes + begin * view->width, count, wanted,
+                                      view->width, reverse, nans);
+      return hit == SIZE_MAX ? -1.0 : (double)(begin + hit);
+    }
     if (count >= lanes) {
       size_t hit = view_scan_float(bytes + begin * view->width, count, wanted,
                                    view->width, reverse, nans);
