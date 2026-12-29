@@ -817,7 +817,8 @@ double zx_steps_work(const ZxRuntime *r, uint32_t function) {
 void zx_steps_replace(ZxRuntime *r, uint32_t function,
                       ZxValue (*compiled)(ZxRuntime *, ZxValue, const ZxValue *,
                                           size_t)) {
-  zx_ready_function(r, function);
+  /* Cached native bodies can cover more functions than this run calls.
+     Frame entry reads the checked body on demand, just as for full AOT. */
   r->program.functions[function].native = compiled;
   if (r->steps && function < r->steps->count) {
     ZxStepSite *site = &r->steps->sites[function];

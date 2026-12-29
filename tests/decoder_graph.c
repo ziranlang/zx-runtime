@@ -1,6 +1,7 @@
 /* Exercise propagation without executing recursive cycles or a deep call stack. */
 #include "zx/image.h"
 #include "zx/runtime.h"
+#include "zx/heap.h"
 #include <assert.h>
 #include <stdlib.h>
 
@@ -13,6 +14,7 @@ static void check_rejection(const char *path) {
   assert(bytes && fread(bytes, 1, (size_t)size, file) == (size_t)size && !fclose(file));
   ZxRuntime r = {0};
   zx_load_resident(&r, bytes, (size_t)size, NULL);
+  zx_steps_replace(&r, 1, zx_interpret);
   for (unsigned attempt = 0; attempt < 8; attempt++) {
     assert(!zx_protected_lazy_decode(&r, 1));
     const ZxFunction *f = &r.program.functions[1];
@@ -45,7 +47,10 @@ int main(int argc, char **argv) {
     for (uint32_t i = 1; i < r.program.function_count; i++) {
       if (mode & 1) {
         assert(!r.program.functions[i].decoded);
-        zx_lazy_function(&r, i);
+        zx_steps_replace(&r, i, zx_interpret);
+        assert(r.program.functions[i].body && !r.program.functions[i].decoded);
+        zx_ready_function(&r, i);
+        assert(r.program.functions[i].decoded && r.program.functions[i].native == zx_interpret);
       }
       const ZxFunction *f = &r.program.functions[i];
       /* Forward chain to a dynamic body, a scalar cycle, a cycle with a
