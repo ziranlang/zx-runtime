@@ -31,6 +31,7 @@ enum {
   OFFSET,
   WRAPPED_LOAD,
   WORD_TEST,
+  BOUND_TEST,
   LIVE_ADDRESS,
   STORE_OFFSET,
   INDEXED,
@@ -150,6 +151,28 @@ static ZxInstruction word_test[] = {
     I(ZX_OP_BRANCH, 1, 15),
     I(ZX_OP_NUMBER, 4, 0, TWO),
     I(ZX_OP_RETURN, 4),
+    I(ZX_OP_RETURN, 2),
+};
+
+/* The first bound dies at the comparison. The true edge compares a word
+   to itself. The false edge needs the second bound after the comparison. */
+static ZxInstruction bound_test[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_LINE, 86),
+    I(ZX_OP_TYPED_LOAD, 1, ZX_LOAD_I32, 0),
+    I(ZX_OP_I32, 1, ZX01_COMPARE, 6, 0, 1),
+    I(ZX_OP_LINE, 87),
+    I(ZX_OP_BRANCH, 1, 12),
+    I(ZX_OP_TYPED_LOAD, 2, ZX_LOAD_I32, 0),
+    I(ZX_OP_I32, 3, ZX01_COMPARE, 6, 2, 2),
+    I(ZX_OP_BRANCH, 3, 10),
+    I(ZX_OP_RETURN, 2),
+    I(ZX_OP_NUMBER, 4, 0, NINE),
+    I(ZX_OP_RETURN, 4),
+    I(ZX_OP_TYPED_LOAD, 2, ZX_LOAD_I32, 0),
+    I(ZX_OP_I32, 3, ZX01_COMPARE, 6, 0, 2),
+    I(ZX_OP_BRANCH, 3, 16),
+    I(ZX_OP_RETURN, 0),
     I(ZX_OP_RETURN, 2),
 };
 
@@ -422,6 +445,7 @@ int main(void) {
       [ENDLESS] = FUNCTION(endless, 1, number),
       [OFFSET] = FUNCTION(offset, 1, number),
       [WORD_TEST] = FUNCTION(word_test, 1, number),
+      [BOUND_TEST] = FUNCTION(bound_test, 1, number),
       [WRAPPED_LOAD] = FUNCTION(wrapped_load, 1, number),
       [LIVE_ADDRESS] = FUNCTION(live_address, 2, any),
       [STORE_OFFSET] = FUNCTION(store_offset, 1, number),
@@ -492,6 +516,13 @@ int main(void) {
     assert(result.type == ZX_NUMBER && result.number == (i % 3 ? i % 3 : 9));
   }
   assert(r.steps->sites[WORD_TEST].tidied);
+  for (unsigned i = 0; i < 36; i++) {
+    uint32_t limit = i % 3 == 0 ? UINT32_MAX : i % 3 == 1 ? base : 0;
+    zx_memory_set_word(&r.memory, base, limit);
+    result = call(&r, BOUND_TEST, zx_number(base), none, 1);
+    assert(result.type == ZX_NUMBER && result.number == (base < limit ? 9 : limit));
+  }
+  assert(r.steps->sites[BOUND_TEST].tidied);
   assert(r.steps->sites[WRAPPED_LOAD].tidied && r.steps->sites[LIVE_ADDRESS].tidied);
   for (unsigned i = 0; i < 32; i++) {
     uint32_t index = (i & 1) | ((i & 2) ? UINT32_C(0x80000000) : 0);
@@ -667,8 +698,9 @@ int main(void) {
   /* An invalid read still traps at the load line after warmup, including
      when a subsequent branch records a different line. */
   ZxFunction loads[] = {FUNCTION(wrapped_load, 1, number),
-                        FUNCTION(word_test, 1, number)};
-  for (unsigned test = 0; test < 2; test++) {
+                        FUNCTION(word_test, 1, number),
+                        FUNCTION(bound_test, 1, number)};
+  for (unsigned test = 0; test < sizeof loads / sizeof *loads; test++) {
     ZxRuntime check = {0};
     name = zx_string(&check, u"main", 4);
     ZxModule empty = {0};
@@ -687,7 +719,7 @@ int main(void) {
     assert(
         !zx_protected_call(&check, zx_direct_closure(&check, 0), &invalid, 1, &result));
     assert(check.trapped);
-    failed_at(&check, result, test ? "main:84:" : "main:83:");
+    failed_at(&check, result, test == 2 ? "main:86:" : test ? "main:84:" : "main:83:");
     check.program = (ZxProgram){0};
     zx_dispose(&check);
   }

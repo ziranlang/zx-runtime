@@ -19,6 +19,7 @@ enum {
   TIDY_NUMERIC,       /* result, operand */
   TIDY_LAST_LOAD,     /* typed load whose address dies here */
   TIDY_LAST_CONSTANT, /* left operand dies at the comparison */
+  TIDY_LAST_BOUND,    /* right operand dies at the less-than comparison */
   TIDY_LAST_BRANCH    /* neither successor reads the condition */
 };
 
@@ -143,6 +144,7 @@ static TidyShape tidy_shape(const ZxInstruction *code) {
     WRITES(2, n, a[1] == ZX_BUILTIN_VALUE_TYPE || a[1] == ZX_BUILTIN_SAME_VALUE);
   case TIDY_ELEMENT:
     WRITES(1, 2, 0);
+  case TIDY_LAST_BOUND:
   case TIDY_SCALAR:
     WRITES(2, 4, 1);
   case TIDY_LAST_CONSTANT:
@@ -453,6 +455,13 @@ static void tidy_live(Tidy *t, const ZxInstruction *code, ZxInstruction *remove,
         uint32_t address = at->args[2];
         if (address == at->args[0] || !(t->now[address / 64] >> (address % 64) & 1)) {
           remove[pc].op = TIDY_LAST_LOAD;
+        }
+      }
+      if (last && at->op == TIDY_SCALAR && at->args[1] == STEP_COMPARE_6 &&
+          at->args[2] != at->args[3]) {
+        uint32_t bound = at->args[3];
+        if (bound == at->args[0] || !(t->now[bound / 64] >> (bound % 64) & 1)) {
+          remove[pc].op = TIDY_LAST_BOUND;
         }
       }
       if (last && at->op == TIDY_CONSTANT &&

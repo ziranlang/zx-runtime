@@ -155,6 +155,7 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_SCALE_LOAD_WORD)                                                              \
   X(STEP_WORD_EQ)                                                                      \
   X(STEP_WORD_NE)                                                                      \
+  X(STEP_WORD_BOUND)                                                                   \
   X(STEP_ADD_LOAD)
 
 #define ZX_ENTRY(id) id,
@@ -491,6 +492,9 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
   case TIDY_ELEMENT:
     zx_step_seen(w, zx_step_add(w, STEP_ELEMENT, a[0], a[1], a[2], 0));
     return 1;
+  case TIDY_LAST_BOUND:
+    zx_step_add(w, STEP_COMPARE_6, a[0], a[2], 1, a[3]);
+    return 1;
   case TIDY_SCALAR:
     /* The tidy pass already chose the operand order. Still combine a scaled
        array index with its base, as for an unmodified word addition. */
@@ -591,6 +595,18 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
       /* A fused literal in a separate slot may still have readers. */
       int literal = (last->op - STEP_COMPARE_0) & 1;
       int discard = code->op == TIDY_LAST_BRANCH && (!literal || last->d == last->a);
+      /* The loaded bound and predicate have no subsequent readers. */
+      if (discard && last->op == STEP_COMPARE_6 && last->c &&
+          w->plan->count - w->barrier >= 2 && last[-1].op == STEP_LOAD_WORD &&
+          last[-1].a == last->d) {
+        ZxStep *load = last - 1;
+        load->op = STEP_WORD_BOUND;
+        load->a = last->b;
+        load->c = a[1];
+        load->words[0] = zx_step_seen(w, last)->line;
+        w->plan->count--;
+        return 1;
+      }
       /* For a last-use literal comparison, c marks a dead input until
          the branch assigns its target. Keep both source lines so a failed
          read reports the load, even when the branch has a line of its own. */
@@ -886,7 +902,7 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
       s->words[0] = zx_step_forward(plan, i, at[s->words[0]]);
     } else if (s->op == STEP_BRANCH || s->op == STEP_TEST_GLOBAL ||
                s->op == STEP_TEST_SAME || s->op == STEP_WORD_EQ ||
-               s->op == STEP_WORD_NE ||
+               s->op == STEP_WORD_NE || s->op == STEP_WORD_BOUND ||
                (s->op >= STEP_TEST_0 && s->op <= STEP_IF_9_K)) {
       s->c = zx_step_forward(plan, i, at[s->c]);
       uint32_t next = zx_step_forward(plan, i, i + 1);
@@ -2013,6 +2029,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       NUMBER(s->c, zx_memory_word(&r->memory, (uint32_t)address));
       NEXT()
     }
+    ZX_STEP_CASE(STEP_WORD_BOUND)
     ZX_STEP_CASE(STEP_SCALE_LOAD_WORD)
     ZX_STEP_CASE(STEP_SCALE_ADD)
     ZX_STEP_CASE(STEP_LOAD_WORD) {
@@ -2020,6 +2037,16 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
          tests together. Each step can consume the preceding result. Preserve
          the individual checks, source lines and writes even for aliased slots. */
       do {
+        if (s->op == STEP_WORD_BOUND) {
+          SEEN()
+          uint32_t bound =
+              zx_memory_word(&r->memory, (uint32_t)regs[s->b].number + s->d);
+          if (s->words[0]) {
+            frame->line = s->words[0];
+          }
+          s = zx_step_branch(regs[s->a].number < bound, s, plan->steps);
+          continue;
+        }
         if (s->op == STEP_LOAD_WORD) {
           SEEN()
           NUMBER(s->a, zx_memory_word(&r->memory, (uint32_t)regs[s->b].number + s->d));
@@ -2057,7 +2084,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
           s = zx_step_branch(holds, s, plan->steps);
         }
       } while (s->op == STEP_LOAD_WORD || s->op == STEP_SCALE_LOAD_WORD ||
-               s->op == STEP_SCALE_ADD);
+               s->op == STEP_SCALE_ADD || s->op == STEP_WORD_BOUND);
       continue;
     }
     ZX_STEP_CASE(STEP_LOAD)
