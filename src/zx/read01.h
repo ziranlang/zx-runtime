@@ -1852,9 +1852,11 @@ static void body01(Decode01 *d) {
     free(d->ends);
     d->ends = NULL;
   }
-  /* Keep writable operands next to the final instructions. Resolve pointers
-     only now, when neither the code nor the word buffer can move again. */
-  size_t bytes = d->used * sizeof(uint32_t);
+  /* Keep the result types and then writable operands next to the final instructions.
+     Resolve pointers only now, when neither the code nor the word buffer can move
+     again. */
+  size_t typed = ((size_t)fn->length + 3) & ~(size_t)3;
+  size_t bytes = typed + d->used * sizeof(uint32_t);
   require01(in, fn->length <= (SIZE_MAX - bytes) / sizeof *fn->code, "code limit");
   ZxInstruction *code = realloc(fn->code, fn->length * sizeof *code + bytes);
   if (!code) {
@@ -1863,8 +1865,8 @@ static void body01(Decode01 *d) {
   fn->code = code;
   fn->packed_operands = 1;
   fn->decoded = 1;
-  uint32_t *operands = (uint32_t *)(code + fn->length);
-  memcpy(operands, d->operands->words, bytes);
+  uint32_t *operands = (uint32_t *)(void *)((char *)(code + fn->length) + typed);
+  memcpy(operands, d->operands->words, d->used * sizeof *operands);
   for (uint32_t i = 0; i < fn->length; i++) {
     ZxInstruction *op = &fn->code[i];
     op->args = operands;
@@ -1974,6 +1976,18 @@ static void check_operand01(Reader *in, const ZxProgram *p, const ZxInstruction 
   }
 }
 
+/* Fills the room behind the instructions with the type of each result. The repeated
+   form of a function needs them to hold its values without tags. */
+static void keep_results01(const Decode01 *d) {
+  ZxFunction *f = d->fn;
+  if (d->environment || d->initializer || f->captures || d->signature.pack ||
+      d->signature.async || !f->length) {
+    return;
+  }
+  memcpy(f->code + f->length, d->result_types, f->length);
+  f->decoded = ZX_DECODED_TYPES;
+}
+
 static void decode_function01(ZxRuntime *r, uint32_t index) {
   ZxProgram *p = &r->program;
   ZxImageReader *reader = p->reader;
@@ -2020,6 +2034,7 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
     f->locals = f->arity;
     zx_reraise();
   }
+  keep_results01(&d);
   if (!d.nonscalar && !d.environment && !f->captures && !s.pack && !s.async &&
       !initializer && (!s.result || zx01_scalar(s.result))) {
     f->types = alloc((size_t)f->arity + 1 + f->length, 1);
@@ -2504,6 +2519,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     in->length = image_length;
     values = d.values;
     capacity = d.capacity;
+    keep_results01(&d);
     if (!d.nonscalar && !d.environment && !f->captures && !s.pack && !s.async &&
         !initializer && (!s.result || zx01_scalar(s.result))) {
       f->types = alloc((size_t)f->arity + 1 + f->length, 1);

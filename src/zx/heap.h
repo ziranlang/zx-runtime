@@ -429,6 +429,7 @@ static inline void zx_enter_checked(ZxRuntime *r, ZxFrame *frame, ZxValue closur
 /* Entries of each function, and the form its repeated runs use. The runtime roots
  * any borrowed direct closure in its direct_functions array. */
 typedef struct ZxSteps ZxSteps;
+typedef struct ZxWords ZxWords;
 
 /* A host that can compile functions while a program runs sets this. The loop calls
  * it from time to time as long as some function stays busy. */
@@ -464,14 +465,19 @@ ZxValue zx_interpret_on(ZxRuntime *, ZxFrame *, ZxValue);
 #endif
 
 typedef struct {
+  ZxWords *words; /* The form without tags, which calls prefer. */
   ZxSteps *steps;
   ZxInstruction *tidied; /* Instructions the steps point at, unless the original. */
   ZxSteps *replaced;     /* Steps of calls that began before compiled code came. */
+  ZxWords *replaced_words;
   uint32_t entries;
 } ZxStepSite;
 
 struct ZxStepTable {
   uint32_t count;
+  /* Machine code of this runtime's functions, and what gives it back to the host. */
+  void *code;
+  void (*release)(void *);
   ZxStepSite sites[];
 };
 
@@ -480,6 +486,11 @@ static inline void zx_steps_dispose(ZxRuntime *r) {
     free(r->steps->sites[i].steps);
     free(r->steps->sites[i].tidied);
     free(r->steps->sites[i].replaced);
+    free(r->steps->sites[i].words);
+    free(r->steps->sites[i].replaced_words);
+  }
+  if (r->steps && r->steps->release) {
+    r->steps->release(r->steps->code);
   }
   free(r->steps);
   r->steps = NULL;

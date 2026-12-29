@@ -1458,12 +1458,6 @@ static inline void zx_steps_turn(ZxRuntime *r, ZxSteps *plan) {
   }
 }
 
-double zx_steps_work(const ZxRuntime *r, uint32_t function) {
-  const ZxSteps *plan =
-      r->steps && function < r->steps->count ? r->steps->sites[function].steps : NULL;
-  return plan ? (double)plan->turns * plan->count : 0;
-}
-
 void zx_steps_replace(ZxRuntime *r, uint32_t function,
                       ZxValue (*compiled)(ZxRuntime *, ZxValue, const ZxValue *,
                                           size_t)) {
@@ -1475,9 +1469,47 @@ void zx_steps_replace(ZxRuntime *r, uint32_t function,
     if (site->steps) {
       site->replaced = site->steps;
     }
+    if (site->words) {
+      site->replaced_words = site->words;
+    }
     site->steps = NULL;
+    site->words = NULL;
     site->entries = ZX_STEP_COLD;
   }
+}
+
+/* Functions without dynamic values also have a form that keeps none of their tags.
+   Traces, coroutine tasks and a host that translates live need the tagged one. */
+#if defined(ZX_THREADED) && defined(ZX_MEMORY_GUARDED) && !defined(ZX_RESUMABLE) &&    \
+    !defined(ZX_LIVE_CODE)
+#define ZX_UNTAGGED
+static void zx_step_any(ZxRuntime *, ZxFrame *, const ZxInstruction *,
+                        const ZxInstruction *, const ZxValue *, size_t);
+static inline int zx_step_condition(const ZxValue *);
+#include "words.h"
+
+/* Loops that run as a whole and remembered results do better than single steps. */
+static int zx_steps_batched(const ZxSteps *plan) {
+  for (uint32_t i = 0; i < plan->count; i++) {
+    if (plan->steps[i].op == STEP_LOOP && plan->steps[i].a) {
+      return 1;
+    }
+  }
+  return plan->memo != NULL;
+}
+#endif
+
+double zx_steps_work(const ZxRuntime *r, uint32_t function) {
+  if (!r->steps || function >= r->steps->count) {
+    return 0;
+  }
+  const ZxStepSite *site = &r->steps->sites[function];
+#ifdef ZX_UNTAGGED
+  if (site->words) {
+    return (double)site->words->turns * site->words->count;
+  }
+#endif
+  return site->steps ? (double)site->steps->turns * site->steps->count : 0;
 }
 
 /* Counts entries and returns the repeated form once the function has earned
@@ -1495,7 +1527,7 @@ static ZxSteps *zx_steps_earned(ZxRuntime *r, uint32_t index, uint32_t entries) 
     return NULL;
   }
   ZxStepSite *site = &r->steps->sites[index];
-  if (site->steps || site->entries == ZX_STEP_COLD) {
+  if (site->steps || site->words || site->entries == ZX_STEP_COLD) {
     return site->steps;
   }
   site->entries += entries;
@@ -1508,6 +1540,17 @@ static ZxSteps *zx_steps_earned(ZxRuntime *r, uint32_t index, uint32_t entries) 
     site->tidied = NULL;
     site->entries = ZX_STEP_COLD;
   }
+#ifdef ZX_UNTAGGED
+  if (!(site->steps && zx_steps_batched(site->steps))) {
+    site->words = zx_words_build(r, index);
+    if (site->words) {
+      free(site->steps);
+      free(site->tidied);
+      site->steps = NULL;
+      site->tidied = NULL;
+    }
+  }
+#endif
   return site->steps;
 }
 
@@ -2937,6 +2980,13 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame *active, uint32_t pc, int re
 #endif
       if (repeats) {
         ZxSteps *plan = zx_steps_earned(r, index, ZX_STEP_ENTRIES);
+#ifdef ZX_UNTAGGED
+        ZxValue result;
+        if (index < r->steps->count && r->steps->sites[index].words &&
+            zx_words_loop(r, r->steps->sites[index].words, &frame, a[0], &result)) {
+          return zx_debug_return(r, &frame, result);
+        }
+#endif
         /* The loop entry is the only step that keeps an instruction index. */
         for (uint32_t i = 0; plan && i < plan->count; i++) {
           if (plan->steps[i].op == STEP_LOOP && plan->steps[i].b == a[0]) {
@@ -3014,6 +3064,13 @@ ZxValue zx_interpret(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t 
   repeats = repeats && !zx_execution_profile;
 #endif
   ZxSteps *plan = repeats ? zx_steps_earned(r, index, 1) : NULL;
+#ifdef ZX_UNTAGGED
+  ZxValue value;
+  if (repeats && r->steps && index < r->steps->count && r->steps->sites[index].words &&
+      zx_words_call(r, r->steps->sites[index].words, closure, args, argc, &value)) {
+    return value;
+  }
+#endif
   const ZxFunction *function = &r->program.functions[index];
 #ifdef ZX_RESUMABLE
   ZxStackChunk *stack;

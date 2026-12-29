@@ -17,6 +17,8 @@ typedef struct ZxFunction ZxFunction;
 typedef struct ZxModule ZxModule;
 typedef struct ZxProgram ZxProgram;
 
+enum { ZX_DECODED_TYPES = 2 };
+
 #include "builtin_ids.h"
 
 #define ZX_ERROR_CONSTRUCTOR(id)                                               \
@@ -294,7 +296,8 @@ struct ZxFunction {
   unsigned char result;
   /* Decoded operands may share the allocation that owns code. */
   unsigned char packed_operands;
-  /* Instructions came from a validated portable typed graph. */
+  /* Instructions came from a validated portable typed graph. ZX_DECODED_TYPES: one
+     byte for each of them follows the last, the portable type of its result. */
   unsigned char decoded;
   unsigned char *parameters;
   /* A decoded function whose every value is a bool, integer or float keeps
@@ -949,6 +952,8 @@ static inline void zx_parents_changed(ZxRuntime *r) {
 }
 void zx_stack_dispose(ZxStackChunk *);
 ZxValue *zx_stack_values(ZxRuntime *, size_t count);
+/* The same without clearing: the collector must not see them before they are set. */
+ZxValue *zx_stack_room(ZxRuntime *, size_t count);
 ZxFrame zx_frame(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 ZxFrame zx_native_frame(ZxRuntime *, ZxValue, const ZxValue *, size_t,
                         uint32_t);

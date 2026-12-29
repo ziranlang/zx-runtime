@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- On x86-64 ELF, functions that run often keep typed values in untagged 8-byte registers and run as generated machine code. Hosts that refuse executable memory, and the portable library, run the same steps in a loop.
 - Run long shift, mask and XOR loops with byte tables derived from their word operations.
 - Loop batches handle word XOR, checked byte, 16-bit and pointer reads, contiguous word fills and masked byte and word sums directly. SSE2 and NEON process four words together for fills and modular sums.
 - Reuse completed calls in pure recursive word functions while preserving call depth limits.

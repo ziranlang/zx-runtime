@@ -4135,7 +4135,7 @@ static ZxStackChunk *stack_chunk(size_t count) {
 enum { ZX_STACK_LIMIT = 1 << 20 };
 #endif
 
-static ZxValue *stack_take(ZxRuntime *r, size_t count) {
+static ZxValue *stack_room(ZxRuntime *r, size_t count) {
   ZxStackChunk *chunk = r->stack;
   if (chunk->capacity - chunk->used < count) {
     if (!chunk->next || chunk->next->capacity < count) {
@@ -4166,8 +4166,11 @@ static ZxValue *stack_take(ZxRuntime *r, size_t count) {
   }
   ZxValue *values = &chunk->values[chunk->used];
   chunk->used += count;
-  memset(values, 0, count * sizeof *values);
   return values;
+}
+
+static ZxValue *stack_take(ZxRuntime *r, size_t count) {
+  return memset(stack_room(r, count), 0, count * sizeof(ZxValue));
 }
 
 void zx_stack_dispose(ZxStackChunk *chunk) {
@@ -4191,6 +4194,11 @@ static void ensure_stack(ZxRuntime *r, size_t count) {
 ZxValue *zx_stack_values(ZxRuntime *r, size_t count) {
   ensure_stack(r, count);
   return stack_take(r, count);
+}
+
+ZxValue *zx_stack_room(ZxRuntime *r, size_t count) {
+  ensure_stack(r, count);
+  return stack_room(r, count);
 }
 
 ZxFrame zx_frame(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t n) {
