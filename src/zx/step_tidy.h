@@ -11,14 +11,15 @@
 /* Entries that exist only here. */
 enum {
   TIDY_NOTHING = 200,
-  TIDY_INTRINSIC,  /* result, builtin, arguments... */
-  TIDY_ELEMENT,    /* result, object, constant index */
-  TIDY_SCALAR,     /* result, step, left, right */
-  TIDY_CONSTANT,   /* result, step, left, right as two words */
-  TIDY_ARITHMETIC, /* result, operator, left, right */
-  TIDY_NUMERIC,    /* result, operand */
-  TIDY_LAST_LOAD,  /* typed load whose address dies here */
-  TIDY_LAST_BRANCH /* neither successor reads the condition */
+  TIDY_INTRINSIC,     /* result, builtin, arguments... */
+  TIDY_ELEMENT,       /* result, object, constant index */
+  TIDY_SCALAR,        /* result, step, left, right */
+  TIDY_CONSTANT,      /* result, step, left, right as two words */
+  TIDY_ARITHMETIC,    /* result, operator, left, right */
+  TIDY_NUMERIC,       /* result, operand */
+  TIDY_LAST_LOAD,     /* typed load whose address dies here */
+  TIDY_LAST_CONSTANT, /* left operand dies at the comparison */
+  TIDY_LAST_BRANCH    /* neither successor reads the condition */
 };
 
 enum { TIDY_ANY, TIDY_NUMBER, TIDY_WORD, TIDY_SMALL };
@@ -144,6 +145,7 @@ static TidyShape tidy_shape(const ZxInstruction *code) {
     WRITES(1, 2, 0);
   case TIDY_SCALAR:
     WRITES(2, 4, 1);
+  case TIDY_LAST_CONSTANT:
   case TIDY_CONSTANT:
     WRITES(2, 3, 1);
   case TIDY_ARITHMETIC:
@@ -451,6 +453,13 @@ static void tidy_live(Tidy *t, const ZxInstruction *code, ZxInstruction *remove,
         uint32_t address = at->args[2];
         if (address == at->args[0] || !(t->now[address / 64] >> (address % 64) & 1)) {
           remove[pc].op = TIDY_LAST_LOAD;
+        }
+      }
+      if (last && at->op == TIDY_CONSTANT &&
+          (at->args[1] == STEP_COMPARE_0 || at->args[1] == STEP_COMPARE_1)) {
+        uint32_t input = at->args[2];
+        if (input == at->args[0] || !(t->now[input / 64] >> (input % 64) & 1)) {
+          remove[pc].op = TIDY_LAST_CONSTANT;
         }
       }
       if (last && at->op == ZX_OP_BRANCH) {

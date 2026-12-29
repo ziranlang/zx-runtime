@@ -153,6 +153,8 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_STORE_OFFSET_POINTER)                                                         \
   X(STEP_STORE)                                                                        \
   X(STEP_SCALE_LOAD_WORD)                                                              \
+  X(STEP_WORD_EQ)                                                                      \
+  X(STEP_WORD_NE)                                                                      \
   X(STEP_ADD_LOAD)
 
 #define ZX_ENTRY(id) id,
@@ -481,9 +483,11 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
        array index with its base, as for an unmodified word addition. */
     zx_step_scalar(w, a[1], a[0], a[2], a[3], 0);
     return 1;
+  case TIDY_LAST_CONSTANT:
   case TIDY_CONSTANT:
     /* The constant has no register of its own; the result overwrites it. */
-    zx_step_add(w, a[1] + 1, a[0], a[2], 0, a[0])->number = tidy_number(a + 3);
+    zx_step_add(w, a[1] + 1, a[0], a[2], code->op == TIDY_LAST_CONSTANT, a[0])->number =
+        tidy_number(a + 3);
     return 1;
   case ZX_OP_ARITH:
     if (w->plan->code == f->code) {
@@ -574,6 +578,22 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
       /* A fused literal in a separate slot may still have readers. */
       int literal = (last->op - STEP_COMPARE_0) & 1;
       int discard = code->op == TIDY_LAST_BRANCH && (!literal || last->d == last->a);
+      /* For a last-use literal comparison, c marks a dead input until
+         the branch assigns its target. Keep both source lines so a failed
+         read reports the load, even when the branch has a line of its own. */
+      if (discard && last->c &&
+          (last->op == STEP_COMPARE_0_K || last->op == STEP_COMPARE_1_K) &&
+          w->plan->count - w->barrier >= 2 && last[-1].op == STEP_LOAD_WORD &&
+          last[-1].a == last->b && last->number >= 0 && last->number <= UINT32_MAX &&
+          (uint32_t)last->number == last->number) {
+        ZxStep *load = last - 1;
+        load->op = last->op == STEP_COMPARE_0_K ? STEP_WORD_EQ : STEP_WORD_NE;
+        load->a = (uint32_t)last->number;
+        load->c = a[1];
+        load->words[0] = zx_step_seen(w, last)->line;
+        w->plan->count--;
+        return 1;
+      }
       last->op += (discard ? STEP_IF_0 : STEP_TEST_0) - STEP_COMPARE_0;
       last->c = a[1];
       zx_step_seen(w, last);
@@ -852,7 +872,8 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
     } else if (s->op == STEP_MOVE_JUMP || s->op == STEP_MOVE2_JUMP) {
       s->words[0] = zx_step_forward(plan, i, at[s->words[0]]);
     } else if (s->op == STEP_BRANCH || s->op == STEP_TEST_GLOBAL ||
-               s->op == STEP_TEST_SAME ||
+               s->op == STEP_TEST_SAME || s->op == STEP_WORD_EQ ||
+               s->op == STEP_WORD_NE ||
                (s->op >= STEP_TEST_0 && s->op <= STEP_IF_9_K)) {
       s->c = zx_step_forward(plan, i, at[s->c]);
       uint32_t next = zx_step_forward(plan, i, i + 1);
@@ -1931,6 +1952,16 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       zx_memory_check(&r->memory, address, 1);
       NUMBER(s->a, r->memory.base[address]);
       NEXT()
+    }
+    ZX_STEP_CASE(STEP_WORD_EQ)
+    ZX_STEP_CASE(STEP_WORD_NE) {
+      SEEN()
+      uint32_t word = zx_memory_word(&r->memory, (uint32_t)regs[s->b].number + s->d);
+      if (s->words[0]) {
+        frame->line = s->words[0];
+      }
+      s = zx_step_branch((word == s->a) == (s->op == STEP_WORD_EQ), s, plan->steps);
+      continue;
     }
     ZX_STEP_CASE(STEP_LOAD_OFFSET_WORD) {
       /* Read the base before writing either operand. The address, constant
