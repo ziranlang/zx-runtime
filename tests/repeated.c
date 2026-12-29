@@ -28,6 +28,7 @@ enum {
   REASSIGN,
   ENDLESS,
   OFFSET,
+  STORE_OFFSET,
   MOVES,
   TESTS,
   FILL,
@@ -118,6 +119,18 @@ static ZxInstruction offset[] = {
     I(ZX_OP_NUMBER, 2, 0, TWO),
     I(ZX_OP_I32, 0, ZX01_ADD, 0, 0, 2),
     I(ZX_OP_TYPED_LOAD, 0, ZX_LOAD_POINTER, 0),
+    I(ZX_OP_RETURN, 0),
+};
+
+/* Store the computed address itself, then store the offset constant. */
+static ZxInstruction store_offset[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_NUMBER, 1, 0, ONE),
+    I(ZX_OP_I32, 2, ZX01_ADD, 0, 0, 1),
+    I(ZX_OP_TYPED_STORE, ZX_STORE_POINTER, 2, 2),
+    I(ZX_OP_NUMBER, 1, 0, NINE),
+    I(ZX_OP_I32, 0, ZX01_ADD, 0, 0, 1),
+    I(ZX_OP_TYPED_STORE, ZX_STORE_I32, 0, 1),
     I(ZX_OP_RETURN, 0),
 };
 
@@ -272,6 +285,7 @@ int main(void) {
       [REASSIGN] = FUNCTION(reassign, 1, any),
       [ENDLESS] = FUNCTION(endless, 1, number),
       [OFFSET] = FUNCTION(offset, 1, number),
+      [STORE_OFFSET] = FUNCTION(store_offset, 1, number),
       [MOVES] = FUNCTION(moves, 1, any),
       [TESTS] = FUNCTION(tests, 1, number),
       [FILL] = FUNCTION(fill, 2, any),
@@ -318,6 +332,16 @@ int main(void) {
     assert(result.number == zx_memory_word(&r.memory, base + (i % 4 ? 2 : 0)));
   }
   assert(r.steps->sites[OFFSET].steps);
+  for (unsigned i = 0; i < 32; i++) {
+    memset(r.memory.base + base, 0xff, 16);
+    result = call(&r, STORE_OFFSET, zx_number(base), none, 1);
+    assert(result.number == base + 9);
+    assert(zx_memory_word(&r.memory, base + 1) == base + 1);
+    assert(zx_memory_word(&r.memory, base + 5) == 0);
+    assert(zx_memory_word(&r.memory, base + 9) == 9);
+    assert(r.memory.base[base] == 0xff && r.memory.base[base + 13] == 0xff);
+  }
+  assert(r.steps->sites[STORE_OFFSET].steps);
   for (unsigned i = 0; i < 32; i++) {
     result = call(&r, FILL, zx_number(base), zx_number(i), 2);
     assert(result.type == ZX_NUMBER && result.number == i * 257);

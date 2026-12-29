@@ -144,6 +144,9 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_LOAD)                                                                         \
   X(STEP_STORE_I8)                                                                     \
   X(STEP_STORE_WORD)                                                                   \
+  X(STEP_STORE_POINTER)                                                                \
+  X(STEP_STORE_OFFSET_WORD)                                                            \
+  X(STEP_STORE_OFFSET_POINTER)                                                         \
   X(STEP_STORE)
 
 #define ZX_ENTRY(id) id,
@@ -624,9 +627,20 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     if (n != 3 || !zx_step_registers(f, a, 1, 3)) {
       return 0;
     }
-    op = a[0] == ZX_STORE_I8    ? STEP_STORE_I8
-         : a[0] == ZX_STORE_I32 ? STEP_STORE_WORD
-                                : STEP_STORE;
+    op = a[0] == ZX_STORE_I8        ? STEP_STORE_I8
+         : a[0] == ZX_STORE_I32     ? STEP_STORE_WORD
+         : a[0] == ZX_STORE_POINTER ? STEP_STORE_POINTER
+                                    : STEP_STORE;
+    if (op == STEP_STORE_WORD || op == STEP_STORE_POINTER) {
+      ZxStep *last = zx_step_last(w);
+      if (last && last->op == STEP_I32_ADD_K && last->a == a[1]) {
+        last->op = op == STEP_STORE_WORD ? STEP_STORE_OFFSET_WORD
+                                         : STEP_STORE_OFFSET_POINTER;
+        last->c = a[2];
+        zx_step_seen(w, last);
+        return 1;
+      }
+    }
     zx_step_seen(w, zx_step_add(w, op, a[1], a[2], a[0], 0));
     return 1;
   }
@@ -1740,6 +1754,26 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       r->memory.base[address] = (unsigned char)(uint32_t)regs[s->b].number;
       NEXT()
     }
+    ZX_STEP_CASE(STEP_STORE_OFFSET_WORD)
+    ZX_STEP_CASE(STEP_STORE_OFFSET_POINTER) {
+      /* The stored value may be either of the two preceding results. */
+      double address = zx_word_add(regs[s->b].number, s->number);
+      NUMBER(s->d, s->number);
+      NUMBER(s->a, address);
+      SEEN()
+      if (s->op == STEP_STORE_OFFSET_POINTER) {
+        zx_heap_safepoint(r);
+        zx_typed_store(r, ZX_STORE_POINTER, regs[s->a], regs[s->c]);
+      } else {
+        zx_memory_set_word(&r->memory, (uint32_t)address, (uint32_t)regs[s->c].number);
+      }
+      NEXT()
+    }
+    ZX_STEP_CASE(STEP_STORE_POINTER)
+    SEEN()
+    zx_heap_safepoint(r);
+    zx_typed_store(r, ZX_STORE_POINTER, regs[s->a], regs[s->b]);
+    NEXT()
     ZX_STEP_CASE(STEP_STORE_WORD)
     SEEN()
     zx_memory_set_word(&r->memory, (uint32_t)regs[s->a].number,
