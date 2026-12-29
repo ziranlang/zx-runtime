@@ -818,6 +818,184 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
 }
 
 #if !defined ZX_LIVE_CODE && !defined ZX_TRACE_LLVM
+/* Follow the values of a straight-line counted loop. A range operation has
+   one memory access per iteration and no live inputs except the counter,
+   invariant base, and either a running sum or an invariant addend. Leave
+   the final iteration to the steps to publish all temporary registers. */
+enum { RANGE_BYTES = 1, RANGE_WORDS = 4, RANGE_FILL = 5 };
+
+static void zx_plan_range(ZxSteps *plan, uint32_t first, uint32_t end) {
+  enum {
+    INPUTS = 64,
+    DEAD,
+    ADDRESS,
+    BYTE,
+    WORD,
+    SUM,
+    MASKED_SUM,
+    NEXT_INDEX,
+    FILL,
+    MASKED_FILL
+  };
+
+  ZxStep *loop = plan->steps + first;
+  const ZxStep *test = loop + 1;
+  if (plan->registers > INPUTS || first + 2 >= end || loop->op != STEP_LOOP ||
+      test->op != STEP_IF_6_K || test->advance != 1 || test->c != end + 1 ||
+      !(test->number >= 1 && test->number <= UINT32_MAX) ||
+      (uint32_t)test->number != test->number) {
+    return;
+  }
+  unsigned value[INPUTS];
+  for (unsigned i = 0; i < INPUTS; i++) {
+    value[i] = i;
+  }
+  unsigned index = test->b, base = DEAD, operand = DEAD, mode = 0;
+  uint32_t mask = UINT32_MAX;
+  unsigned sum = SUM, fill = FILL;
+  for (const ZxStep *s = test + 1; s < plan->steps + end; ++s) {
+    switch (s->op) {
+    case STEP_SCALE_ADD:
+    case STEP_SCALE_LOAD_WORD:
+      if (base != DEAD || value[s->b] != index || s->words[0] != 4) {
+        return;
+      }
+      value[s->d] = value[s->a] = DEAD;
+      base = value[s->c];
+      if (base >= INPUTS || base == index) {
+        return;
+      }
+      value[s->words[1]] = ADDRESS;
+      if (s->op == STEP_SCALE_LOAD_WORD) {
+        value[s->loaded] = WORD;
+        mode = RANGE_WORDS;
+      }
+      break;
+    case STEP_ADD_LOAD:
+      if (base != DEAD || value[s->d] != index ||
+          (s->words[0] != ZX_LOAD_S8 && s->words[0] != ZX_LOAD_U8)) {
+        return;
+      }
+      base = value[s->b];
+      if (base >= INPUTS || base == index) {
+        return;
+      }
+      value[s->a] = DEAD;
+      value[s->c] = s->words[0] == ZX_LOAD_S8 ? BYTE : WORD;
+      mode = RANGE_BYTES;
+      break;
+    case STEP_I32_ADD: {
+      unsigned a = value[s->b], b = value[s->d];
+      if (a == WORD || a == index) {
+        unsigned tmp = a;
+        a = b;
+        b = tmp;
+      }
+      if (operand != DEAD || a >= INPUTS || a == index || (b != WORD && b != index)) {
+        return;
+      }
+      operand = a;
+      value[s->a] = b == WORD ? SUM : FILL;
+      break;
+    }
+    case STEP_I32_BAND_K: {
+      unsigned in = value[s->b];
+      if (in == BYTE && s->number == 255) {
+        in = WORD;
+      } else if ((in == SUM || in == FILL) && s->number >= 0 &&
+                 s->number <= UINT32_MAX && (uint32_t)s->number == s->number &&
+                 mode != RANGE_FILL) {
+        if (sum == MASKED_SUM || fill == MASKED_FILL) {
+          return;
+        }
+        mask = (uint32_t)s->number;
+        if (in == SUM) {
+          in = sum = MASKED_SUM;
+        } else {
+          in = fill = MASKED_FILL;
+        }
+      } else {
+        return;
+      }
+      value[s->d] = DEAD;
+      value[s->a] = in;
+      break;
+    }
+    case STEP_STORE_WORD:
+      if (mode || value[s->a] != ADDRESS || value[s->b] != fill) {
+        return;
+      }
+      mode = RANGE_FILL;
+      break;
+    case STEP_I32_ADD_K:
+      if (value[s->b] != index || s->number != 1) {
+        return;
+      }
+      value[s->d] = DEAD;
+      value[s->a] = NEXT_INDEX;
+      break;
+    case STEP_MOVE:
+    case STEP_MOVE2:
+      if (value[s->b] != sum && value[s->b] != NEXT_INDEX) {
+        return;
+      }
+      value[s->a] = value[s->b];
+      if (s->op == STEP_MOVE2) {
+        if (value[s->d] != sum && value[s->d] != NEXT_INDEX) {
+          return;
+        }
+        value[s->c] = value[s->d];
+      }
+      break;
+    default:
+      return;
+    }
+  }
+  if (!mode || operand >= INPUTS || value[index] != NEXT_INDEX || value[base] != base ||
+      value[operand] != (mode == RANGE_FILL ? operand : sum)) {
+    return;
+  }
+  loop->a = mode;
+  loop->c = base;
+  loop->words[0] = operand;
+  loop->words[1] = mask;
+}
+
+static inline void zx_run_range(const ZxStep *loop, ZxValue *regs, ZxMemory *m) {
+  const ZxStep *test = loop + 1;
+  uint32_t start = (uint32_t)regs[test->b].number, stop = (uint32_t)test->number - 1;
+  if (start >= stop) {
+    return;
+  }
+  unsigned width = loop->a == RANGE_BYTES ? 1 : 4;
+  uint32_t base = (uint32_t)regs[loop->c].number;
+  if (base + (uint64_t)width * stop > m->size) {
+    return;
+  }
+  uint32_t x = (uint32_t)regs[loop->words[0]].number, mask = loop->words[1];
+  unsigned char *p = m->base + base;
+  if (loop->a == RANGE_FILL) {
+    for (uint32_t i = start; i < stop; ++i) {
+      uint32_t word = (x + i) & mask;
+      memcpy(p + 4 * i, &word, sizeof word);
+    }
+  } else {
+    if (width == 1) {
+      for (uint32_t i = start; i < stop; ++i) {
+        x = (x + p[i]) & mask;
+      }
+    } else {
+      for (uint32_t i = start; i < stop; ++i) {
+        uint32_t word;
+        memcpy(&word, p + 4 * i, sizeof word);
+        x = (x + word) & mask;
+      }
+    }
+    regs[loop->words[0]] = zx_number(x);
+  }
+  regs[test->b] = zx_number(stop);
+}
+
 static int zx_step_plain(uint32_t op) {
   return op != STEP_ANY && op != STEP_GET && op != STEP_DIRECT && op != STEP_CALL &&
          op != STEP_METHOD && op != STEP_UNBOX &&
@@ -989,6 +1167,7 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
       j++;
     }
     if (s->op == STEP_REPEAT && j == i && words) {
+      zx_plan_range(plan, s->a, i);
       s->op = STEP_JUMP;
       s->a++;
     }
@@ -1733,6 +1912,12 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       NEXT()
     }
     ZX_STEP_CASE(STEP_LOOP)
+#if !defined ZX_LIVE_CODE && !defined ZX_TRACE_LLVM
+    if (s->a) {
+      zx_run_range(s, regs, &r->memory);
+      NEXT()
+    }
+#endif
     /* Enter the last committed trace of this loop on its first trip. */
     if (ZX_STEP_TRACE && s->d != ZX_STEP_COLD &&
         !zx_trace_enter(r, frame, plan->function, s->b, s->d)) {

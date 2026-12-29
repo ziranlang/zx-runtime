@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Batch contiguous word fills and masked byte and word sums after checking their full memory range.
 - Reuse completed calls in pure recursive word functions while preserving call depth limits.
 - Preserve negated conditions used after a branch. Pass block arguments directly to their final registers and combine literal frame sizes with stack entry.
 - Skip empty liveness words when allocating shared registers. Run common word arithmetic and checked byte and pointer reads directly in loop batches. Check fixed-width memory accesses with one end comparison and reject oversized ranges before addition.

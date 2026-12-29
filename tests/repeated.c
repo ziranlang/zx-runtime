@@ -57,6 +57,7 @@ enum {
   CONSTANT_CALL,
   CONSTANT_FRAME,
   WORD_RECURSION,
+  SUM_BYTES,
   FUNCTIONS
 };
 
@@ -73,6 +74,24 @@ static ZxInstruction word_recursion[] = {
     I(ZX_OP_DIRECT, 4, WORD_RECURSION, 3),
     I(ZX_OP_I32, 5, ZX01_ADD, 0, 4, 0),
     I(ZX_OP_RETURN, 5),
+};
+
+/* Return the last address and byte too, including when only one trip remains. */
+static ZxInstruction sum_bytes[] = {
+    I(ZX_OP_I32_ARGUMENT, 0, 0),
+    I(ZX_OP_I32_ARGUMENT, 1, 1),
+    I(ZX_OP_NUMBER, 2, 0, 0),
+    I(ZX_OP_NUMBER, 3, 0, NINE),
+    I(ZX_OP_I32, 4, ZX01_COMPARE, 6, 1, 3),
+    I(ZX_OP_BRANCH, 4, 12),
+    I(ZX_OP_I32, 5, ZX01_ADD, 0, 0, 1),
+    I(ZX_OP_TYPED_LOAD, 6, ZX_LOAD_U8, 5),
+    I(ZX_OP_I32, 2, ZX01_ADD, 0, 2, 6),
+    I(ZX_OP_NUMBER, 3, 0, ONE),
+    I(ZX_OP_I32, 1, ZX01_ADD, 0, 1, 3),
+    I(ZX_OP_JUMP, 3),
+    I(ZX_OP_ARRAY, 0, 1, 2, 5, 6),
+    I(ZX_OP_RETURN, 0),
 };
 
 static ZxInstruction fib[] = {
@@ -560,6 +579,7 @@ int main(void) {
    .parameters = types}
   ZxFunction functions[FUNCTIONS] = {
       [WORD_RECURSION] = FUNCTION(word_recursion, 1, number),
+      [SUM_BYTES] = FUNCTION(sum_bytes, 2, any),
       [FIB] = FUNCTION(fib, 1, number),
       [LOOP] = FUNCTION(loop, 1, number),
       [FAIL] = FUNCTION(fail, 1, any),
@@ -627,6 +647,16 @@ int main(void) {
   assert(call(&r, LOOP, zx_number(1000), none, 1).number == expected);
 
   uint32_t base = zx_memory_alloc(&r.memory, 16);
+  for (unsigned i = 0; i < 9; ++i) {
+    r.memory.base[base + i] = 200 + i;
+  }
+  for (unsigned i = 0; i < 9; ++i) {
+    ZxValue bytes = call(&r, SUM_BYTES, zx_number(base), zx_number(i), 2);
+    assert(bytes.type == ZX_ARRAY && bytes.heap->length == 4);
+    ZxValue *v = bytes.heap->items;
+    assert(v[0].number == 9 && v[1].number == (408 + i) * (9 - i) / 2);
+    assert(v[2].number == base + 8 && v[3].number == 208);
+  }
   for (unsigned i = 0; i < 256; i++) {
     r.memory.base[base + (i & 7)] = (unsigned char)i;
     result = call(&r, SIGNED_INDEX, zx_number(base), zx_number(i & 7), 2);
