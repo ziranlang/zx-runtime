@@ -964,9 +964,36 @@ static void clear_homes01(Decode01 *d, uint32_t target) {
 
 static void decode_op01(Decode01 *d, int last) {
   Reader *in = d->in;
-  Zx01Instruction item;
-  instruction01(in, &item);
-  uint32_t op = item.op, type = item.type, n = item.count;
+  /* A one-byte operand width and an inline count fit in one checked word.
+     Bytes beyond the instruction are never consumed. Extended counts and
+     wider operands still require canonical encoding checks. */
+  uint32_t small[8], *a = small, op, type, n;
+  uint32_t word = in->length - in->at >= 4 ? zx_image_word(in->data + in->at) : 0xffff;
+  if (!(word & 0x3000) && (word & 0xc000) != 0xc000) {
+    op = word & 127;
+    type = (word >> 7) & 31;
+    n = (word >> 14) & 3;
+    in->at += 2 + n;
+    require01(in, (op >= ZX01_JUMP) == last, "misplaced terminator");
+    uint32_t x = (word >> 16) & 255, y = word >> 24;
+    if (zx01_uses_distances(op)) {
+      x = zx01_distance(d->count, x);
+      y = zx01_distance(d->count, y);
+    }
+    small[0] = x;
+    small[1] = y;
+  } else {
+    Zx01Instruction item;
+    instruction01(in, &item);
+    op = item.op;
+    type = item.type;
+    n = item.count;
+    require01(in, (op >= ZX01_JUMP) == last, "misplaced terminator");
+    if (n > 8) {
+      d->pending_operands = a = alloc(n, sizeof *a);
+    }
+    zx01_operands(&item, d->count, a);
+  }
   d->op_start = d->fn->length;
   d->position++;
   if (last && !d->block && d->ends) {
@@ -981,10 +1008,6 @@ static void decode_op01(Decode01 *d, int last) {
       }
     }
   }
-  require01(in, (op >= ZX01_JUMP) == last, "misplaced terminator");
-  uint32_t small[8], *a = n <= 8 ? small : alloc(n, sizeof *a);
-  d->pending_operands = a == small ? NULL : a;
-  zx01_operands(&item, d->count, a);
   Result01 v = {.type = type};
   uint32_t *out;
 #define SHAPE(t, len)                                                                  \
