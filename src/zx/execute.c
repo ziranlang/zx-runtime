@@ -1719,7 +1719,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       int holds = value;                                                               \
       regs[s->a] = (ZxValue){ZX_BOOLEAN, .number = holds};                             \
       s = zx_step_branch(holds, s, plan->steps);                                       \
-    } while (name == 0 && s->op == STEP_TEST_0_K);                                     \
+    } while (name <= 1 && s->op == STEP_TEST_##name##_K);                              \
     continue;                                                                          \
   }
     ZX_COMPARE_STEPS(X)
