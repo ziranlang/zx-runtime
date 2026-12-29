@@ -7,7 +7,7 @@
 - Linux batches unsigned arithmetic, sums periodic branches directly and preserves floating-point addition order.
 - Hosts can forbid synchronous atomic waits per agent, including immediate waits. Isolated heaps support timed waits.
 - Hosts can distinguish fixed private buffers from shared or resizable storage even after detachment.
-- Android ARM hosts use relative dispatch tables and batch register moves, arithmetic, call arguments, stack clearing and garbage collection.
+- Linux x86-64 and Android ARM use relative dispatch tables. Android ARM batches register moves, arithmetic, call arguments, stack clearing and garbage collection.
 - Search UTF-16 in both directions with ARM NEON or x86 SSE2, retaining AVX-512BW on Linux x86-64. Android ARM and Linux x86-64 also vectorize ASCII conversion.
 - Functions whose branches copy many values no longer write past a buffer while the image loads.
 - Joining large byte strings can reuse an imported buffer after checking every byte.

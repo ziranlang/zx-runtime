@@ -853,12 +853,18 @@ static ZxSteps *zx_steps_earned(ZxRuntime *r, uint32_t index, uint32_t entries) 
    per handler. A zero displacement (including any reserved opcode) selects
    the error path. Leave the indirect branch visible to Clang for Thumb and
    AArch64 branch target protection. */
-#if defined(__ANDROID__) && defined(__ARM_NEON)
-#define ZX_ARM_DISPATCH
+#if (defined(__ANDROID__) && defined(__ARM_NEON)) ||                                   \
+    (defined(__x86_64__) && defined(__GNUC__) && defined(__ELF__) &&                   \
+     !defined(__ILP32__))
+#define ZX_RELATIVE_DISPATCH
 
 static inline intptr_t zx_dispatch_offset(const int32_t *table, unsigned op) {
   intptr_t offset;
-#if defined(__aarch64__)
+#if defined(__x86_64__)
+  /* Fold the scaled index and sign extension into a single memory operand.
+     Keep the branch in C so the compiler sees all targets under CET. */
+  __asm__("movslq %1, %0" : "=r"(offset) : "m"(table[op]));
+#elif defined(__aarch64__)
   __asm__("ldrsw %0, [%1, %w2, uxtw #2]"
           : "=r"(offset)
           : "r"(table), "r"(op), "m"(table[op]));
@@ -897,7 +903,7 @@ static __attribute__((noinline)) void zx_step_any(ZxRuntime *r, ZxFrame *active,
   size_t count = instruction->count;
   uint32_t pc = (uint32_t)(instruction - code);
 #define ZX_STRAIGHT_OPS
-#ifdef ZX_ARM_DISPATCH
+#ifdef ZX_RELATIVE_DISPATCH
   static const int32_t offsets[] = {
 #define ZX_INSTRUCTION(name, number, ...) [number] = &&op_handler_##name - &&bad_opcode,
 #include "instructions.def"
@@ -913,7 +919,7 @@ static __attribute__((noinline)) void zx_step_any(ZxRuntime *r, ZxFrame *active,
   __VA_ARGS__ ZX_END_HANDLER;
 #include "instructions.def"
 #undef ZX_INSTRUCTION
-#ifdef ZX_ARM_DISPATCH
+#ifdef ZX_RELATIVE_DISPATCH
 handled:;
 #else
   default:
@@ -1263,7 +1269,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     continue;                                                                          \
   }
   for (;;) {
-#ifdef ZX_ARM_DISPATCH
+#ifdef ZX_RELATIVE_DISPATCH
 #define ZX_STEP_CASE(id) op_##id:
 #define ZX_ENTRY(id) [id] = &&op_##id - &&bad_opcode,
     static const int32_t offsets[] = {ZX_BASE_STEPS(ZX_ENTRY)
@@ -1808,7 +1814,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
   }
     ZX_COMPARE_STEPS(X)
 #undef X
-#ifdef ZX_ARM_DISPATCH
+#ifdef ZX_RELATIVE_DISPATCH
     ZX_STEP_CASE(STEP_ANY)
 #else
     default:
@@ -1818,7 +1824,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     zx_step_any(LAST(), frame, s->code, plan->code, args, argc);
     NEXT()
 
-#ifndef ZX_ARM_DISPATCH
+#ifndef ZX_RELATIVE_DISPATCH
   }
 #endif
 #undef ZX_STEP_CASE
@@ -1909,7 +1915,7 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame *active, uint32_t pc, int re
         }
       }
     }
-#ifdef ZX_ARM_DISPATCH
+#ifdef ZX_RELATIVE_DISPATCH
     static const int32_t offsets[] = {
 #define ZX_INSTRUCTION(name, number, ...) [number] = &&op_handler_##name - &&bad_opcode,
 #include "instructions.def"
@@ -1925,7 +1931,7 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame *active, uint32_t pc, int re
   __VA_ARGS__ ZX_END_HANDLER;
 #include "instructions.def"
 #undef ZX_INSTRUCTION
-#ifdef ZX_ARM_DISPATCH
+#ifdef ZX_RELATIVE_DISPATCH
   handled:;
 #else
       default:
