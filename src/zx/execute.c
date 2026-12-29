@@ -183,6 +183,10 @@ enum {
 
 _Static_assert(STEP_COUNT <= UINT8_MAX + 1, "step opcode must fit in one byte");
 
+#if defined(__x86_64__) && defined(__GNUC__) && defined(__ELF__) && !defined(__ILP32__)
+#define ZX_THREADED
+#endif
+
 typedef struct {
   uint8_t op;
 
@@ -200,6 +204,9 @@ typedef struct {
     uint32_t words[2];
     const ZxInstruction *code;
   };
+#ifdef ZX_THREADED
+  const void *handler; /* Process-local, never decoded from the image. */
+#endif
 } ZxStep;
 
 /* Calls and loop turns between two looks at a busy function. ZX_LIVE_CODE gives
@@ -211,6 +218,9 @@ enum { ZX_STEP_LOOK = ZX_LIVE_CODE, ZX_STEP_TIDY = 0, ZX_STEP_TRACE = 0 };
 #else
 enum { ZX_STEP_LOOK = 1 << 16, ZX_STEP_TIDY = 1, ZX_STEP_TRACE = 1 };
 #endif
+
+static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps *plan,
+                            ZxStep *s, const ZxValue *args, size_t argc);
 
 struct ZxSteps {
   uint64_t turns;
@@ -932,6 +942,10 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
   }
   plan->ordered_arguments &= plan->arguments == f->arity;
   plan->guarded_global = zx_step_guarded_global(plan);
+#ifdef ZX_THREADED
+  /* Bind only the final opcodes, after jump resolution and loop rewriting. */
+  zx_run_steps(NULL, NULL, NULL, plan, NULL, NULL, 0);
+#endif
   ZxSteps *fit = realloc(plan, sizeof *plan + plan->count * sizeof *plan->steps);
   return fit ? fit : plan;
 }
@@ -1013,9 +1027,7 @@ static ZxSteps *zx_steps_earned(ZxRuntime *r, uint32_t index, uint32_t entries) 
    per handler. A zero displacement (including any reserved opcode) selects
    the error path. Leave the indirect branch visible to Clang for Thumb and
    AArch64 branch target protection. */
-#if (defined(__ANDROID__) && defined(__ARM_NEON)) ||                                   \
-    (defined(__x86_64__) && defined(__GNUC__) && defined(__ELF__) &&                   \
-     !defined(__ILP32__))
+#if (defined(__ANDROID__) && defined(__ARM_NEON)) || defined(ZX_THREADED)
 #define ZX_RELATIVE_DISPATCH
 
 static inline intptr_t zx_dispatch_offset(const int32_t *table, unsigned op) {
@@ -1421,9 +1433,44 @@ static inline int zx_step_same(const ZxValue *a, const ZxValue *b) {
   return zx_same_value(*a, *b);
 }
 
-/* Runs FRAME from step S on, and then its callers up to BASE. */
+/* Runs FRAME from step S on, and then its callers up to BASE. On x86-64 ELF
+   a null runtime binds the labels once while building the plan. Keep the
+   static label table here so GCC cannot clone the function and change the
+   target addresses between planning and execution. */
 static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps *plan,
                             ZxStep *s, const ZxValue *args, size_t argc) {
+#ifdef ZX_RELATIVE_DISPATCH
+#define ZX_ENTRY(id) [id] = &&op_##id - &&bad_opcode,
+  /* Cover the full byte so lookup needs no range branch. Unused entries
+     have displacement zero and therefore still reach bad_opcode. */
+  static const int32_t offsets[UINT8_MAX + 1] = {ZX_BASE_STEPS(ZX_ENTRY)
+#define X(name, value) ZX_ENTRY(STEP_I32_##name) ZX_ENTRY(STEP_I32_##name##_K)
+                                                     ZX_I32_STEPS(X)
+#undef X
+#define X(name, value) ZX_ENTRY(STEP_COMPARE_##name) ZX_ENTRY(STEP_COMPARE_##name##_K)
+                                                         ZX_COMPARE_STEPS(X)
+#undef X
+#define X(name, value) ZX_ENTRY(STEP_TEST_##name) ZX_ENTRY(STEP_TEST_##name##_K)
+                                                             ZX_COMPARE_STEPS(X)
+#undef X
+#define X(name, value) ZX_ENTRY(STEP_IF_##name) ZX_ENTRY(STEP_IF_##name##_K)
+                                                                 ZX_COMPARE_STEPS(X)
+#undef X
+#define X(name, value) ZX_ENTRY(STEP_F64_##name) ZX_ENTRY(STEP_F64_##name##_K)
+                                                                     ZX_FLOAT_STEPS(X)
+#undef X
+  };
+#undef ZX_ENTRY
+#ifdef ZX_THREADED
+  if (!r) {
+    for (uint32_t i = 0; i < plan->count; i++) {
+      ZxStep *step = &plan->steps[i];
+      step->handler = (char *) && bad_opcode + offsets[step->op];
+    }
+    return zx_void();
+  }
+#endif
+#endif
   ZxValue *regs = frame->registers;
   zx_step_begin(frame, plan, args, argc);
 /* The call at this step ends an instruction, so the C function may be left there. */
@@ -1439,6 +1486,9 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
   }
 #ifdef ZX_LIVE_CODE
   ZxStep finished = {.op = STEP_RETURN};
+#ifdef ZX_THREADED
+  finished.handler = &&op_STEP_RETURN;
+#endif
 /* The host may finish the call from the start of the loop on. */
 #define TURN()                                                                         \
   if (ZX_EXISTS(ZX_PART_LIVE) && zx_steps_ripe(plan)) {                                \
@@ -1460,28 +1510,13 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
   for (;;) {
 #ifdef ZX_RELATIVE_DISPATCH
 #define ZX_STEP_CASE(id) op_##id:
-#define ZX_ENTRY(id) [id] = &&op_##id - &&bad_opcode,
-    /* Cover the full byte so dispatch needs no range branch. Unused entries
-       have displacement zero and therefore still reach bad_opcode. */
-    static const int32_t offsets[UINT8_MAX + 1] = {ZX_BASE_STEPS(ZX_ENTRY)
-#define X(name, value) ZX_ENTRY(STEP_I32_##name) ZX_ENTRY(STEP_I32_##name##_K)
-                                                       ZX_I32_STEPS(X)
-#undef X
-#define X(name, value) ZX_ENTRY(STEP_COMPARE_##name) ZX_ENTRY(STEP_COMPARE_##name##_K)
-                                                           ZX_COMPARE_STEPS(X)
-#undef X
-#define X(name, value) ZX_ENTRY(STEP_TEST_##name) ZX_ENTRY(STEP_TEST_##name##_K)
-                                                               ZX_COMPARE_STEPS(X)
-#undef X
-#define X(name, value) ZX_ENTRY(STEP_IF_##name) ZX_ENTRY(STEP_IF_##name##_K)
-                                                                   ZX_COMPARE_STEPS(X)
-#undef X
-#define X(name, value) ZX_ENTRY(STEP_F64_##name) ZX_ENTRY(STEP_F64_##name##_K)
-                                                                       ZX_FLOAT_STEPS(X)
-#undef X
-    };
-#undef ZX_ENTRY
+#ifdef ZX_THREADED
+    goto * s->handler;
+  bad_opcode:
+    zx_error("unknown instruction");
+#else
     ZX_DISPATCH(s->op);
+#endif
 #else
 #define ZX_STEP_CASE(id) case id:
     switch (s->op) {
