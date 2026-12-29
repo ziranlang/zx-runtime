@@ -1,7 +1,7 @@
 # Changelog
 
 ## [Unreleased]
-- Write shared results directly to their registers. Batch word loads with array indexing, bound checks, sentinel tests and trailing register moves. Skip temporary address writes for fixed-offset word loads when the address has no later readers.
+- Write shared results directly to their registers. Combine address addition and checked loads in one interpreter step. Batch word loads with array indexing, bound checks, sentinel tests and trailing register moves. Skip temporary address writes for fixed-offset word loads when the address has no later readers.
 - Load text literals in blocks and skip copying the text table for images without binary literals.
 - Search integer arrays and reverse numeric arrays in vector blocks on Linux x86-64 and ARM NEON. Search floating-point arrays with AVX on Linux x86-64.
 - Preserve large flattened array indices on 32-bit hosts and identify DataView spans explicitly.

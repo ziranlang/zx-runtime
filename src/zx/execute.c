@@ -148,7 +148,8 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_STORE_OFFSET_WORD)                                                            \
   X(STEP_STORE_OFFSET_POINTER)                                                         \
   X(STEP_STORE)                                                                        \
-  X(STEP_SCALE_LOAD_WORD)
+  X(STEP_SCALE_LOAD_WORD)                                                              \
+  X(STEP_ADD_LOAD)
 
 #define ZX_ENTRY(id) id,
 
@@ -615,15 +616,22 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     }
     break;
   case TIDY_LAST_LOAD:
-  case ZX_OP_TYPED_LOAD:
+  case ZX_OP_TYPED_LOAD: {
     if (n != 3 || a[0] >= f->registers || a[2] >= f->registers) {
       return 0;
     }
     op = a[1] == ZX_LOAD_U8                               ? STEP_LOAD_U8
          : a[1] == ZX_LOAD_I32 || a[1] == ZX_LOAD_POINTER ? STEP_LOAD_WORD
                                                           : STEP_LOAD;
+    ZxStep *last = zx_step_last(w);
+    if (last && last->op == STEP_I32_ADD && last->a == a[2]) {
+      last->op = STEP_ADD_LOAD;
+      last->c = a[0];
+      last->words[0] = a[1];
+      zx_step_seen(w, last);
+      return 1;
+    }
     if (op == STEP_LOAD_WORD) {
-      ZxStep *last = zx_step_last(w);
       if (last && last->op == STEP_SCALE_ADD && last->words[1] == a[2] &&
           a[0] <= UINT16_MAX) {
         last->op = STEP_SCALE_LOAD_WORD;
@@ -650,6 +658,7 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     }
     zx_step_seen(w, zx_step_add(w, op, a[0], a[2], a[1], 0));
     return 1;
+  }
   case ZX_OP_TYPED_STORE:
     if (n != 3 || !zx_step_registers(f, a, 1, 3)) {
       return 0;
@@ -1784,6 +1793,20 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     zx_memory_stack_leave(&r->memory, zx_typed_address(regs[s->b]));
     regs[s->a] = zx_void();
     NEXT()
+    ZX_STEP_CASE(STEP_ADD_LOAD) {
+      /* Both inputs precede the address write, even when a register is reused.
+         The address stays visible if the following checked load traps. */
+      uint32_t address = (uint32_t)regs[s->b].number + (uint32_t)regs[s->d].number;
+      NUMBER(s->a, address);
+      SEEN()
+      if (s->words[0] == ZX_LOAD_U8) {
+        zx_memory_check(&r->memory, address, 1);
+        NUMBER(s->c, r->memory.base[address]);
+      } else {
+        regs[s->c] = zx_typed_load(r, s->words[0], regs[s->a]);
+      }
+      NEXT()
+    }
     ZX_STEP_CASE(STEP_LOAD_U8) {
       SEEN()
       uint32_t address = (uint32_t)regs[s->b].number;
