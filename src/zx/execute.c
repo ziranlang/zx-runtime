@@ -1257,17 +1257,22 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     continue;
 #else
       ZX_STEP_CASE(STEP_MOVE3)
-      zx_step_copy(regs + s->a, regs + s->b);
-      zx_step_copy(regs + s->c, regs + s->d);
-      zx_step_copy(regs + s->words[0], regs + s->words[1]);
-      NEXT()
+      /* Keep long parallel transfers in order. A destination can be the
+         source of the very next move, including across triples. */
+      do {
+        regs[s->a] = regs[s->b];
+        regs[s->c] = regs[s->d];
+        regs[s->words[0]] = regs[s->words[1]];
+        ++s;
+      } while (s->op == STEP_MOVE3);
+      continue;
       ZX_STEP_CASE(STEP_MOVE2)
-      zx_step_copy(regs + s->a, regs + s->b);
-      zx_step_copy(regs + s->c, regs + s->d);
+      regs[s->a] = regs[s->b];
+      regs[s->c] = regs[s->d];
       NEXT()
 #endif
     ZX_STEP_CASE(STEP_MOVE)
-    zx_step_copy(regs + s->a, regs + s->b);
+    regs[s->a] = regs[s->b];
     NEXT()
     ZX_STEP_CASE(STEP_CLEAR)
     zx_clear_values(regs + s->a, s->b);

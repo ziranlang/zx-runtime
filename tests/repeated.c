@@ -19,7 +19,7 @@ enum { ONE = 0x3ff00000, TWO = 0x40000000, NINE = 0x40220000 };
 
 enum { LESS = 2 };
 
-enum { FIB, LOOP, FAIL, OUTER, KEEP, REASSIGN, ENDLESS, OFFSET, FUNCTIONS };
+enum { FIB, LOOP, FAIL, OUTER, KEEP, REASSIGN, ENDLESS, OFFSET, MOVES, FUNCTIONS };
 
 static ZxInstruction fib[] = {
     I(ZX_OP_LINE, 10),
@@ -102,6 +102,14 @@ static ZxInstruction offset[] = {
     I(ZX_OP_RETURN, 0),
 };
 
+/* Copies depend on their predecessors within and across triples. */
+static ZxInstruction moves[] = {
+    I(ZX_OP_ARGUMENT, 0, 0), I(ZX_OP_MOVE, 1, 0), I(ZX_OP_MOVE, 2, 1),
+    I(ZX_OP_MOVE, 3, 2),     I(ZX_OP_MOVE, 4, 3), I(ZX_OP_MOVE, 5, 4),
+    I(ZX_OP_MOVE, 6, 5),     I(ZX_OP_MOVE, 0, 6), I(ZX_OP_MOVE, 1, 0),
+    I(ZX_OP_RETURN, 1),
+};
+
 static ZxValue call(ZxRuntime *r, uint32_t id, ZxValue a, ZxValue b, size_t n) {
   ZxValue args[] = {a, b};
   return zx_call_values(r, zx_direct_closure(r, id), args, n);
@@ -162,6 +170,7 @@ int main(void) {
       [FAIL] = FUNCTION(fail, 1, any),          [OUTER] = FUNCTION(outer, 2, any),
       [KEEP] = FUNCTION(keep, 1, number),       [REASSIGN] = FUNCTION(reassign, 1, any),
       [ENDLESS] = FUNCTION(endless, 1, number), [OFFSET] = FUNCTION(offset, 1, number),
+      [MOVES] = FUNCTION(moves, 1, any),
   };
   ZxRuntime r = {0};
   ZxValue name = zx_string(&r, u"main", 4);
@@ -199,6 +208,13 @@ int main(void) {
     assert(result.number == zx_memory_word(&r.memory, base + (i % 4 ? 2 : 0)));
   }
   assert(r.steps->sites[OFFSET].steps);
+
+  for (unsigned i = 0; i < 32; i++) {
+    ZxValue input = i & 1 ? name : zx_number(i);
+    result = call(&r, MOVES, input, none, 1);
+    assert(result.type == input.type && result.word == input.word);
+  }
+  assert(r.steps->sites[MOVES].steps);
 
   /* Collect at every chance while each level holds a live array. */
   for (int i = 0; i < 12; i++) {

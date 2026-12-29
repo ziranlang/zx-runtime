@@ -747,17 +747,27 @@ static void move01(Decode01 *d, uint32_t to, uint32_t from, uint32_t type) {
   }
 }
 
-/* All non-entry blocks reuse the same temporary slots. Snapshot sources
-   that would have been overwritten by earlier destinations, including on
-   self edges and cycles. The other moves need no intermediate storage. */
+/* All non-entry blocks reuse the same temporary slots. Pick the copy
+   direction that needs fewer snapshots. Identity moves never overwrite
+   their sources. Cycles still save every endangered input before writing. */
 static void transfer01(Decode01 *d, uint32_t *edge) {
   uint32_t n = edge[1], *src = edge + 2;
   uint32_t base = d->block || d->ends ? d->base : d->reg;
   const uint32_t *types = d->cfg[edge[0]].types;
   require01(d->in, n <= UINT32_MAX - base, "edge register limit");
   uint32_t temp = d->reg > base + n ? d->reg : base + n;
-  for (unsigned i = 0; i < n; i++) {
-    if (src[i] >= base && src[i] < base + i) {
+  uint32_t forward = 0, backward = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    uint32_t k = src[i] - base;
+    if (k < n && src[k] != src[i]) {
+      forward += k < i;
+      backward += k > i;
+    }
+  }
+  int reverse = backward < forward;
+  for (uint32_t i = 0; forward && backward && i < n; ++i) {
+    uint32_t k = src[i] - base;
+    if (k < n && src[k] != src[i] && (reverse ? k > i : k < i)) {
       require01(d->in, temp < UINT32_MAX, "edge register limit");
       move01(d, temp, src[i], types[i]);
       src[i] = temp++;
@@ -770,7 +780,8 @@ static void transfer01(Decode01 *d, uint32_t *edge) {
     d->cfg[d->block].scratch = temp;
   }
   for (unsigned i = 0; i < n; i++) {
-    move01(d, base + i, src[i], types[i]);
+    uint32_t k = reverse ? n - 1 - i : i;
+    move01(d, base + k, src[k], types[k]);
   }
 }
 

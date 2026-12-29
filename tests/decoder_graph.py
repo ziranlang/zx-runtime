@@ -1,5 +1,6 @@
 """Check scalar call propagation and CFG scratch reuse on current wire bytes."""
 import argparse
+from itertools import product
 import os
 from pathlib import Path
 import struct
@@ -25,7 +26,7 @@ def main():
     args = parser.parse_args()
     output = args.build_dir.resolve(strict=True)
     body = words(1, 2) + b'm\0\0\0' + words(0, 2, 0, 0, 0, 0, 4, 0)
-    body += words(0, 1, 0, 0, 0, 0, 0, 2058)
+    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 27)
     body += function_record(0, 0, [block([], op(82))])
     for i in range(1, 2048):
         body += function_record(1, 0, [block([], op(37, 4, i + 1), op(82, 0, 0))])
@@ -67,6 +68,15 @@ def main():
         blocks.append(block([], *operations, op(80, 0, b + 1, 0)))
     blocks.append(block([], op(82, 0, previous)))
     body += function_record(1, 0, blocks)
+    # Every three-slot parallel transfer, including duplicate sources,
+    # identities, overlapping shifts and cycles. Use three separate octal
+    # digits so each result records the exact order of the transferred slots.
+    for edge in product(range(3), repeat=3):
+        body += function_record(1, 0, [
+            block([], op(80, 0, 1, 0)),
+            block([], op(1, 4, 1), op(1, 4, 8), op(1, 4, 64), op(80, 0, 2, 3, *edge)),
+            block([4, 4, 4], op(12, 4, 3, 3), op(12, 4, 6, 4), op(12, 4, 7, 7),
+                  op(12, 4, 8, 5), op(82, 0, 9))])
     body += words(0, 0, 0xffffffff, 0xffffffff, 0)
     image = output / 'decoder-graph.zx'
     image.write_bytes(envelope(1, body))
