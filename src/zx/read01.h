@@ -160,11 +160,20 @@ static uint32_t vector01(Reader *in, uint32_t width) {
    branches are skipped. */
 static int trusted01;
 
-static void require01(Reader *in, int ok, const char *message) {
-  if (!ok && !trusted01) {
+/* Some checks consume wire words. Evaluate the condition exactly once,
+   even on a trusted header. Only a failed check needs a diagnostic call. */
+static void invalid01(Reader *in, const char *message) {
+  if (!trusted01) {
     refuse_image(IMAGE_UNCLEAR, "ZX01 %s at byte %zu", message, in->at);
   }
 }
+
+#define require01(reader, condition, message)                                          \
+  do {                                                                                 \
+    if (!(condition)) {                                                                \
+      invalid01((reader), (message));                                                  \
+    }                                                                                  \
+  } while (0)
 
 /* A number below LIMIT was in use once; its slot is never given away again. */
 static void require_kept01(Reader *in, int ok, uint32_t number, uint32_t limit,
@@ -2459,3 +2468,5 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     free(sig);
   }
 }
+
+#undef require01
