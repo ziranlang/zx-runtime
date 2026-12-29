@@ -1690,31 +1690,36 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       ZX_FLOAT_STEPS(X)
 #undef X
 #endif
+/* Each predicate is already zero or one. Store the boolean directly and
+   keep consecutive equality tests in the handler, including taken edges.
+   Re-read operands and lines on every test because their slots may alias. */
 #define X(name, value)                                                                 \
   ZX_STEP_CASE(STEP_COMPARE_##name) {                                                  \
     OPERANDS                                                                           \
-    regs[s->a] = zx_boolean(value);                                                    \
+    regs[s->a] = (ZxValue){ZX_BOOLEAN, .number = (value)};                             \
     NEXT()                                                                             \
   }                                                                                    \
   ZX_STEP_CASE(STEP_COMPARE_##name##_K) {                                              \
     CONSTANT                                                                           \
-    regs[s->a] = zx_boolean(value);                                                    \
+    regs[s->a] = (ZxValue){ZX_BOOLEAN, .number = (value)};                             \
     NEXT()                                                                             \
   }                                                                                    \
   ZX_STEP_CASE(STEP_TEST_##name) {                                                     \
     SEEN()                                                                             \
     OPERANDS                                                                           \
     int holds = value;                                                                 \
-    regs[s->a] = zx_boolean(holds);                                                    \
+    regs[s->a] = (ZxValue){ZX_BOOLEAN, .number = holds};                               \
     s = zx_step_branch(holds, s, plan->steps);                                         \
     continue;                                                                          \
   }                                                                                    \
   ZX_STEP_CASE(STEP_TEST_##name##_K) {                                                 \
-    SEEN()                                                                             \
-    CONSTANT                                                                           \
-    int holds = value;                                                                 \
-    regs[s->a] = zx_boolean(holds);                                                    \
-    s = zx_step_branch(holds, s, plan->steps);                                         \
+    do {                                                                               \
+      SEEN()                                                                           \
+      CONSTANT                                                                         \
+      int holds = value;                                                               \
+      regs[s->a] = (ZxValue){ZX_BOOLEAN, .number = holds};                             \
+      s = zx_step_branch(holds, s, plan->steps);                                       \
+    } while (name == 0 && s->op == STEP_TEST_0_K);                                     \
     continue;                                                                          \
   }
     ZX_COMPARE_STEPS(X)

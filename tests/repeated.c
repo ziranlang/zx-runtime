@@ -19,7 +19,19 @@ enum { ONE = 0x3ff00000, TWO = 0x40000000, NINE = 0x40220000 };
 
 enum { LESS = 2 };
 
-enum { FIB, LOOP, FAIL, OUTER, KEEP, REASSIGN, ENDLESS, OFFSET, MOVES, FUNCTIONS };
+enum {
+  FIB,
+  LOOP,
+  FAIL,
+  OUTER,
+  KEEP,
+  REASSIGN,
+  ENDLESS,
+  OFFSET,
+  MOVES,
+  TESTS,
+  FUNCTIONS
+};
 
 static ZxInstruction fib[] = {
     I(ZX_OP_LINE, 10),
@@ -110,6 +122,21 @@ static ZxInstruction moves[] = {
     I(ZX_OP_RETURN, 1),
 };
 
+/* The second equality is a taken branch target. Its false path reads the
+   boolean result and its true path reads the constant written by the test. */
+static ZxInstruction tests[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),
+    I(ZX_OP_NUMBER, 1, 0, ONE),
+    I(ZX_OP_I32, 2, ZX01_COMPARE, 0, 0, 1),
+    I(ZX_OP_BRANCH, 2, 5),
+    I(ZX_OP_RETURN, 2),
+    I(ZX_OP_NUMBER, 1, 0, TWO),
+    I(ZX_OP_I32, 2, ZX01_COMPARE, 0, 0, 1),
+    I(ZX_OP_BRANCH, 2, 9),
+    I(ZX_OP_RETURN, 1),
+    I(ZX_OP_RETURN, 2),
+};
+
 static ZxValue call(ZxRuntime *r, uint32_t id, ZxValue a, ZxValue b, size_t n) {
   ZxValue args[] = {a, b};
   return zx_call_values(r, zx_direct_closure(r, id), args, n);
@@ -170,7 +197,7 @@ int main(void) {
       [FAIL] = FUNCTION(fail, 1, any),          [OUTER] = FUNCTION(outer, 2, any),
       [KEEP] = FUNCTION(keep, 1, number),       [REASSIGN] = FUNCTION(reassign, 1, any),
       [ENDLESS] = FUNCTION(endless, 1, number), [OFFSET] = FUNCTION(offset, 1, number),
-      [MOVES] = FUNCTION(moves, 1, any),
+      [MOVES] = FUNCTION(moves, 1, any),        [TESTS] = FUNCTION(tests, 1, number),
   };
   ZxRuntime r = {0};
   ZxValue name = zx_string(&r, u"main", 4);
@@ -215,6 +242,13 @@ int main(void) {
     assert(result.type == input.type && result.word == input.word);
   }
   assert(r.steps->sites[MOVES].steps);
+
+  for (unsigned i = 0; i < 36; i++) {
+    result = call(&r, TESTS, zx_number(i % 3), none, 1);
+    assert(result.type == (i % 3 == 2 ? ZX_NUMBER : ZX_BOOLEAN));
+    assert(result.number == i % 3);
+  }
+  assert(r.steps->sites[TESTS].steps);
 
   /* Collect at every chance while each level holds a live array. */
   for (int i = 0; i < 12; i++) {
