@@ -391,12 +391,12 @@ static void reference01(Decode01 *d, uint32_t slot) {
   }
 }
 
-static void define01(Decode01 *d, Result01 v) {
+static void define01(Decode01 *d, const Result01 *v) {
   if (d->count == d->capacity) {
     d->values = grow01(d->values, &d->capacity, sizeof *d->values);
   }
   if (d->fn->length > d->op_start) {
-    d->result_types[d->fn->length - 1] = (unsigned char)v.type;
+    d->result_types[d->fn->length - 1] = (unsigned char)v->type;
   }
   Value01 *entry = &d->values[d->count];
   if (d->count >= d->declared) {
@@ -411,31 +411,31 @@ static void define01(Decode01 *d, Result01 v) {
       made = last->op;
       d->operands->words[d->used - last->count] = entry->saved - 1;
     } else {
-      move01(d, entry->saved - 1, v.slot, v.type);
+      move01(d, entry->saved - 1, v->slot, v->type);
     }
-    if (!zx01_scalar(v.type) && !constant01(made)) {
+    if (!zx01_scalar(v->type) && !constant01(made)) {
       uint32_t home = entry->saved - 1 - d->first_home;
       d->homes[home][2 * ((d->blocks + 31) / 32)] = 1;
     }
   }
-  if (d->ends && v.type != ZX01_CELL && v.slot >= (d->block ? d->base : 0) &&
-      v.slot < d->reg) {
+  if (d->ends && v->type != ZX01_CELL && v->slot >= (d->block ? d->base : 0) &&
+      v->slot < d->reg) {
     /* BOX and proven UNBOX can alias an existing slot. Extend its lifetime
        rather than replacing the lifetime of the original definition. */
     uint32_t end = entry->saved ? d->position : entry->last;
-    if (end > d->ends[v.slot]) {
-      d->ends[v.slot] = end;
+    if (end > d->ends[v->slot]) {
+      d->ends[v->slot] = end;
     }
   }
   entry->block = d->block;
-  entry->result = v;
+  entry->result = *v;
   d->count++;
   /* An encoder's undefined constant is unused or only a void return. */
-  if (!zx01_scalar(v.type) && !v.undefined) {
+  if (!zx01_scalar(v->type) && !v->undefined) {
     d->nonscalar = 1;
     /* Cell indices name locals or captures, not scratch registers. */
-    if (v.type != ZX01_CELL) {
-      reference01(d, v.slot);
+    if (v->type != ZX01_CELL) {
+      reference01(d, v->slot);
     }
   }
 }
@@ -503,11 +503,15 @@ static uint32_t value_type01(Decode01 *d, uint32_t i, const char *message) {
   return d->values[i].result.type;
 }
 
-static Result01 input01(Decode01 *d, uint32_t i, uint32_t type) {
-  value_type01(d, i, "undefined SSA input");
+/* Most operands need only a register. Resolve forward references before
+   taking the entry address because declaration indexing can grow values. */
+static uint32_t input_slot01(Decode01 *d, uint32_t i, uint32_t type) {
+  if (i >= d->count) {
+    value_type01(d, i, "undefined SSA input");
+  }
   Value01 *entry = &d->values[i];
-  Result01 v = entry->result;
-  require01(d->in, v.slot != UINT32_MAX, "argument pack requires projection");
+  uint32_t slot = entry->result.slot;
+  require01(d->in, slot != UINT32_MAX, "argument pack requires projection");
   if (d->dom) {
     /* The entry dominates every reachable block. value_type01 already
        checked that a same-block definition precedes this use. */
@@ -517,13 +521,13 @@ static Result01 input01(Decode01 *d, uint32_t i, uint32_t type) {
     }
     if (entry->saved) {
       /* Even local uses read the stable home after the defining operation. */
-      v.slot = entry->saved - 1;
+      slot = entry->saved - 1;
     }
   } else {
     entry->last = d->position;
     if (entry->block && entry->block != d->block) {
       d->shared = 1;
-      if (v.type != ZX01_CELL) {
+      if (entry->result.type != ZX01_CELL) {
         entry->saved = 1;
         if (d->use_count == d->use_capacity) {
           d->uses = grow01(d->uses, &d->use_capacity, sizeof *d->uses);
@@ -533,8 +537,15 @@ static Result01 input01(Decode01 *d, uint32_t i, uint32_t type) {
       }
     }
   }
-  require01(d->in, v.type == type, "wrong operand type");
-  return v;
+  require01(d->in, entry->result.type == type, "wrong operand type");
+  return slot;
+}
+
+static Result01 input01(Decode01 *d, uint32_t i, uint32_t type) {
+  uint32_t slot = input_slot01(d, i, type);
+  Result01 result = d->values[i].result;
+  result.slot = slot;
+  return result;
 }
 
 static uint32_t reg01(Decode01 *d) {
@@ -578,7 +589,7 @@ static int typed01(Decode01 *d, uint32_t op, uint32_t type, const uint32_t *a,
         type == ZX01_BOOL &&
             (operand == ZX01_I64 ? a[0] < 10 : a[0] < 2 || (a[0] >= 10 && a[0] <= 13)),
         "invalid comparison predicate");
-    uint32_t x = input01(d, a[1], operand).slot, y = input01(d, a[2], operand).slot;
+    uint32_t x = input_slot01(d, a[1], operand), y = input_slot01(d, a[2], operand);
     out = emit01(d, ZX_OP_TYPED_COMPARE, 5);
     out[0] = v->slot = reg01(d);
     out[1] = operand;
@@ -632,7 +643,7 @@ static int typed01(Decode01 *d, uint32_t op, uint32_t type, const uint32_t *a,
       ok = 0;
     }
     require01(in, ok, "invalid conversion");
-    uint32_t x = input01(d, source, from).slot;
+    uint32_t x = input_slot01(d, source, from);
     out = emit01(d, ZX_OP_TYPED_CONVERT, 5);
     out[0] = v->slot = reg01(d);
     out[1] = mode;
@@ -651,8 +662,8 @@ static int typed01(Decode01 *d, uint32_t op, uint32_t type, const uint32_t *a,
                             : unary || op == ZX01_ADD || op == ZX01_SUB ||
                                   op == ZX01_MUL || op == ZX01_DIV || op == ZX01_FREM;
   require01(in, ok && n == (unary ? 1u : 2u), "invalid typed operation");
-  uint32_t x = input01(d, a[0], type).slot;
-  uint32_t y = unary ? x : input01(d, a[1], type).slot;
+  uint32_t x = input_slot01(d, a[0], type);
+  uint32_t y = unary ? x : input_slot01(d, a[1], type);
   out = emit01(d, ZX_OP_TYPED, 5);
   out[0] = v->slot = reg01(d);
   out[1] = type;
@@ -715,7 +726,7 @@ static void primitive01(Decode01 *d, uint32_t *a, uint32_t n, Result01 *v) {
     uint32_t x = a[k];
     char role = zx01_role(op, roles, k - 1);
     if (role == 'v') {
-      x = input01(d, x, ZX01_DYN).slot;
+      x = input_slot01(d, x, ZX01_DYN);
     }
     if (role == 'f') {
       require01(in, x < d->program->function_count, "invalid function operand");
@@ -799,9 +810,9 @@ static void edge01(Decode01 *d, uint32_t *edge) {
   for (unsigned i = 0; i < edge[1]; i++) {
     uint32_t id = edge[2 + i];
     uint32_t type = value_type01(d, id, "undefined edge argument");
-    Result01 value = input01(d, id, type);
-    parameter_type01(d, dest, i, value.type);
-    edge[2 + i] = value.slot;
+    uint32_t slot = input_slot01(d, id, type);
+    parameter_type01(d, dest, i, type);
+    edge[2 + i] = slot;
   }
   /* On replay, a local parameter can keep its incoming home when no
      shared value occupies it in the target. Fix the choice before emitting
@@ -978,6 +989,7 @@ static void decode_op01(Decode01 *d, int last) {
   uint32_t *out;
 #define SHAPE(t, len)                                                                  \
   require01(in, type == ZX01_##t && n == (len), "instruction signature mismatch")
+#define SLOT(i, t) input_slot01(d, a[i], ZX01_##t)
 #define VALUE(i, t) input01(d, a[i], ZX01_##t)
   switch (op) {
   case ZX01_LINE:
@@ -1080,7 +1092,7 @@ static void decode_op01(Decode01 *d, int last) {
     out[n + 1] = type;
     for (uint32_t i = 1; i < n; ++i) {
       uint32_t argument = value_type01(d, a[i], "undefined direct argument");
-      out[i + 1] = input01(d, a[i], argument).slot;
+      out[i + 1] = input_slot01(d, a[i], argument);
       out[n + 1 + i] = argument;
     }
     break;
@@ -1105,7 +1117,7 @@ static void decode_op01(Decode01 *d, int last) {
     require01(in, !cell.capture, "cannot renew a capture");
     out = emit01(d, ZX_OP_LOCAL_NEW, 2);
     out[0] = cell.slot;
-    out[1] = VALUE(1, DYN).slot;
+    out[1] = SLOT(1, DYN);
     break;
   }
   case ZX01_BOX:
@@ -1113,7 +1125,7 @@ static void decode_op01(Decode01 *d, int last) {
     v.known = value_type01(d, a[0], "undefined box input");
     require01(in, v.known != ZX01_CELL && v.known != ZX01_DYN && v.known != ZX01_I64,
               "invalid box");
-    v.slot = input01(d, a[0], v.known).slot;
+    v.slot = input_slot01(d, a[0], v.known);
     break;
   case ZX01_UNBOX: {
     require01(in, n == 1 && type, "invalid unbox");
@@ -1136,7 +1148,7 @@ static void decode_op01(Decode01 *d, int last) {
   case ZX01_LOAD: {
     require01(in, n == 2 && a[0] < ZX_LOAD_KINDS && type == zx01_load_type(a[0]),
               "invalid load");
-    uint32_t address = VALUE(1, I32).slot;
+    uint32_t address = SLOT(1, I32);
     out = emit01(d, ZX_OP_TYPED_LOAD, 3);
     out[0] = v.slot = reg01(d);
     out[1] = a[0];
@@ -1145,8 +1157,8 @@ static void decode_op01(Decode01 *d, int last) {
   }
   case ZX01_STORE: {
     require01(in, n == 3 && !type && a[0] < ZX_STORE_KINDS, "invalid store");
-    uint32_t address = VALUE(1, I32).slot;
-    uint32_t value = input01(d, a[2], zx01_store_type(a[0])).slot;
+    uint32_t address = SLOT(1, I32);
+    uint32_t value = input_slot01(d, a[2], zx01_store_type(a[0]));
     out = emit01(d, ZX_OP_TYPED_STORE, 3);
     out[0] = a[0];
     out[1] = address;
@@ -1159,7 +1171,7 @@ static void decode_op01(Decode01 *d, int last) {
     require01(in, count && n == count + 1 && type == result,
               "invalid memory operation");
     for (uint32_t k = 0; k < 3; k++) {
-      operands[k] = k < count ? input01(d, a[k + 1], types[k]).slot : operands[0];
+      operands[k] = k < count ? input_slot01(d, a[k + 1], types[k]) : operands[0];
     }
     out = emit01(d, ZX_OP_TYPED_MEMORY, 5);
     out[0] = v.slot = reg01(d);
@@ -1169,8 +1181,8 @@ static void decode_op01(Decode01 *d, int last) {
   }
   case ZX01_SELECT: {
     require01(in, n == 3 && type && type != ZX01_CELL, "invalid select");
-    uint32_t c = VALUE(0, BOOL).slot;
-    uint32_t x = input01(d, a[1], type).slot, y = input01(d, a[2], type).slot;
+    uint32_t c = SLOT(0, BOOL);
+    uint32_t x = input_slot01(d, a[1], type), y = input_slot01(d, a[2], type);
     out = emit01(d, ZX_OP_TYPED_SELECT, 4);
     out[0] = v.slot = reg01(d);
     out[1] = c;
@@ -1191,8 +1203,8 @@ static void decode_op01(Decode01 *d, int last) {
       out = emit01(d, ZX_OP_ARITH, 4);
       out[0] = v.slot = reg01(d);
       out[1] = op == ZX01_DIV ? 3 : op == ZX01_FREM ? 4 : op - ZX01_ADD;
-      out[2] = VALUE(0, F64).slot;
-      out[3] = VALUE(1, F64).slot;
+      out[2] = SLOT(0, F64);
+      out[3] = SLOT(1, F64);
       break;
     }
     /* fall through */
@@ -1224,7 +1236,7 @@ static void decode_op01(Decode01 *d, int last) {
       out = emit01(d, ZX_OP_UNARY, 3);
       out[0] = v.slot = reg01(d);
       out[1] = op == ZX01_NEG;
-      out[2] = input01(d, a[0], type).slot;
+      out[2] = input_slot01(d, a[0], type);
       break;
     }
     if (op == ZX01_CONVERT) {
@@ -1233,13 +1245,13 @@ static void decode_op01(Decode01 *d, int last) {
                     type == (a[0] <= 4 ? ZX01_F64 : ZX01_I32),
                 "invalid i32 conversion");
       mode = a[0];
-      x = y = input01(d, a[1], mode <= 4 ? ZX01_I32 : ZX01_F64).slot;
+      x = y = input_slot01(d, a[1], mode <= 4 ? ZX01_I32 : ZX01_F64);
     } else if (op == ZX01_COMPARE) {
       SHAPE(BOOL, 3);
       uint32_t operand = value_type01(d, a[1], "undefined comparison input");
       if (operand == ZX01_BOOL) {
         require01(in, a[0] < 2, "invalid comparison predicate");
-        uint32_t x = input01(d, a[1], operand).slot, y = input01(d, a[2], operand).slot;
+        uint32_t x = input_slot01(d, a[1], operand), y = input_slot01(d, a[2], operand);
         out = emit01(d, ZX_OP_TYPED_COMPARE, 5);
         out[0] = v.slot = reg01(d);
         out[1] = ZX01_BOOL;
@@ -1254,18 +1266,18 @@ static void decode_op01(Decode01 *d, int last) {
         out = emit01(d, ZX_OP_ARITH, 4);
         out[0] = v.slot = reg01(d);
         out[1] = a[0] < 2 ? 6 + a[0] : a[0] - 2;
-        out[2] = input01(d, a[1], operand).slot;
-        out[3] = input01(d, a[2], operand).slot;
+        out[2] = input_slot01(d, a[1], operand);
+        out[3] = input_slot01(d, a[2], operand);
         break;
       }
       require01(in, a[0] < 10, "invalid i32 predicate");
       mode = a[0];
-      x = VALUE(1, I32).slot;
-      y = VALUE(2, I32).slot;
+      x = SLOT(1, I32);
+      y = SLOT(2, I32);
     } else {
       SHAPE(I32, op == ZX01_NEG ? 1u : 2u);
-      x = VALUE(0, I32).slot;
-      y = op == ZX01_NEG ? x : VALUE(1, I32).slot;
+      x = SLOT(0, I32);
+      y = op == ZX01_NEG ? x : SLOT(1, I32);
     }
     out = emit01(d, ZX_OP_I32, 5);
     out[0] = v.slot = reg01(d);
@@ -1302,7 +1314,7 @@ static void decode_op01(Decode01 *d, int last) {
     out[0] = a[0];
     out[1] = a[1];
     if (set) {
-      out[2] = input01(d, a[2], slot_type).slot;
+      out[2] = input_slot01(d, a[2], slot_type);
     }
     break;
   }
@@ -1338,7 +1350,7 @@ static void decode_op01(Decode01 *d, int last) {
                  2);
     if (set) {
       out[0] = cell.slot;
-      out[1] = VALUE(1, DYN).slot;
+      out[1] = SLOT(1, DYN);
     } else {
       out[0] = v.slot = reg01(d);
       out[1] = cell.slot;
@@ -1374,7 +1386,7 @@ static void decode_op01(Decode01 *d, int last) {
   case ZX01_BRANCH: {
     require01(in, !type && n >= 5 && a[2] <= n - 5 && a[4 + a[2]] == n - 5 - a[2],
               "invalid branch argument vectors");
-    uint32_t condition = VALUE(0, BOOL).slot, *yes = a + 1, *no = a + 3 + a[2];
+    uint32_t condition = SLOT(0, BOOL), *yes = a + 1, *no = a + 3 + a[2];
     edge01(d, yes);
     edge01(d, no);
     if (d->fn->length > d->cfg[d->block].start && d->block && !yes[1] && !no[1]) {
@@ -1436,19 +1448,20 @@ static void decode_op01(Decode01 *d, int last) {
       emit01(d, ZX_OP_UNDEFINED, 1)[0] = v.slot;
     }
     emit01(d, ZX_OP_RETURN, 1)[0] =
-        n ? input01(d, a[0], d->signature.result).slot : v.slot;
+        n ? input_slot01(d, a[0], d->signature.result) : v.slot;
     break;
   case ZX01_THROW:
     SHAPE(VOID, 1);
-    emit01(d, ZX_OP_THROW, 1)[0] = VALUE(0, DYN).slot;
+    emit01(d, ZX_OP_THROW, 1)[0] = SLOT(0, DYN);
     break;
   default:
     refuse_image(IMAGE_UNCLEAR, "ZX01 unsupported opcode %u at byte %zu", op, in->at);
   }
 #undef SHAPE
+#undef SLOT
 #undef VALUE
   if (type) {
-    define01(d, v);
+    define01(d, &v);
   } else if (op != ZX01_JUMP && op != ZX01_BRANCH && op != ZX01_RETURN &&
              op != ZX01_LINE && op != ZX01_SCOPE_EXIT && op != ZX01_CALL &&
              op != ZX01_STORE && op != ZX01_MEMORY) {
@@ -1559,7 +1572,7 @@ static void blocks01(Decode01 *d) {
             slot = d->values[d->count].saved - 1;
           }
         }
-        define01(d, (Result01){.type = type, .slot = slot});
+        define01(d, &(Result01){.type = type, .slot = slot});
         continue;
       }
       require01(in, type == zx_image_word(d->signature.types + 4 * i),
@@ -1567,7 +1580,7 @@ static void blocks01(Decode01 *d) {
       /* Argument projections read the incoming vector directly. Creating a
        * second pack here allocates an unused array on each variadic call. */
       if (d->signature.pack) {
-        define01(d, (Result01){.type = ZX01_DYN, .slot = UINT32_MAX});
+        define01(d, &(Result01){.type = ZX01_DYN, .slot = UINT32_MAX});
         continue;
       }
       if (type == ZX01_I64 || type == ZX01_F32) {
@@ -1575,14 +1588,14 @@ static void blocks01(Decode01 *d) {
         arg[0] = reg01(d);
         arg[1] = i;
         arg[2] = type;
-        define01(d, (Result01){.type = type, .slot = arg[0]});
+        define01(d, &(Result01){.type = type, .slot = arg[0]});
         continue;
       }
       uint32_t *arg =
           emit01(d, type == ZX01_I32 ? ZX_OP_I32_ARGUMENT : ZX_OP_ARGUMENT, 2);
       arg[0] = reg01(d);
       arg[1] = i;
-      define01(d, (Result01){.type = type, .slot = arg[0]});
+      define01(d, &(Result01){.type = type, .slot = arg[0]});
     }
     if (!d->block && d->home_count) {
       /* Keep ordered argument registers first. The shared slots after them
