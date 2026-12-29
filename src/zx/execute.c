@@ -183,7 +183,10 @@ enum {
 #define X(name, value) ZX_ENTRY(STEP_F64_##name) ZX_ENTRY(STEP_F64_##name##_K)
                       ZX_FLOAT_STEPS(X)
 #undef X
-                          STEP_COUNT
+#define X(name, value) ZX_ENTRY(STEP_F32_##name)
+                          ZX_FLOAT_STEPS(X)
+#undef X
+                              STEP_COUNT
 };
 #undef ZX_ENTRY
 
@@ -737,6 +740,18 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
         zx_step_seen(w, zx_step_add(w, STEP_I64_OP, a[0], a[3], a[2], a[4]));
       }
       return 1;
+    }
+    /* The register bounds above hold for the entire plan. Resolve the
+       operation once, preserving operand order and binary32 rounding. */
+    if (a[1] == ZX01_F32) {
+      switch (a[2]) {
+#define X(name, value)                                                                 \
+  case ZX01_##name:                                                                    \
+    zx_step_add(w, STEP_F32_##name, a[0], a[3], 0, a[4]);                              \
+    return 1;
+        ZX_FLOAT_STEPS(X)
+#undef X
+      }
     }
     if (a[1] == ZX01_F64 && (op = zx_f64_step(a[2]))) {
       zx_step_scalar(w, op, a[0], a[3], a[4], a[2] == ZX01_ADD || a[2] == ZX01_MUL);
@@ -1928,21 +1943,25 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
 #define ZX_ENTRY(id) [id] = &&op_##id - &&bad_opcode,
   /* Cover the full byte so lookup needs no range branch. Unused entries
      have displacement zero and therefore still reach bad_opcode. */
-  static const int32_t offsets[UINT8_MAX + 1] = {ZX_BASE_STEPS(ZX_ENTRY)
+  static const int32_t offsets[UINT8_MAX + 1] = {
+      ZX_BASE_STEPS(ZX_ENTRY)
 #define X(name, value) ZX_ENTRY(STEP_I32_##name) ZX_ENTRY(STEP_I32_##name##_K)
-                                                     ZX_I32_STEPS(X)
+          ZX_I32_STEPS(X)
 #undef X
 #define X(name, value) ZX_ENTRY(STEP_COMPARE_##name) ZX_ENTRY(STEP_COMPARE_##name##_K)
-                                                         ZX_COMPARE_STEPS(X)
+              ZX_COMPARE_STEPS(X)
 #undef X
 #define X(name, value) ZX_ENTRY(STEP_TEST_##name) ZX_ENTRY(STEP_TEST_##name##_K)
-                                                             ZX_COMPARE_STEPS(X)
+                  ZX_COMPARE_STEPS(X)
 #undef X
 #define X(name, value) ZX_ENTRY(STEP_IF_##name) ZX_ENTRY(STEP_IF_##name##_K)
-                                                                 ZX_COMPARE_STEPS(X)
+                      ZX_COMPARE_STEPS(X)
 #undef X
 #define X(name, value) ZX_ENTRY(STEP_F64_##name) ZX_ENTRY(STEP_F64_##name##_K)
-                                                                     ZX_FLOAT_STEPS(X)
+                          ZX_FLOAT_STEPS(X)
+#undef X
+#define X(name, value) ZX_ENTRY(STEP_F32_##name)
+                              ZX_FLOAT_STEPS(X)
 #undef X
   };
 #undef ZX_ENTRY
@@ -2717,6 +2736,14 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     zx_heap_safepoint(r);
     zx_typed_store(r, s->c, regs[s->a], regs[s->b]);
     NEXT()
+#define X(name, value)                                                                 \
+  ZX_STEP_CASE(STEP_F32_##name) {                                                      \
+    NUMBER(s->a, zx_float_operation(ZX01_F32, ZX01_##name, regs[s->b].number,          \
+                                    regs[s->d].number));                               \
+    NEXT()                                                                             \
+  }
+    ZX_FLOAT_STEPS(X)
+#undef X
 #define OPERANDS                                                                       \
   double x = regs[s->b].number, y = regs[s->d].number;                                 \
   (void)x;                                                                             \
