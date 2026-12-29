@@ -987,6 +987,32 @@ static inline void zx_run_range(const ZxStep *loop, ZxValue *regs, ZxMemory *m) 
   }
   uint32_t x = (uint32_t)regs[loop->words[0]].number, mask = loop->words[1];
   unsigned char *p = m->base + base;
+#if defined(__GNUC__) && (defined(__SSE2__) || defined(__ARM_NEON))
+  /* The span is checked above, but the guest base need not be aligned.
+     Keep the last partial vector in the ordinary word loop. */
+  typedef uint32_t Words __attribute__((vector_size(16)));
+  if (width == 4 && stop - start >= 4) {
+    if (loop->a == RANGE_FILL) {
+      uint32_t first = x + start;
+      Words values = {first, first + 1, first + 2, first + 3};
+      for (; stop - start >= 4; start += 4) {
+        Words block = values & mask;
+        memcpy(p + 4 * start, &block, sizeof block);
+        values += 4u;
+      }
+    } else if (!(mask & (mask + 1u))) {
+      /* A low-bit mask is reduction modulo a power of two. Only then
+         can we reorder additions and apply the mask once at the end. */
+      Words sums = {0};
+      for (; stop - start >= 4; start += 4) {
+        Words block;
+        memcpy(&block, p + 4 * start, sizeof block);
+        sums += block;
+      }
+      x = (x + sums[0] + sums[1] + sums[2] + sums[3]) & mask;
+    }
+  }
+#endif
   if (loop->a == RANGE_FILL) {
     for (uint32_t i = start; i < stop; ++i) {
       uint32_t word = (x + i) & mask;

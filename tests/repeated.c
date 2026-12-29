@@ -58,6 +58,7 @@ enum {
   CONSTANT_FRAME,
   WORD_RECURSION,
   SUM_BYTES,
+  SUM_WORDS,
   LINEAR_BITS,
   FUNCTIONS
 };
@@ -75,6 +76,27 @@ static ZxInstruction word_recursion[] = {
     I(ZX_OP_DIRECT, 4, WORD_RECURSION, 3),
     I(ZX_OP_I32, 5, ZX01_ADD, 0, 4, 0),
     I(ZX_OP_RETURN, 5),
+};
+
+/* Sum an unaligned range with a low-bit mask and a variable first index. */
+static ZxInstruction sum_words[] = {
+    I(ZX_OP_I32_ARGUMENT, 0, 0),
+    I(ZX_OP_I32_ARGUMENT, 1, 1),
+    I(ZX_OP_NUMBER, 2, 0, NINE),
+    I(ZX_OP_NUMBER, 3, 0, 0x40310000), /* 17 */
+    I(ZX_OP_I32, 4, ZX01_COMPARE, 6, 1, 3),
+    I(ZX_OP_BRANCH, 4, 16),
+    I(ZX_OP_NUMBER, 3, 0, 0x40100000), /* 4 */
+    I(ZX_OP_I32, 4, ZX01_MUL, 0, 1, 3),
+    I(ZX_OP_I32, 5, ZX01_ADD, 0, 0, 4),
+    I(ZX_OP_TYPED_LOAD, 6, ZX_LOAD_I32, 5),
+    I(ZX_OP_I32, 2, ZX01_ADD, 0, 2, 6),
+    I(ZX_OP_NUMBER, 3, 0, 0x402e0000), /* 15 */
+    I(ZX_OP_I32, 2, ZX01_BAND, 0, 2, 3),
+    I(ZX_OP_NUMBER, 3, 0, ONE),
+    I(ZX_OP_I32, 1, ZX01_ADD, 0, 1, 3),
+    I(ZX_OP_JUMP, 3),
+    I(ZX_OP_RETURN, 2),
 };
 
 /* Return the last address and byte too, including when only one trip remains. */
@@ -601,6 +623,7 @@ int main(void) {
   ZxFunction functions[FUNCTIONS] = {
       [WORD_RECURSION] = FUNCTION(word_recursion, 1, number),
       [SUM_BYTES] = FUNCTION(sum_bytes, 2, any),
+      [SUM_WORDS] = FUNCTION(sum_words, 2, any),
       [LINEAR_BITS] = FUNCTION(linear_bits, 1, number),
       [FIB] = FUNCTION(fib, 1, number),
       [LOOP] = FUNCTION(loop, 1, number),
@@ -677,6 +700,18 @@ int main(void) {
   assert(bits.type == ZX_ARRAY && bits.heap->length == 4);
   assert(bits.heap->items[0].number == state && bits.heap->items[1].number == 8192);
   assert(bits.heap->items[2].number == total && bits.heap->items[3].number == total);
+  uint32_t words = zx_memory_alloc(&r.memory, 1 + 17 * 4) + 1;
+  for (unsigned i = 0; i < 17; ++i) {
+    zx_memory_set_word(&r.memory, words + 4 * i, UINT32_MAX - i);
+  }
+  for (unsigned i = 0; i < 68; ++i) {
+    uint32_t sum = 9;
+    for (unsigned j = i % 17; j < 17; ++j) {
+      sum = (sum + UINT32_MAX - j) & 15;
+    }
+    assert(call(&r, SUM_WORDS, zx_number(words), zx_number(i % 17), 2).number == sum);
+  }
+  assert(r.steps->sites[SUM_WORDS].steps);
   uint32_t base = zx_memory_alloc(&r.memory, 16);
   for (unsigned i = 0; i < 9; ++i) {
     r.memory.base[base + i] = 200 + i;
