@@ -437,6 +437,25 @@ static double view_search(NumericView *view, double wanted, double from, int ste
 #undef SEARCH
 }
 
+#if defined(ZX_TEXT_SSE2) && defined(__x86_64__)
+/* Reduce four numeric comparisons to a bit set. Stop before any other tag
+   so a hole can still perform its inherited lookup in program order. */
+static inline unsigned number_matches(const ZxValue *p, double key) {
+  typedef double Pair __attribute__((vector_size(16)));
+  Pair needle = {key, key};
+  unsigned lo, hi;
+  __asm__("movsd %2, %%xmm0\n\tmovhpd %3, %%xmm0\n\t"
+          "movsd %4, %%xmm1\n\tmovhpd %5, %%xmm1\n\t"
+          "cmpeqpd %6, %%xmm0\n\tcmpeqpd %6, %%xmm1\n\t"
+          "movmskpd %%xmm0, %0\n\tmovmskpd %%xmm1, %1"
+          : "=r"(lo), "=r"(hi)
+          : "m"(p[0].number), "m"(p[1].number), "m"(p[2].number), "m"(p[3].number),
+            "x"(needle)
+          : "xmm0", "xmm1");
+  return lo | (hi << 2);
+}
+#endif
+
 static ZxValue array_search(ZxRuntime *r, unsigned core, ZxValue v, const ZxValue *args,
                             size_t n) {
   size_t length = array_like_length(r, v);
@@ -455,6 +474,28 @@ static ZxValue array_search(ZxRuntime *r, unsigned core, ZxValue v, const ZxValu
     from = view_search(view, wanted.number, from, last ? -1 : 1, includes);
     return includes ? zx_boolean(from >= 0) : zx_number(from);
   }
+#if defined(ZX_TEXT_SSE2) && defined(__x86_64__)
+  if (v.type == ZX_ARRAY && !v.heap->data && wanted.type == ZX_NUMBER &&
+      !isnan(wanted.number) && from >= 0 && from < length) {
+    size_t left = last ? (size_t)from + 1 : length - (size_t)from;
+    while (left >= 4) {
+      size_t base = last ? left - 4 : length - left;
+      const ZxValue *p = v.heap->items + base;
+      if (p[0].type != ZX_NUMBER || p[1].type != ZX_NUMBER || p[2].type != ZX_NUMBER ||
+          p[3].type != ZX_NUMBER) {
+        break;
+      }
+      unsigned mask = number_matches(p, wanted.number);
+      if (mask) {
+        return includes ? zx_boolean(1)
+                        : zx_number(base + (last ? 31 - __builtin_clz(mask)
+                                                 : __builtin_ctz(mask)));
+      }
+      left -= 4;
+    }
+    from = last ? (double)left - 1 : (double)(length - left);
+  }
+#endif
   for (double i = from; i >= 0 && i < (double)length; i += last ? -1 : 1) {
     if (!includes && !array_like_has(r, v, (size_t)i)) {
       continue;
