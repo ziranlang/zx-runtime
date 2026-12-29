@@ -26,7 +26,7 @@ def main():
     args = parser.parse_args()
     output = args.build_dir.resolve(strict=True)
     body = words(1, 2) + b'm\0\0\0' + words(0, 3, 0, 0, 0, 0, 4, 0, 1, 4, 4, 0)
-    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 108 + 1 + 6 + 5)
+    body += words(0, 1, 0, 0, 0, 0, 0, 2058 + 108 + 1 + 6 + 2 + 5)
     body += function_record(0, 0, [block([], op(82))])
     for i in range(1, 2048):
         body += function_record(1, 0, [block([], op(37, 4, i + 1), op(82, 0, 0))])
@@ -122,6 +122,18 @@ def main():
             body += function_record(1, 0, [block([], *ops),
                 block([], op(65, 0, 9, 0), op(1, 4, 31), op(82, 0, 9)),
                 block([], op(65, 0, 9, 0), op(1, 4, 37), op(82, 0, 10))])
+    # A negated condition branches immediately, then branches again in a
+    # successor. Both uses must observe the same value, on either path.
+    for predicate in (0, 1):
+        body += function_record(1, 0, [
+            block([], op(80, 0, 1, 0)),
+            block([], op(1, 4, 7), op(27, 1, predicate, 0, 0), op(29, 1, 1),
+                  op(81, 0, 2, 2, 0, 3, 0)),
+            block([], op(81, 0, 2, 4, 0, 6, 0)),
+            block([], op(81, 0, 2, 6, 0, 5, 0)),
+            block([], op(1, 4, 31), op(82, 0, 3)),
+            block([], op(1, 4, 37), op(82, 0, 4)),
+            block([], op(1, 4, 0), op(82, 0, 5))])
     # A boxed parameter takes over a previously occupied home at scope exit.
     # The release of the previous value must not erase the incoming argument.
     body += function_record(1, 0, [

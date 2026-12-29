@@ -1380,7 +1380,11 @@ static void decode_op01(Decode01 *d, int last) {
     if (d->fn->length > d->cfg[d->block].start && d->block && !yes[1] && !no[1]) {
       ZxInstruction *prev = &d->fn->code[d->fn->length - 1];
       uint32_t *args = d->operands->words + (d->used - prev->count);
-      if (prev->op == ZX_OP_UNARY && !args[1] && args[0] == condition) {
+      /* Swapping edges can remove a block-local NOT. A shared result lives
+         below the scratch base and still needs its write for later blocks,
+         even if the branch reads it through a BOX/UNBOX alias. */
+      if (prev->op == ZX_OP_UNARY && !args[1] && args[0] == condition &&
+          condition >= d->base) {
         condition = args[2];
         d->used -= prev->count;
         d->fn->length--;
