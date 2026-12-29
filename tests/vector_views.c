@@ -1,0 +1,86 @@
+/* Exhaustive block boundaries, unaligned views and matching bytes in the wrong lane. */
+#include "../src/zx/value.c"
+#include <assert.h>
+#include <stdio.h>
+
+static void searches(void) {
+  unsigned char raw[640];
+  for (int kind = ZX_TA_I8; kind <= ZX_TA_U32; kind++) {
+    unsigned width = kind <= ZX_TA_CLAMPED ? 1 : kind <= ZX_TA_U16 ? 2 : 4;
+    int sign = kind == ZX_TA_I8 || kind == ZX_TA_I16 || kind == ZX_TA_I32;
+    double key = sign ? -1 : (double)((UINT64_C(1) << (width * 8)) - 1);
+    for (unsigned n = 1; n <= 137; n++) {
+      unsigned char *b = raw + 1 + n % 13;
+      NumericView v = {.span.data = b, .length = n, .width = width, .kind = kind};
+      memset(raw, 255, sizeof raw);
+      for (unsigned j = 0; j < n; j++) {
+        b[j * width + j % width] = 0;
+      }
+      assert(view_search(&v, key, 0, 1, 0) == -1);
+      assert(view_search(&v, key, n - 1, -1, 0) == -1);
+      assert(view_search(&v, key, INFINITY, 1, 0) == -1);
+      assert(view_search(&v, key, -INFINITY, -1, 0) == -1);
+      for (unsigned i = 0; i < n; i++) {
+        b[i * width + i % width] = 255;
+        assert(view_search(&v, key, i / 2, 1, 0) == i);
+        assert(view_search(&v, key, (n + i) / 2, -1, 0) == i);
+        assert(view_search(&v, key, i + 1, 1, 0) == -1);
+        assert(view_search(&v, key, (int)i - 1, -1, 0) == -1);
+        assert(view_search(&v, key + 0.5, 0, 1, 0) == -1);
+        assert(view_search(&v, NAN, 0, 1, 1) == -1);
+#ifdef ZX_LINUX_TEXT_SSE2
+        for (int reverse = 0; reverse < 2; reverse++) {
+          size_t length = n * width, at = i * width;
+          if (__builtin_cpu_supports("avx2")) {
+            assert(view_scan256(b, length, UINT32_MAX, width, reverse) ==
+                   ((reverse ? at >= length % 32 : at < length - length % 32)
+                        ? at
+                        : SIZE_MAX));
+          }
+          if (__builtin_cpu_supports("avx512bw")) {
+            assert(view_scan512(b, length, UINT32_MAX, width, reverse) ==
+                   ((reverse ? at >= length % 64 : at < length - length % 64)
+                        ? at
+                        : SIZE_MAX));
+          }
+        }
+#endif
+        b[i * width + i % width] = 0;
+      }
+      /* Non-repeated bytes check the broadcast order. */
+      uint32_t word = 0x12345678;
+      memcpy(b + (n - 1) * width, &word, width);
+      double expected = width == 4 ? word : width == 2 ? (uint16_t)word : (uint8_t)word;
+      assert(view_search(&v, expected, n - 1, -1, 0) == n - 1);
+    }
+  }
+}
+
+static void reversal(void) {
+  unsigned char raw[1100], out[1100], expected[1100];
+  for (unsigned width = 1; width <= 8; width *= 2) {
+    for (unsigned n = 0; n <= 132; n++) {
+      memset(raw, 42, sizeof raw);
+      memset(out, 42, sizeof out);
+      memset(expected, 42, sizeof expected);
+      NumericView v = {.span.data = raw + 3, .width = width, .length = n}, w = v;
+      w.span.data = out + 3;
+      for (unsigned i = 0; i < n * width; i++) {
+        raw[3 + i] = (i * 19 + i / 9) % 256;
+      }
+      for (unsigned i = 0; i < n; i++) {
+        memcpy(expected + 3 + i * width, raw + 3 + (n - 1 - i) * width, width);
+      }
+      view_reverse(&v, &w);
+      assert(!memcmp(out, expected, sizeof out));
+      view_reverse(&v, &v);
+      assert(!memcmp(raw, expected, sizeof raw));
+    }
+  }
+}
+
+int main(void) {
+  searches();
+  reversal();
+  puts("numeric views ok");
+}

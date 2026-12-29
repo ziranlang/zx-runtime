@@ -259,11 +259,150 @@ static size_t array_position(const ZxValue *args, size_t n, size_t index,
   return (size_t)(at < 0 ? fmax(at + (double)length, 0) : fmin(at, (double)length));
 }
 
+#if defined(ZX_LINUX_TEXT_SSE2) || defined(ZX_TEXT_NEON)
+/* Compare the repeated little-endian representation. Keep a bit only at
+   complete matching element boundaries, including in reverse scans. */
+#ifdef ZX_LINUX_TEXT_SSE2
+static inline uint64_t view_matches(uint64_t mask, unsigned width) {
+  if (width == 1) {
+    return mask;
+  }
+  mask &= mask >> 1;
+  if (width == 2) {
+    return mask & UINT64_C(0x5555555555555555);
+  }
+  return mask & (mask >> 2) & UINT64_C(0x1111111111111111);
+}
+
+__attribute__((target("avx512bw"))) static size_t
+view_scan512(const unsigned char *data, size_t n, uint32_t pattern, unsigned width,
+             int reverse) {
+  __m512i key = _mm512_set1_epi32(pattern);
+  for (size_t i = 0; n - i >= 64; i += 64) {
+    size_t base = reverse ? n - i - 64 : i;
+    uint64_t mask;
+    __asm__("vpcmpeqb %1, %2, %%k1\n\tkmovq %%k1, %0"
+            : "=r"(mask)
+            : "m"(*(const unsigned char(*)[64])(data + base)), "v"(key)
+            : "k1");
+    mask = view_matches(mask, width);
+    if (mask) {
+      return base + (reverse ? 63 - __builtin_clzll(mask) : __builtin_ctzll(mask));
+    }
+  }
+  return SIZE_MAX;
+}
+
+__attribute__((target("avx2"))) static size_t view_scan256(const unsigned char *data,
+                                                           size_t n, uint32_t pattern,
+                                                           unsigned width,
+                                                           int reverse) {
+  __m256i key = _mm256_set1_epi32(pattern);
+  for (size_t i = 0; n - i >= 32; i += 32) {
+    size_t base = reverse ? n - i - 32 : i;
+    unsigned mask;
+    __asm__("vpcmpeqb %1, %2, %%ymm0\n\tvpmovmskb %%ymm0, %0"
+            : "=r"(mask)
+            : "m"(*(const unsigned char(*)[32])(data + base)), "x"(key)
+            : "ymm0");
+    mask = view_matches(mask, width);
+    if (mask) {
+      return base + (reverse ? 31 - __builtin_clz(mask) : __builtin_ctz(mask));
+    }
+  }
+  return SIZE_MAX;
+}
+#else
+static size_t view_scan128(const unsigned char *data, size_t n, uint32_t pattern,
+                           unsigned width, int reverse) {
+  typedef uint32_t Words __attribute__((vector_size(16)));
+  Words key = {pattern, pattern, pattern, pattern};
+  for (size_t i = 0; n - i >= 16; i += 16) {
+    size_t base = reverse ? n - i - 16 : i;
+    const unsigned char *block = data + base;
+    uint64_t mask;
+#ifdef __aarch64__
+    __asm__("ldr q0, [%1]\n\tcmeq v0.16b, v0.16b, %2.16b\n\t"
+            "shrn v0.8b, v0.8h, #4\n\tfmov %0, d0"
+            : "=r"(mask)
+            : "r"(block), "w"(key), "m"(*(const unsigned char(*)[16])block)
+            : "v0");
+#else
+    __asm__("vld1.8 {d0,d1}, [%1]\n\tvceq.i8 q0, q0, %q2\n\t"
+            "vshrn.i16 d0, q0, #4\n\tvmov %Q0, %R0, d0"
+            : "=r"(mask)
+            : "r"(block), "w"(key), "m"(*(const unsigned char(*)[16])block)
+            : "q0");
+#endif
+    /* Each matching byte occupies four bits after narrowing. */
+    if (width > 1) {
+      mask &= mask >> 4;
+      mask &= UINT64_C(0x0f0f0f0f0f0f0f0f);
+    }
+    if (width == 4) {
+      mask &= mask >> 8;
+      mask &= UINT64_C(0x000f000f000f000f);
+    }
+    if (mask) {
+      return base + (reverse ? 63 - __builtin_clzll(mask) : __builtin_ctzll(mask)) / 4;
+    }
+  }
+  return SIZE_MAX;
+}
+#endif
+#endif
+
 /* The position of the Number WANTED in a view, or -1. NANS lets NaN equal itself. */
 static double view_search(NumericView *view, double wanted, double from, int step,
                           int nans) {
   const unsigned char *bytes = view_bytes(view);
   const ptrdiff_t length = (ptrdiff_t)view->length;
+  if (!(from >= 0 && from < length)) {
+    return -1;
+  }
+#if defined(ZX_LINUX_TEXT_SSE2) || defined(ZX_TEXT_NEON)
+  if (view->kind <= ZX_TA_U32 && view->span.data && length >= 16) {
+    unsigned width = view->width;
+    int sign =
+        view->kind == ZX_TA_I8 || view->kind == ZX_TA_I16 || view->kind == ZX_TA_I32;
+    int64_t limit = INT64_C(1) << (width * 8 - sign);
+    if (!(wanted >= (sign ? -limit : 0) && wanted < limit) || trunc(wanted) != wanted) {
+      return -1;
+    }
+    uint32_t key = (uint32_t)(int64_t)wanted;
+    if (width == 1) {
+      key = (uint8_t)key * 0x01010101u;
+    }
+    if (width == 2) {
+      key = (uint16_t)key * 0x00010001u;
+    }
+    int reverse = step < 0;
+    size_t begin = reverse ? 0 : (size_t)from;
+    size_t count = reverse ? (size_t)from + 1 : view->length - begin;
+    size_t n = count * width, block = 0, hit = SIZE_MAX;
+    const unsigned char *start = bytes + begin * width;
+#ifdef ZX_LINUX_TEXT_SSE2
+    if (n >= 64 && __builtin_cpu_supports("avx512bw")) {
+      block = 64;
+      hit = view_scan512(start, n, key, width, reverse);
+    } else if (n >= 32 && __builtin_cpu_supports("avx2")) {
+      block = 32;
+      hit = view_scan256(start, n, key, width, reverse);
+    }
+#else
+    if (n >= 16) {
+      block = 16;
+      hit = view_scan128(start, n, key, width, reverse);
+    }
+#endif
+    if (hit != SIZE_MAX) {
+      return begin + hit / width;
+    }
+    if (block) {
+      from += step * (double)((n - n % block) / width);
+    }
+  }
+#endif
   nans = nans && isnan(wanted);
 
 #define SEARCH(type, unordered)                                                        \
@@ -1334,8 +1473,61 @@ static ZxValue view_replaced(ZxRuntime *r, NumericView *view, ZxValue item, doub
   return copy;
 }
 
+#if defined(ZX_LINUX_TEXT_SSE2) || defined(ZX_TEXT_NEON)
+/* Load both ends before either store. Reorder whole elements so NaN payloads
+   and signed zero survive both in-place and out-of-place reversal. */
+#ifdef ZX_LINUX_TEXT_SSE2
+__attribute__((target("ssse3")))
+#endif
+static size_t
+view_reverse_blocks(const unsigned char *src, unsigned char *dst, size_t n,
+                    unsigned width) {
+  typedef unsigned char Bytes __attribute__((vector_size(16)));
+  Bytes shuffle = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+  shuffle ^= (unsigned char)(16 - width);
+  size_t i = 0;
+  for (; n - i * 2 >= 32; i += 16) {
+    size_t j = n - i - 16;
+#ifdef ZX_LINUX_TEXT_SSE2
+    __asm__("movdqu %2, %%xmm0\n\tmovdqu %3, %%xmm1\n\t"
+            "pshufb %4, %%xmm0\n\tpshufb %4, %%xmm1\n\t"
+            "movdqu %%xmm1, %0\n\tmovdqu %%xmm0, %1"
+            : "=m"(*(unsigned char(*)[16])(dst + i)),
+              "=m"(*(unsigned char(*)[16])(dst + j))
+            : "m"(*(const unsigned char(*)[16])(src + i)),
+              "m"(*(const unsigned char(*)[16])(src + j)), "x"(shuffle)
+            : "xmm0", "xmm1");
+#elif defined(__aarch64__)
+    __asm__ volatile("ldr q0, [%0]\n\tldr q1, [%1]\n\t"
+                     "tbl v0.16b, {v0.16b}, %4.16b\n\ttbl v1.16b, {v1.16b}, %4.16b\n\t"
+                     "str q1, [%2]\n\tstr q0, [%3]" ::"r"(src + i),
+                     "r"(src + j), "r"(dst + i), "r"(dst + j), "w"(shuffle)
+                     : "v0", "v1", "memory");
+#else
+    __asm__ volatile("vld1.8 {d0,d1}, [%0]\n\tvld1.8 {d2,d3}, [%1]\n\t"
+                     "vtbl.8 d4, {d0,d1}, %e4\n\tvtbl.8 d5, {d0,d1}, %f4\n\t"
+                     "vtbl.8 d0, {d2,d3}, %e4\n\tvtbl.8 d1, {d2,d3}, %f4\n\t"
+                     "vst1.8 {d0,d1}, [%2]\n\tvst1.8 {d4,d5}, [%3]" ::"r"(src + i),
+                     "r"(src + j), "r"(dst + i), "r"(dst + j), "w"(shuffle)
+                     : "q0", "q1", "q2", "memory");
+#endif
+  }
+  return i / width;
+}
+#endif
+
 static void view_reverse(NumericView *view, NumericView *target) {
-  for (size_t i = 0; i < (view->length + 1) / 2; i++) {
+  size_t i = 0;
+#if defined(ZX_LINUX_TEXT_SSE2) || defined(ZX_TEXT_NEON)
+  if (view->span.data && target->span.data && view->length * view->width >= 32
+#ifdef ZX_LINUX_TEXT_SSE2
+      && __builtin_cpu_supports("ssse3")
+#endif
+  )
+    i = view_reverse_blocks(view->span.data, target->span.data,
+                            view->length * view->width, view->width);
+#endif
+  for (; i < (view->length + 1) / 2; i++) {
     unsigned char saved[8];
     size_t low = i * view->width, high = (view->length - i - 1) * view->width;
     memcpy(saved, view_bytes(view) + low, view->width);
