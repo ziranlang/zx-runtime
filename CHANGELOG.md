@@ -1,7 +1,7 @@
 # Changelog
 
 ## [Unreleased]
-- Provider discovery can read verified images without decoding unrelated function bodies.
+- Provider discovery can read verified images without decoding unrelated functions or module initializers.
 - Linux batches unsigned arithmetic, sums periodic branches directly and preserves floating-point addition order.
 - Hosts can forbid synchronous atomic waits per agent, including immediate waits. Isolated heaps support timed waits.
 - Hosts can distinguish fixed private buffers from shared or resizable storage even after detachment.

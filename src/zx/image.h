@@ -42,6 +42,12 @@ void zx_load_static(struct ZxRuntime *, const unsigned char *, size_t);
 void zx_load_resident(struct ZxRuntime *, const unsigned char *, size_t,
                       const ZxImageBindings *);
 
+/* Discovery only, for a fully validated image with a function index. Read
+   checked metadata and defer every body, including module initializers. Call
+   zx_ready_function for each indexed function before inspecting its code.
+   Keep the immutable bytes alive. Do not use this mode for library probes. */
+void zx_load_indexed_providers(struct ZxRuntime *, const unsigned char *, size_t);
+
 /* For provider discovery on a previously verified resident image. Decode
    initializers and every body with a host binding or builtin, including cold
    paths. Other bodies retain normal first-call checks. Keep BYTES alive. */

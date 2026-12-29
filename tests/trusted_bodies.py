@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as directory:
         if run(image, '--resident').returncode != 0:
             continue  # Rejected by the header pass already.
         bodies += 1
-        for mode in ('--resident-decode', '--resident-trusted-decode', '--borrowed'):
+        for mode in ('--resident-decode', '--resident-trusted-decode', '--indexed-decode', '--borrowed'):
             result = run(image, mode)
             if result.returncode != 1 or 'ZX01 ' not in result.stderr:
                 sys.exit(f"{case['case']} {mode}: exit {result.returncode}, "

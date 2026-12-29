@@ -58,6 +58,14 @@ int main(int argc, char **argv) {
     free(layout.function_offsets);
     free(layout.resource_payloads);
     zx_dispose(&owned);
+  } else if (argc == 3 && !strcmp(argv[2], "--indexed-decode")) {
+    zx_load_indexed_providers(&runtime, bytes, size);
+    for (uint32_t i = 0; i < runtime.program.function_count; i++) {
+      ZxFunction *fn = &runtime.program.functions[i];
+      assert(fn->body && !fn->length && !fn->code);
+      zx_ready_function(&runtime, i);
+      assert(!fn->body && fn->code);
+    }
   } else if (argc == 3 && !strcmp(argv[2], "--borrowed")) {
     char message[512];
     if (!zx_protected_load_borrowed(&runtime, bytes, size, message, sizeof message)) {

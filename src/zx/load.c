@@ -118,6 +118,10 @@ void zx_load_static(ZxRuntime *r, const unsigned char *bytes, size_t size) {
   load_resident(r, bytes, size, NULL, 0, DECODE_ALL01);
 }
 
+void zx_load_indexed_providers(ZxRuntime *r, const unsigned char *bytes, size_t size) {
+  load_resident(r, bytes, size, NULL, 0, DECODE_INDEXED01);
+}
+
 void zx_load_providers(ZxRuntime *r, const unsigned char *bytes, size_t size) {
   load_resident(r, bytes, size, NULL, 0, DECODE_PROVIDERS01);
 }

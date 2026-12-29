@@ -1989,7 +1989,7 @@ static int scan_bindings01(Reader scan, ZxRuntime *r, const ZxImageBindings *bin
   return 0;
 }
 
-enum { DECODE_ALL01, DECODE_INITIALIZERS01, DECODE_PROVIDERS01 };
+enum { DECODE_ALL01, DECODE_INITIALIZERS01, DECODE_PROVIDERS01, DECODE_INDEXED01 };
 
 static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
                    const ZxImageBindings *bindings, int lazy) {
@@ -2228,10 +2228,12 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
       require01(in, !f->captures && !s.arity && !s.result && !s.pack && !s.async,
                 "initializer must be () -> void");
     }
-    if (lazy && !initializer &&
-        (lazy != DECODE_PROVIDERS01 || !scan_bindings01(*in, r, NULL))) {
+    if (lazy == DECODE_INDEXED01 ||
+        (lazy && !initializer &&
+         (lazy != DECODE_PROVIDERS01 || !scan_bindings01(*in, r, NULL)))) {
       /* Decode on first call: jump straight to the next length-prefixed record.
-         Initializers stay eager — library probes read their code directly. */
+         Only indexed discovery can defer initializers. Library probes read
+         their code directly during an ordinary resident launch. */
       f->body = in->at;
       in->at = in->length;
       in->length = image_length;
