@@ -68,11 +68,40 @@ root_range(RootSearch *s, uintptr_t from, uintptr_t end) {
 }
 
 /* The value stack and the shadow stack of an execution that began at BASE. */
-static void root_execution(RootSearch *s, const ZxStackChunk *base,
-                           const ZxStackChunk *stack, uint32_t memory_stack,
-                           uint32_t memory_limit, uint32_t memory_bytes) {
+static void root_execution(RootSearch *s, const ZxRuntime *r, const ZxFrame *frame,
+                           const ZxStackChunk *base, const ZxStackChunk *stack,
+                           uint32_t memory_stack, uint32_t memory_limit,
+                           uint32_t memory_bytes) {
   for (const ZxStackChunk *chunk = stack ? base : NULL; chunk; chunk = chunk->next) {
-    root_range(s, (uintptr_t)chunk->values, (uintptr_t)(chunk->values + chunk->used));
+    uintptr_t start = (uintptr_t)chunk->values,
+              end = (uintptr_t)(chunk->values + chunk->used);
+    /* Callers lie below their callees in a chunk. Inspect only the ordinary
+       interpreter's register windows. Keep the full scan for everything else. */
+    for (const ZxFrame *f = frame; f; f = f->parent) {
+      uintptr_t at = (uintptr_t)f->registers;
+      if (!f->root_pc || at < start || at >= end ||
+          f->nregisters > (end - at) / sizeof(ZxValue)) {
+        continue;
+      }
+      const ZxFunction *fn = r->program.functions + f->closure.heap->function;
+      if (fn->registers != f->nregisters) {
+        continue;
+      }
+      uint64_t *live = zx_call_roots(fn, f->root_pc - 1);
+      if (!live) {
+        continue;
+      }
+      root_range(s, at + f->nregisters * sizeof(ZxValue), end);
+      for (uint32_t i = 0; i < f->nregisters; i++) {
+        if ((live[i / 64] >> (i % 64)) & 1) {
+          root_range(s, (uintptr_t)(f->registers + i),
+                     (uintptr_t)(f->registers + i + 1));
+        }
+      }
+      free(live);
+      end = at;
+    }
+    root_range(s, start, end);
     if (chunk == stack) {
       break;
     }
@@ -143,16 +172,16 @@ uint32_t zx_memory_roots(ZxMemory *m, uint32_t bounds, uint32_t to, uint32_t cap
 #endif
   root_range(&search, (uintptr_t)kept, (uintptr_t)(kept + 12));
   root_running(&search, running ? root_stack_end(running) : main_end);
-  root_execution(&search, r->stack_base, r->stack, m->stack, m->stack_limit,
-                 m->stack_bytes);
+  root_execution(&search, r, r->frame, r->stack_base, r->stack, m->stack,
+                 m->stack_limit, m->stack_bytes);
   /* A fiber that runs holds what waits below it. */
   for (const ZxFiber *f = running; f; f = f->outer) {
     root_range(&search, (uintptr_t)f->caller,
                f->outer ? root_stack_end(f->outer) : main_end);
   }
   for (const ZxFiber *f = r->fibers; f; f = f->next) {
-    root_execution(&search, f->base, f->stack, f->memory_stack, f->memory_limit,
-                   f->memory_bytes);
+    root_execution(&search, r, f->frame, f->base, f->stack, f->memory_stack,
+                   f->memory_limit, f->memory_bytes);
     const ZxFiber *active = running;
     while (active && active != f) {
       active = active->outer;

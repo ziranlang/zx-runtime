@@ -419,7 +419,8 @@ static int tidy_before(const Tidy *t, const ZxInstruction *code, uint64_t *now) 
     memset(now, 255, t->words * sizeof *now);
     return 1;
   }
-  if (read || !s.pure) {
+  /* The original interpreter still reads operands of unused pure results. */
+  if (read || !s.pure || !t->code) {
     for (uint32_t i = s.first; i < s.end; i++) {
       if (i != s.skip) {
         tidy_mark(t, now, code->args[i]);
@@ -516,6 +517,51 @@ static void tidy_live(Tidy *t, const ZxInstruction *code, ZxInstruction *remove,
     again = changed;
     last = !again && remove != NULL;
   }
+}
+
+/* A collector in linear memory also cares about addresses in numeric registers.
+ * Scope exits only release tagged references. Ask the ordinary liveness pass
+ * about the unmodified caller, including its current arguments. Do this only
+ * when collecting, without changing the caller or its cached instructions. */
+uint64_t *zx_call_roots(const ZxFunction *f, uint32_t pc) {
+  if (!f->code || !f->decoded || f->debug_scope || !f->registers || pc >= f->length ||
+      f->length > 65536 || (uint64_t)f->length * f->registers > 4000000 ||
+      (f->code[pc].op != ZX_OP_DIRECT && f->code[pc].op != ZX_OP_CALL)) {
+    return NULL;
+  }
+  Tidy t = {.f = f, .words = (f->registers + 63) / 64};
+  t.label = malloc(f->length * sizeof *t.label);
+  unsigned char *loops = calloc(f->length / 8 + 1, 1);
+  if (t.label && loops) {
+    memset(t.label, 255, f->length * sizeof *t.label);
+    t.label[pc] = 1;
+    uint32_t labels = 2;
+    for (uint32_t i = 0; i < f->length; ++i) {
+      const ZxInstruction *op = f->code + i;
+      if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
+        uint32_t dest = op->args[op->op == ZX_OP_BRANCH];
+        if (dest >= f->length) {
+          goto done;
+        }
+        if (t.label[dest] == TIDY_NONE) {
+          t.label[dest] = labels++;
+        }
+        if (dest <= i) {
+          loops[dest / 8] |= 1u << (dest % 8);
+        }
+      }
+    }
+    t.live = calloc((size_t)labels * t.words, sizeof *t.live);
+    if (t.live) {
+      t.now = t.live;
+      tidy_live(&t, f->code, NULL, loops, 1);
+      memcpy(t.live, t.live + t.words, t.words * sizeof *t.live);
+    }
+  }
+done:
+  free(loops);
+  free(t.label);
+  return t.live;
 }
 
 /* A result that is only copied goes straight to the register of the copy. */

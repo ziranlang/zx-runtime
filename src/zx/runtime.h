@@ -418,6 +418,7 @@ struct ZxFrame {
   /* Set while a native runs directly on this frame: the frame is the
      caller the native sees, not a nested call level. */
   unsigned native;
+  uint32_t root_pc; /* One past the interpreted call while its callee runs. */
 #ifdef ZX_RESUMABLE
   /* Where the call goes on after the function that it waits for: at an instruction, or
      at a step of PLAN. The C function that runs the call may be gone by then. */
@@ -975,6 +976,7 @@ ZxValue zx_return(ZxRuntime *, ZxFrame *, ZxValue);
 /* Install debug-visible local scopes. */
 static inline void zx_debug_enter(ZxRuntime *r, ZxFrame *frame, ZxFunction *f) {
   (void)r;
+  frame->root_pc = 0;
   frame->debug_scope = f->debug_scope;
   frame->debug_count = f->debug_scope_len;
 }
@@ -1022,6 +1024,7 @@ static inline ZxValue zx_debug_return(ZxRuntime *r, ZxFrame *frame,
 }
 
 ZxValue *zx_register(ZxFrame *, uint32_t);
+uint64_t *zx_call_roots(const ZxFunction *, uint32_t pc);
 void zx_clear_registers(ZxFrame *, uint32_t first, uint32_t count);
 ZxValue *zx_local(ZxFrame *, uint32_t);
 ZxValue *zx_capture(ZxFrame *, uint32_t);

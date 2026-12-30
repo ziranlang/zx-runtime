@@ -68,6 +68,7 @@ static __attribute__((noinline)) void word_link(ZxRuntime *r, uint64_t *regs,
     now->frame.stack = r->stack;
     now->frame.stack_used = (size_t)((ZxValue *)(void *)now - r->stack->values);
     now->frame.native = 0;
+    now->frame.root_pc = 0;
   }
   r->frame = &top->frame;
   r->stack->used = (size_t)(end - r->stack->values);

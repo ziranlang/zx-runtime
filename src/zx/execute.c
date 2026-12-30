@@ -3195,7 +3195,12 @@ static ZxValue interpret_from(ZxRuntime *r, ZxFrame *active, uint32_t pc, int re
 #define ZX_INSTRUCTION(name, number, operands, ...)                                    \
   ZX_HANDLER(handler_##name, number)                                                   \
   ZX_ONLY_OPERATION(number);                                                           \
-  __VA_ARGS__ ZX_END_HANDLER;
+  if ((number) == ZX_OP_DIRECT || (number) == ZX_OP_CALL)                              \
+    frame.root_pc = pc + 1;                                                            \
+  __VA_ARGS__                                                                          \
+  if ((number) == ZX_OP_DIRECT || (number) == ZX_OP_CALL)                              \
+    frame.root_pc = 0;                                                                 \
+  ZX_END_HANDLER;
 #include "instructions.def"
 #undef ZX_INSTRUCTION
 #ifdef ZX_RELATIVE_DISPATCH
