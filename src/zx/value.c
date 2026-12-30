@@ -5238,6 +5238,8 @@ void zx_dispose_function(ZxFunction *f) {
   zx_release_operands(f, 0, f->length);
   free(f->code);
   free(f->code_lines);
+  free(f->debug_info);
+  free(f->debug_scope);
   free(f->parameters);
   free(f->types);
   free(f->signature);

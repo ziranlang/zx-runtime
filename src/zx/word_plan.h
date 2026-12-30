@@ -167,7 +167,7 @@ struct ZxWords {
   uint32_t boxed;
   /* Raw registers, a multiple of two, and the values of both areas together. */
   uint32_t registers, units;
-  uint32_t function, arity, count;
+  uint32_t function, arity, count, loop_count;
   uint8_t result;
   /* Machine code, if the host allows it: for calls from such code, and behind the part
      that prepares the frame. */
@@ -177,7 +177,7 @@ struct ZxWords {
   uint32_t *lines; /* The source line of each step. */
   ZxWordBox *boxes;
   ZxWordLoop *loops;
-  uint32_t loop_count;
+  /* The steps also hold 64-bit literals and are followed by ZxWordLoop. */
   ZxWordStep steps[];
 };
 
