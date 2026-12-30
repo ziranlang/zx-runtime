@@ -250,6 +250,8 @@ struct ZxHeap {
   int16_t builtin;
 
   union {
+    /* Builtins have no compiled function index. */
+    uint32_t pending_statics;
     uint32_t function;
     /* Immutable strings reuse the function slot for indexed property lookup. */
     uint32_t property_hash;

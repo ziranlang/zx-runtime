@@ -98,15 +98,6 @@ static int constructor_kind(int id) {
   return 0;
 }
 
-/* Gives a constructor's FIELDS the prototype. While that is being made it can already
- * need the fields, and gets its place when it is there. */
-static void constructor_parent(ZxRuntime *r, ZxValue fields, int kind) {
-  ZxImageParent *parent = image_parent(r, kind);
-  if (parent && (parent_slot(r, kind)->type != ZX_VOID || !parent->making)) {
-    builtin_field(r, fields, "prototype", intrinsic_prototype(r, kind), 0);
-  }
-}
-
 static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
   ZxHeap *h = fn.heap;
   if (h->builtin == ZX_HEAP_NATIVE && h->function_properties) {
@@ -114,9 +105,11 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
   }
   int species = h->builtin == ZX_BUILTIN_ARRAY || h->builtin == ZX_BUILTIN_MAP ||
                 h->builtin == ZX_BUILTIN_SET;
-  if (!h->data &&
-      (create || species || h->builtin == ZX_BUILTIN_STRING ||
-       h->builtin == ZX_BUILTIN_OBJECT || h->builtin == ZX_BUILTIN_NUMBER)) {
+  if (h->data && (h->builtin < 0 || !h->pending_statics)) {
+    return (ZxValue){ZX_OBJECT, .heap = h->data};
+  }
+  int kind = constructor_kind(h->builtin);
+  if (!h->data && (create || kind)) {
     ZxValue fields = zx_object(r, NULL, NULL, 0);
     /* Materialize the lazy signature once, in property creation order.
      * From here on the record is authoritative, including after deletion. */
@@ -137,7 +130,22 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
         builtin_field(r, fields, "prototype", proto, PROP_WRITE);
       }
     }
-    constructor_parent(r, fields, constructor_kind(h->builtin));
+    if (kind) {
+      h->pending_statics = 1;
+    }
+  }
+  if (kind && h->pending_statics) {
+    /* The image installs its own fields first, even when its initializer
+     * was entered before the first access to this function. */
+    ZxImageParent *parent = image_parent(r, kind);
+    ZxValue fields = {ZX_OBJECT, .heap = h->data};
+    if (parent && parent->making) {
+      return fields;
+    }
+    if (parent) {
+      parent_make(r, kind);
+    }
+    h->pending_statics = 0;
     if (species && ZX_EXISTS(ZX_PART_SYMBOL)) {
       define_species(r, fields);
     }
@@ -559,7 +567,7 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
       }
     }
   }
-  if (named(key, "prototype") || named(key, "name") || named(key, "length")) {
+  if (named(key, "name") || named(key, "length")) {
     int id = fn.heap->builtin, kind = constructor_kind(id);
     if (kind && named(key, "length")) {
       return zx_number(id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_WEAK_SET ? 0
@@ -568,8 +576,7 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
                                                                          : 1);
     }
     if (kind) {
-      return named(key, "name") ? zx_utf8(r, parent_name(kind))
-                                : intrinsic_prototype(r, kind);
+      return zx_utf8(r, parent_name(kind));
     }
   }
   if (native_function_is(r, fn, bound_sequence_call)) {
