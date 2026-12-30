@@ -480,8 +480,14 @@ static int freeze(ZxRuntime *r, ZxValue obj) {
 
 enum { STATE_KEY, STATE_NAME, STATE_VALUE, STATE_LENGTH };
 
+static ZxValue *exotic_hidden(ZxValue);
+
 /* The [key, name, value] of STATE_SET, or NULL. */
 static ZxValue *object_state(ZxValue value) {
+  const ZxValue *hidden = exotic_hidden(value);
+  if (hidden) {
+    return hidden->type == ZX_ARRAY ? hidden->heap->items : NULL;
+  }
   const ObjectIndex *info = value.type == ZX_OBJECT ? value.heap->data : NULL;
   return info && info->state.type == ZX_ARRAY ? info->state.heap->items : NULL;
 }
@@ -521,14 +527,15 @@ static ZxValue state_set(ZxRuntime *r, const ZxValue *args, size_t n) {
     r->roots = roots.parent;
     return made;
   }
-  if (n != STATE_LENGTH + 1 || args[0].type != ZX_OBJECT || args[1].type != ZX_OBJECT ||
-      args[2].type != ZX_STRING) {
+  ZxValue *hidden = n ? exotic_hidden(args[0]) : NULL;
+  if (n != STATE_LENGTH + 1 || (args[0].type != ZX_OBJECT && !hidden) ||
+      args[1].type != ZX_OBJECT || args[2].type != ZX_STRING) {
     zx_error("a hidden state requires an ordinary object, a key object and a name");
   }
   ZxValue *state = object_state(args[0]);
   if (!state) {
     ZxValue fresh = zx_array(r, args + 1, STATE_LENGTH);
-    object_info(r, args[0])->state = fresh;
+    *(hidden ? hidden : &object_info(r, args[0])->state) = fresh;
   } else if (state[STATE_KEY].heap != args[1].heap) {
     property_error(r, "the object already has a state of another module");
   } else {

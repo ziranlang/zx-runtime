@@ -4,7 +4,7 @@
  * whether the object can be called or constructed; the methods own every
  * other rule of the object. */
 typedef struct {
-  ZxValue methods, state;
+  ZxValue methods, state, hidden; /* HIDDEN is the [key, name, value] of STATE_SET. */
   int kind, revoked;
 } ExoticData;
 
@@ -14,6 +14,7 @@ static void exotic_trace(void *data, void (*mark)(ZxValue)) {
   ExoticData *exotic = data;
   mark(exotic->methods);
   mark(exotic->state);
+  mark(exotic->hidden);
 }
 
 static const ZxClass exotic_class = {"Exotic", free, exotic_trace};
@@ -104,6 +105,7 @@ static ZxValue exotic_new(ZxRuntime *r, const ZxValue *args, size_t n) {
   ExoticData *exotic = allocate(sizeof *exotic);
   exotic->methods = args[0];
   exotic->state = args[1];
+  exotic->hidden = zx_void();
   exotic->kind = (int)args[2].number;
   exotic->revoked = 0;
   ZX_MAKES(ZX_PART_EXOTIC);
@@ -116,6 +118,11 @@ static ZxValue exotic_new(ZxRuntime *r, const ZxValue *args, size_t n) {
     object.heap->function_properties = object.heap->items;
   }
   return object;
+}
+
+static ZxValue *exotic_hidden(ZxValue value) {
+  ExoticData *exotic = value.type == ZX_USERDATA ? exotic_data(value) : NULL;
+  return exotic ? &exotic->hidden : NULL;
 }
 
 static ZxValue exotic_state(ZxValue value) {
