@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- The realm of a proxy that constructs is the realm of its target, and a revoked one throws.
 - Built-in constructors own their `prototype`, which cannot be deleted. `new AggregateError` reads the message before the errors. The Base64 and hexadecimal methods check the buffer again after they have read their options.
 - `import()` finds the module that the program starts with and gives the same object as `import * as name`. A loop reads an iterator's `next` once. A text of more than 536,870,888 characters is a RangeError instead of taking all memory.
 - Delegating objects can have the hidden state and class name that ordinary objects can have. `Function` converts its arguments to text before it refuses unknown source.

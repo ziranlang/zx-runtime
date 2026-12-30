@@ -602,11 +602,16 @@ static ZxValue object_member(ZxRuntime *r, ZxValue obj, ZxValue key) {
 #include "exotic.h"
 
 /* GetFunctionRealm follows bound targets only when the prototype is not an
- * object. A delegating object belongs to the current realm. */
+ * object. The state of a delegating constructor starts with its target. */
 static ZxValue constructor_realm_target(ZxRuntime *r, ZxValue constructor) {
   for (;;) {
+    ExoticData *exotic = exotic_data(constructor);
     if (native_function_is(r, constructor, call_bound_function)) {
       constructor = constructor.heap->items[0];
+    } else if (exotic && exotic->revoked) {
+      property_error(r, "cannot perform an operation on a revoked object");
+    } else if (exotic && exotic->state.type == ZX_ARRAY && exotic->state.heap->length) {
+      constructor = exotic->state.heap->items[0];
     } else {
       return constructor;
     }
