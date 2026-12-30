@@ -3678,12 +3678,6 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     ZX_ONLY_BUILTIN(ZX_BUILTIN_BOOLEAN);
     return zx_boolean(n && zx_truth(args[0]));
   }
-  if (id == ZX_BUILTIN_GLOBAL_NAN || id == ZX_BUILTIN_GLOBAL_FINITE) {
-    ZX_ONLY_IF(ZX_USES_BUILTIN(ZX_BUILTIN_GLOBAL_NAN) ||
-               ZX_USES_BUILTIN(ZX_BUILTIN_GLOBAL_FINITE));
-    double x = n ? property_number(r, args[0]) : NAN;
-    return zx_boolean(id == ZX_BUILTIN_GLOBAL_NAN ? isnan(x) : isfinite(x));
-  }
   if (id == ZX_BUILTIN_FUNCTION_WRAP) {
     ZX_ONLY_BUILTIN(ZX_BUILTIN_FUNCTION_WRAP);
     if (n != 4 || args[0].type != ZX_FUNCTION ||

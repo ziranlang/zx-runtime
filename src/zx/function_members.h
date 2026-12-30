@@ -44,8 +44,6 @@ static const StaticMethod string_statics[] = {
     {"raw", ZX_BUILTIN_STRING_RAW}};
 
 static const StaticMethod global_functions[] = {
-    {"isNaN", ZX_BUILTIN_GLOBAL_NAN},
-    {"isFinite", ZX_BUILTIN_GLOBAL_FINITE},
     {"encodeURI", ZX_BUILTIN_ENCODE_URI},
     {"encodeURIComponent", ZX_BUILTIN_ENCODE_COMPONENT},
     {"decodeURI", ZX_BUILTIN_DECODE_URI},
