@@ -226,6 +226,8 @@ static void put_field(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
   v.heap->items[index] = value;
 }
 
+static ZxValue function_member(ZxRuntime *, ZxValue, ZxValue);
+
 static int record_write(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue value,
                         ZxValue receiver) {
   for (ZxValue v = target; proxy_object(v);) {
@@ -251,6 +253,10 @@ static int record_write(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue value
         v.type == ZX_ARRAY &&
         (array_key(key, &index) ? array_own_index(r, v, index) : named(key, "length"));
     if (!indexed && !own_field(r, fields, key)) {
+      if (v.type == ZX_FUNCTION && v.heap->builtin >= 0 && named(key, "prototype") &&
+          function_member(r, v, key).type != ZX_VOID) {
+        return 0; /* The prototype of a built-in constructor is read-only. */
+      }
       v = v.type == ZX_OBJECT  ? record_parent(r, v, key)
           : v.type == ZX_ARRAY ? array_parent(r, v, key)
                                : value_parent(r, v, key);
