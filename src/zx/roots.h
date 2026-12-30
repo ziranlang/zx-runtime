@@ -12,14 +12,6 @@
 #include "memory.h"
 #include <stddef.h>
 
-#if defined(ZX_RESUMABLE) || defined(ZX_PORTABLE) || defined(_WIN32) ||                \
-    defined(__wasm__) ||                                                               \
-    !(defined(__x86_64__) || defined(__aarch64__) || defined(__arm__) ||               \
-      defined(__i386__))
-/* This host does not tell where the stacks of its compiled code are. */
-#define ZX_ROOTS_UNKNOWN
-#endif
-
 #ifndef ZX_ROOTS_UNKNOWN
 typedef struct {
   const ZxMemory *memory;
@@ -175,14 +167,6 @@ uint32_t zx_memory_roots(ZxMemory *m, uint32_t bounds, uint32_t to, uint32_t cap
     }
   }
   return search.count;
-}
-#else
-uint32_t zx_memory_roots(ZxMemory *m, uint32_t bounds, uint32_t to, uint32_t capacity) {
-  (void)m;
-  (void)bounds;
-  (void)to;
-  (void)capacity;
-  return UINT32_MAX;
 }
 #endif
 #endif
