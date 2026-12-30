@@ -299,15 +299,18 @@ static ZxValue described(ZxRuntime *r, ZxValue error) {
 
 ZxValue zx_error_words(ZxRuntime *r, ZxValue error) {
   ZxValue words = described(r, error);
-  return words.type == ZX_STRING ? words : error;
+  if (words.type == ZX_STRING) {
+    return words;
+  }
+  if (error.type == ZX_NUMBER ||
+      (error.type == ZX_OBJECT && ZX_ERROR_CONSTRUCTOR(error.heap->builtin))) {
+    return zx_text(r, error);
+  }
+  return error;
 }
 
 static void report_uncaught(ZxRuntime *r, ZxValue error, const ZxTrace *trace) {
   error = zx_error_words(r, error);
-  if (error.type == ZX_NUMBER ||
-      (error.type == ZX_OBJECT && ZX_ERROR_CONSTRUCTOR(error.heap->builtin))) {
-    error = zx_text(r, error);
-  }
   if (error.type == ZX_STRING) {
     char *text = zx_to_utf8(r, error);
     report(text, 0, trace);
