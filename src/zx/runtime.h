@@ -497,9 +497,11 @@ enum {
    delete, in this order. */
 enum { ZX_TABLE_OPERATIONS = 5 };
 
-/* A host may supply its enumerable string keys directly. This request is
- * private to host_method and has no slot in an image's operation table. */
-enum { ZX_HOST_ENUMERABLE_KEYS = -1 };
+/* Requests private to host_method, outside an image's operation table. */
+enum {
+  ZX_HOST_ENUMERABLE_KEYS = -1, /* Supply enumerable string keys directly. */
+  ZX_HOST_CHECK_ATTACHMENT = -2 /* Throw if the host forbids attaching state. */
+};
 
 /* The searches in a text, in the order of the core operations. */
 enum {

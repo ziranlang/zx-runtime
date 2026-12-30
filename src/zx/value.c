@@ -3463,15 +3463,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     if (n != 1) {
       zx_error("private initialization requires a receiver");
     }
-    if (args[0].type == ZX_USERDATA) {
-      const char *name = args[0].heap->userdata_class->name;
-      if (name && (!strcmp(name, "Window") || !strcmp(name, "Location"))) {
-        ZxValue keys[] = {zx_utf8(r, "name"), zx_utf8(r, "message")};
-        ZxValue values[] = {zx_utf8(r, "TypeError"),
-                            zx_utf8(r, "host object cannot hold private elements")};
-        zx_throw(r, zx_object(r, keys, values, 2));
-      }
-    }
+    ZxValue ignored;
+    host_answers(r, ZX_HOST_CHECK_ATTACHMENT, args, n, &ignored);
     return zx_void();
   }
   if (id == ZX_BUILTIN_GET_PROTOTYPE_OF) {
