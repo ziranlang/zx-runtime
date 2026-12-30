@@ -91,7 +91,7 @@ static ZxValue module_binding(ZxRuntime *r, ZxValue fn, const ZxValue *args, siz
                     (uint32_t)fn.heap->items[1].number);
 }
 
-static ZxValue module_namespace(ZxRuntime *r, uint32_t index) {
+static ZxValue *module_cache(ZxRuntime *r, uint32_t index) {
   ZxValue *cache = &realm_active(r).heap->items[REALM_MODULES];
   if (cache->type == ZX_VOID) {
     *cache = heap(r, ZX_ARRAY, r->program.module_count);
@@ -99,18 +99,31 @@ static ZxValue module_namespace(ZxRuntime *r, uint32_t index) {
   while (index >= cache->heap->length) { /* A host added modules. */
     zx_array_push(r, *cache, zx_void());
   }
-  ZxValue *slot = &cache->heap->items[index];
+  return &cache->heap->items[index];
+}
+
+static ZxValue module_namespace(ZxRuntime *r, uint32_t index) {
+  ZxValue *slot = module_cache(r, index);
   if (slot->type != ZX_VOID) {
     return *slot;
   }
   ZxModule *module = &r->program.modules[index];
+  ZxValue *strings = r->program.strings;
+  for (uint32_t i = 0; i < module->export_count; i++) {
+    ZxExport item = module->exports[i];
+    ZxValue maker = *zx_global(r, index, item.slot);
+    if (named(strings[item.name], "[[object]]") && maker.type == ZX_FUNCTION) {
+      ZxValue made = zx_call(r, maker, NULL, 0);
+      return *module_cache(r, index) = made;
+    }
+  }
   ZxValue value = *slot = zx_object(r, NULL, NULL, 0);
   value.heap->builtin = ZX_NULL_PROTOTYPE;
-  ZxValue *strings = r->program.strings;
   /* The image supplies the enumeration order and the live slot for each name. */
   for (uint32_t i = 0; i < module->export_count; i++) {
     ZxExport item = module->exports[i];
-    if (named(strings[item.name], "[[evaluate]]")) {
+    if (named(strings[item.name], "[[evaluate]]") ||
+        named(strings[item.name], "[[object]]")) {
       continue;
     }
     ZxValue binding[] = {zx_number(index), zx_number(item.slot)};
