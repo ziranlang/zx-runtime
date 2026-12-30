@@ -1163,6 +1163,10 @@ static ZxValue empty_function(ZxRuntime *r, ZxValue fn, const ZxValue *args, siz
 
 static ZxValue standalone_function(ZxRuntime *r, ZxValue fn, const ZxValue *args,
                                    size_t n) {
+  /* The texts are made first: an object can throw its own error here. */
+  for (size_t i = 0; i < n; i++) {
+    zx_text(r, args[i]);
+  }
   if (n > 1 || (n && !named(args[0], ""))) {
     property_error(r, "Function source must be known at compile time");
   }
