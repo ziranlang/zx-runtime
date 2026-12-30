@@ -483,11 +483,17 @@ static inline ZxValue zx_typed_memory(ZxRuntime *r, unsigned op, ZxValue x, ZxVa
     if (count) {
       zx_memory_check(m, address, (uint64_t)count * 2);
     }
+    const unsigned char *stored = count ? m->base + address : NULL;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    /* Pictures come this way. Their bytes are already the units. */
+    if (!(address & 1)) {
+      return zx_string(r, (const uint16_t *)stored, count);
+    }
+#endif
     uint16_t *units = malloc(count ? count * sizeof *units : sizeof *units);
     if (!units) {
       zx_error("out of memory");
     }
-    const unsigned char *stored = count ? m->base + address : NULL;
     for (uint32_t i = 0; i < count; i++) {
       units[i] = (uint16_t)(stored[2 * i] | stored[2 * i + 1] << 8);
     }

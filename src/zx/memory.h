@@ -382,7 +382,14 @@ static inline void zx_memory_mark(ZxMemory *m, void (*mark)(ZxValue)) {
     zx_error("out of memory");
   }
   m->ref_count = 0;
-  memset(m->ref_grains, 0, m->size / ZX_MEMORY_GRAIN);
+  /* Clear the flags of the old entries only. All flags together are 1/64 of the memory,
+     far more than the entries of a large program with few dynamic values. A flag
+     another entry left behind costs one scan of its grain. */
+  for (uint32_t i = 0; i < capacity; i++) {
+    if (old[i].address) {
+      m->ref_grains[old[i].address / ZX_MEMORY_GRAIN] = 0;
+    }
+  }
   for (uint32_t i = 0; i < capacity; i++) {
     uint32_t address = old[i].address;
     if (!address || zx_memory_word(m, address) != zx_memory_marker(address)) {
