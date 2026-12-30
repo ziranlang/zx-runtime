@@ -1033,6 +1033,8 @@ static void decode_op01(Decode01 *d, int last) {
     for (uint32_t i = 2; i < n; i++) {
       require01(in, a[i] < d->text, "invalid capture debug name");
     }
+    /* The second pass over a body with shared registers comes here again. */
+    free(d->fn->debug_info);
     d->fn->debug_info = alloc(n, sizeof *a);
     memcpy(d->fn->debug_info, a, (size_t)n * sizeof *a);
     d->fn->debug_info_count = n;
@@ -1051,6 +1053,8 @@ static void decode_op01(Decode01 *d, int last) {
     if (!d->fn->debug_scope) {
       d->fn->debug_scope = scope;
       d->fn->debug_scope_len = n;
+    } else {
+      free(scope);
     }
     break;
   }
@@ -1986,8 +1990,8 @@ static void check_operand01(Reader *in, const ZxProgram *p, const ZxInstruction 
    form of a function needs them to hold its values without tags. */
 static void keep_results01(const Decode01 *d) {
   ZxFunction *f = d->fn;
-  if (d->environment || f->captures || d->signature.pack ||
-      d->signature.async || !f->length) {
+  if (d->environment || f->captures || d->signature.pack || d->signature.async ||
+      !f->length) {
     return;
   }
   memcpy(f->code + f->length, d->result_types, f->length);

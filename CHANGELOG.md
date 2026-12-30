@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- Loading a function with Lua debug tables and shared registers no longer leaks a copy of the tables.
 - Zeroed C blocks of 1 MB and more take empty pages, freed blocks of 16 MB and more leave the process at once, and `malloc_trim` also returns the host's own free memory.
 - Collections clear only the flags of stored values instead of 1/64 of the C memory, which took milliseconds in programs with a large heap. Memory handed to a window or a file is copied once instead of twice.
 - Compiled C and Go functions open stack frames without a call into the runtime. Freeing and copying memory looks at 64 bytes instead of a page for each stored value. Zeroed allocations no longer clear memory that was never used. The memory operation `sha256` hashes whole blocks, with the SHA instructions of x86-64 processors that have them. `roots` finds addresses that running functions hold, on native Unix hosts.
