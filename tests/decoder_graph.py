@@ -1,4 +1,4 @@
-"""Check scalar call propagation and CFG scratch reuse on current wire bytes."""
+"""Check scalar bodies, their calls and CFG scratch reuse on current wire bytes."""
 import argparse
 from itertools import product
 import os

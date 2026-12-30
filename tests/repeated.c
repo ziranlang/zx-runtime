@@ -739,13 +739,15 @@ int main(void) {
   }
   assert(caught(&r, WORD_RECURSION, zx_number(ZX_CALL_DEPTH), none, 1, &result));
 
-  /* One entry is enough for a loop. Words wrap below zero and above 2^32. */
+  /* A loop counts for more than an entry. Words wrap below zero and above 2^32. */
   uint32_t expected = 0;
   for (uint32_t i = 0; i < 1000; i++) {
     expected = (expected - 2 + i) * 9;
   }
-  assert(call(&r, LOOP, zx_number(1000), none, 1).number == expected);
-  assert(r.steps->sites[LOOP].steps);
+  for (unsigned i = 0;
+       !r.steps || !(r.steps->sites[LOOP].steps || r.steps->sites[LOOP].words); ++i) {
+    assert(i < 8 && call(&r, LOOP, zx_number(1000), none, 1).number == expected);
+  }
   assert(call(&r, LOOP, zx_number(1000), none, 1).number == expected);
 
   uint32_t state = 0x87654321, total = 0;

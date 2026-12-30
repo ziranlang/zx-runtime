@@ -56,15 +56,12 @@ int main(int argc, char **argv) {
       }
       const ZxFunction *f = &r.program.functions[i];
       /* Forward chain to a dynamic body, a scalar cycle, a cycle with a
-       * dynamic escape, and alternating block counts with shared SSA. */
-      if (i <= 2048 || i == 2051 || i == 2052 || i == 2056 ||
-          (i >= r.program.function_count - 5 && i < r.program.function_count - 1)) {
-        assert(!f->types);
-      } else if (i == 2049 || i == 2050) {
-        assert((f->types != NULL) == !(mode & 1));
-      } else {
-        assert(f->types);
-      }
+       * dynamic escape, and alternating block counts with shared SSA. Only a
+       * dynamic value of its own costs a function its types, not a call. */
+      int dynamic =
+          i == 2048 || i == 2052 || i == 2056 ||
+          (i >= r.program.function_count - 5 && i < r.program.function_count - 1);
+      assert((f->types != NULL) == !dynamic);
       /* Stale text, a parallel-copy snapshot and scalar-only scratch. */
       uint32_t tail = r.program.function_count - i;
       if (tail == 4 || tail == 3 || tail == 1) {
@@ -105,7 +102,8 @@ int main(int argc, char **argv) {
       ZxValue result = zx_call(&r, zx_closure(&r, i, NULL, 0), NULL, 0);
       unsigned expected = i == 2056 ? 50 : 43;
       if (i >= 2058 + 108) {
-        static const unsigned answers[] = {27, 31, 37, 37, 31, 31, 37, 37, 31, 43, 43, 43, 43};
+        static const unsigned answers[] = {27, 31, 37, 37, 31, 31, 37,
+                                           37, 31, 43, 43, 43, 43};
         expected = answers[i - (2058 + 108)];
         uint32_t top = r.memory.stack;
         for (int repeat = 0; repeat < 16; repeat++) {
