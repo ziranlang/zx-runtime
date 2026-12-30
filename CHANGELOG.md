@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- `import()` finds the module that the program starts with.
 - Delegating objects can have the hidden state and class name that ordinary objects can have. `Function` converts its arguments to text before it refuses unknown source.
 - `toString` with another base gives the same digits on every processor, and the runtime can be compiled by `ziran cc`: it uses no `long double`, no arrays of variable length and no assembler there.
 - Loading a function with Lua debug tables and shared registers no longer leaks a copy of the tables.

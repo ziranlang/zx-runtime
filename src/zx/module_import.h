@@ -149,6 +149,30 @@ static ZxValue evaluate_import(ZxRuntime *r, ZxValue fn, const ZxValue *args,
   return module_namespace(r, index);
 }
 
+/* Whether PATH names the module ID. The ID of the entry has no extension. */
+static int module_named(ZxValue id, ZxValue path) {
+  if (equal(path, id)) {
+    return 1;
+  }
+  size_t length = id.heap->length, extra = path.heap->length - length;
+  if (path.heap->length <= length || extra < 3 || extra > 4 ||
+      memcmp(path.heap->text, id.heap->text, length * sizeof *id.heap->text)) {
+    return 0;
+  }
+  static const char *const endings[] = {".js", ".mjs", ".jsx"};
+  for (size_t i = 0; i < 3; i++) {
+    size_t at = 0;
+    while (at < extra && endings[i][at] &&
+           path.heap->text[length + at] == (unsigned char)endings[i][at]) {
+      at++;
+    }
+    if (at == extra && !endings[i][at]) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static ZxValue linked_module(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
   (void)fn;
   (void)n;
@@ -175,7 +199,7 @@ static ZxValue linked_module(ZxRuntime *r, ZxValue fn, const ZxValue *args, size
                      : p->strings[p->modules[(uint32_t)args[0].number].id];
   live[0] = module_path(r, base, specifier, args[0].type == ZX_STRING);
   for (uint32_t i = 0; i < p->module_count; i++) {
-    if (equal(live[0], p->strings[p->modules[i].id])) {
+    if (module_named(p->strings[p->modules[i].id], live[0])) {
       /* Getters run synchronously. The evaluation job shares the module's
        * cached completion with all subsequent imports. */
       ZxValue index = zx_number(i);
