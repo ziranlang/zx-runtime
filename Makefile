@@ -46,6 +46,9 @@ build/parents: tests/parents.c src/zx/context.c build/libzx.a
 build/memory-refs: tests/memory_refs.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
+build/memory-trim: tests/memory_trim.c src/zx/context.c build/libzx.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
+
 build/repeated: tests/repeated.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
@@ -61,13 +64,14 @@ build/vector-views: tests/vector_views.c src/zx/context.c build/libzx.a
 build/text-search: tests/text_search.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
-check: build/utf-pairs build/vector-views build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait build/memory-refs
+check: build/utf-pairs build/vector-views build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait build/memory-refs build/memory-trim
 	./build/utf-pairs
 	./build/vector-views
 	./build/text-search
 	./build/isolated-wait
 	./build/parents
 	./build/memory-refs
+	./build/memory-trim
 	./build/indices
 	./build/text-joins
 	./build/repeated
@@ -86,4 +90,4 @@ check: build/utf-pairs build/vector-views build/reader build/frontend build/conv
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/numeric_api.py
 
 clean:
-	rm -f build/utf-pairs build/vector-views build/libzx.a build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait build/memory-refs
+	rm -f build/utf-pairs build/vector-views build/libzx.a build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait build/memory-refs build/memory-trim

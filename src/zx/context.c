@@ -19,6 +19,9 @@
 #include <windows.h>
 #elif !defined(__EMSCRIPTEN__)
 #include <pthread.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <sys/mman.h>
 #ifdef __linux__
 #include <sys/auxv.h>
@@ -579,6 +582,30 @@ int zx_memory_commit(ZxMemory *m, uint32_t size) {
   return zx_memory_reserve(m) && span_commit(m->base, m->size, size);
 }
 
+/* Linux drops the pages at once and reads zeros there later. */
+int zx_memory_discard(ZxMemory *m, uint32_t address, uint32_t bytes) {
+#ifdef __linux__
+  unsigned char *block = m->base + address;
+  long page = sysconf(_SC_PAGESIZE);
+  if (page <= 0 || (page & (page - 1)) || bytes < 2 * (uint64_t)page) {
+    return 0;
+  }
+  size_t head = -(uintptr_t)block & (size_t)(page - 1);
+  size_t whole = (bytes - head) & ~(size_t)(page - 1);
+  if (madvise(block + head, whole, MADV_DONTNEED)) {
+    return 0;
+  }
+  memset(block, 0, head);
+  memset(block + head + whole, 0, bytes - head - whole);
+  return 1;
+#else
+  (void)m;
+  (void)address;
+  (void)bytes;
+  return 0;
+#endif
+}
+
 /* Keep both header words mapped. In a free block the high bits of the
    class word count discarded bytes ending at the last page boundary.
    Allocation resets this word, so a second trim only releases new pages. */
@@ -597,6 +624,10 @@ int zx_memory_trim(ZxMemory *m, uint32_t pad) {
   if (page < 32 || (page & (page - 1))) {
     return 0;
   }
+#ifdef __GLIBC__
+  /* Texts and pictures on their way to the host lived in its own heap. */
+  malloc_trim(pad);
+#endif
   int released = 0;
   for (uint32_t c = zx_memory_class(page); c < 32; c++) {
     uint32_t capacity = UINT32_C(1) << c;

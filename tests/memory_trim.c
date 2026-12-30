@@ -48,5 +48,24 @@ int main(void) {
   memset(m.base + hole, 4, n);
   zx_memory_free(&m, hole);
   assert(zx_memory_trim(&m, 0));
+  /* A zeroed table takes no pages, and a freed picture atlas leaves at once. */
+  zx_memory_free(&m, tail);
+  assert(zx_memory_zeroed(&m, n, 1) == tail);
+  for (unsigned i = 0; i < n; i += i < 64 || i > n - 64 ? 1 : 61) {
+    assert(!m.base[tail + i]);
+  }
+  memset(m.base + tail, 5, n);
+  unsigned used = resident(m.base, m.size);
+  zx_memory_free(&m, tail);
+  assert(zx_memory_zeroed(&m, n, 1) == tail);
+  assert(used - resident(m.base, m.size) >= n / page - 2);
+  assert(m.base[tail - 1] == zx_memory_word(&m, tail - 4) >> 24 && !m.base[tail] &&
+         !m.base[tail + n - 1]);
+  uint32_t atlas = zx_memory_alloc(&m, 2 * n);
+  memset(m.base + atlas, 6, 2 * n);
+  unsigned full = resident(m.base, m.size);
+  zx_memory_free(&m, atlas);
+  assert(full - resident(m.base, m.size) >= 2 * n / page - 2);
+  assert(zx_memory_alloc(&m, 2 * n) == atlas);
   zx_memory_dispose(&m);
 }
