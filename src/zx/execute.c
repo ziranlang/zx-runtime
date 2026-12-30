@@ -776,8 +776,7 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     }
     /* The address-only operations have fixed result kinds. Resolve them
        once and keep all three inputs until the result is ready. */
-    if (a[1] <= ZX_MEMORY_ZEROED || a[1] == ZX_MEMORY_LENGTH ||
-        a[1] == ZX_MEMORY_TRIM) {
+    if (zx_memory_plain(a[1])) {
       ZxStep *step = zx_step_add(w, STEP_MEMORY, a[0], a[2], a[3], a[4]);
       uint32_t types[3];
       step->words[0] = a[1];

@@ -11,10 +11,18 @@
 #include <cpuid.h>
 #include <immintrin.h>
 
+/* A processor query can take longer than a block, so ask once. Every thread that asks
+   stores the same answer. */
 static inline int zx_has_sha_ni(void) {
-  unsigned a, b, c, d;
-  return __get_cpuid(1, &a, &b, &c, &d) && (c & bit_SSSE3) &&
-         __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b & (1u << 29));
+  static int known;
+  if (!known) {
+    unsigned a, b, c, d;
+    known = __get_cpuid(1, &a, &b, &c, &d) && (c & bit_SSSE3) &&
+                    __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b & (1u << 29))
+                ? 1
+                : -1;
+  }
+  return known > 0;
 }
 
 /* SHA256RNDS2 takes the working state in ABEF and CDGH order. Keep it in
@@ -60,6 +68,23 @@ zx_sha256_blocks_ni(uint32_t state[8], const unsigned char *bytes, size_t blocks
   _mm_storeu_si128((__m128i *)(state + 4), _mm_shuffle_epi32(efgh, 0x1b));
 }
 #endif
+
+/* Hash COUNT whole blocks into STATE, which need not be aligned. */
+static inline void zx_sha256_blocks(void *state, const unsigned char *bytes,
+                                    size_t count) {
+  uint32_t words[8];
+  memcpy(words, state, sizeof words);
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+  if (count && zx_has_sha_ni()) {
+    zx_sha256_blocks_ni(words, bytes, count);
+    count = 0;
+  }
+#endif
+  for (; count; count--, bytes += 64) {
+    zx_sha256_compress(words, bytes);
+  }
+  memcpy(state, words, sizeof words);
+}
 
 typedef struct {
   uint32_t state[8];

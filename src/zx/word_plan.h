@@ -1053,7 +1053,7 @@ static void word_memory(WordWriter *w, const WordInstruction *in) {
     }
     return;
   }
-  if (op > ZX_MEMORY_ZEROED && op != ZX_MEMORY_LENGTH && op != ZX_MEMORY_TRIM) {
+  if (!zx_memory_plain(op)) {
     word_any(w, in);
     return;
   }
@@ -1685,8 +1685,7 @@ static int word_needs_tags(const ZxFunction *f, uint32_t pc) {
   case ZX_OP_TYPED_STORE:
     return a[0] == ZX_STORE_VALUE;
   case ZX_OP_TYPED_MEMORY:
-    return a[1] > ZX_MEMORY_ZEROED && a[1] != ZX_MEMORY_LENGTH &&
-           a[1] != ZX_MEMORY_TRIM && a[1] != ZX_MEMORY_ENTER && a[1] != ZX_MEMORY_LEAVE;
+    return !zx_memory_plain(a[1]) && a[1] != ZX_MEMORY_ENTER && a[1] != ZX_MEMORY_LEAVE;
   default:
     return 0;
   }

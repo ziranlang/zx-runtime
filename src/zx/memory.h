@@ -3,6 +3,7 @@
 
 #include "ops01.h"
 #include "runtime.h"
+#include "sha256.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -22,6 +23,8 @@ enum {
   ZX_MEMORY_RESERVED = 16,
   ZX_MEMORY_GRAIN_BITS = 6,
   ZX_MEMORY_GRAIN = 1 << ZX_MEMORY_GRAIN_BITS, /* What a ref_grains flag stands for. */
+  ZX_MEMORY_EMPTY = 1 << 20,     /* Zeroed blocks from here on take fresh pages. */
+  ZX_MEMORY_RETURNED = 16 << 20, /* Free blocks from here on leave the host. */
   ZX_MEMORY_STACK = 1u << 20,
   /* Room kept below the limit for the frame of a compiled function that calls nothing.
    */
@@ -53,6 +56,9 @@ int zx_memory_reserve(ZxMemory *);
 int zx_memory_commit(ZxMemory *, uint32_t size);
 void zx_memory_release(ZxMemory *);
 int zx_memory_trim(ZxMemory *, uint32_t pad);
+/* Gives the pages of a block back to the host and clears the block. 0 when this host
+   cannot; the block is then unchanged. */
+int zx_memory_discard(ZxMemory *, uint32_t address, uint32_t bytes);
 #endif
 
 /* The interpreter and the bulk operations check their ranges on every host. */
@@ -178,6 +184,11 @@ static inline void zx_memory_free(ZxMemory *m, uint32_t address) {
   zx_memory_drop_refs(m, address, address + (UINT32_C(1) << c));
   zx_memory_set_word(m, address - 4, m->bins[c]);
   m->bins[c] = address;
+#ifdef ZX_MEMORY_GUARDED
+  if (c < 32 && UINT32_C(1) << c >= ZX_MEMORY_RETURNED) {
+    zx_memory_discard(m, address, UINT32_C(1) << c);
+  }
+#endif
 }
 
 static void zx_memory_copy(ZxMemory *m, uint32_t to, uint32_t from, uint32_t bytes);
@@ -209,6 +220,12 @@ static inline uint32_t zx_memory_zeroed(ZxMemory *m, uint32_t count, uint32_t si
   uint32_t address = zx_memory_alloc(m, (uint32_t)bytes);
   if (address && used) {
     zx_memory_check(m, address, bytes);
+#ifdef ZX_MEMORY_GUARDED
+    /* Large tables are often sparse. Pages that stay unused cost nothing. */
+    if (bytes >= ZX_MEMORY_EMPTY && zx_memory_discard(m, address, (uint32_t)bytes)) {
+      return address;
+    }
+#endif
     memset(m->base + address, 0, (size_t)bytes);
   }
   return address;
@@ -460,6 +477,13 @@ static inline uint32_t zx_memory_length(ZxMemory *m, uint32_t address) {
   return (uint32_t)(end - text);
 }
 
+/* Whether OP works on addresses and sizes alone and leaves the shadow stack as it is.
+ */
+static inline int zx_memory_plain(uint32_t op) {
+  return op <= ZX_MEMORY_ZEROED || op == ZX_MEMORY_LENGTH || op == ZX_MEMORY_TRIM ||
+         op == ZX_MEMORY_SHA256;
+}
+
 /* The operations on addresses and sizes alone, shared with native code. */
 static inline uint32_t zx_memory_operation(ZxMemory *m, uint32_t op, uint32_t a,
                                            uint32_t b, uint32_t c) {
@@ -503,6 +527,13 @@ static inline uint32_t zx_memory_operation(ZxMemory *m, uint32_t op, uint32_t a,
     /* The backing allocation cannot be decommitted in parts. */
     return 0;
 #endif
+  case ZX_MEMORY_SHA256:
+    if (c) {
+      zx_memory_check(m, a, 32);
+      zx_memory_check(m, b, (uint64_t)c * 64);
+      zx_sha256_blocks(m->base + a, m->base + b, c);
+    }
+    return 0;
   case ZX_MEMORY_LENGTH:
     return zx_memory_length(m, a);
   default:
