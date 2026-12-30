@@ -1226,7 +1226,7 @@ int zx_truth(ZxValue v) {
   if (v.type == ZX_STRING) {
     return v.heap->length != 0;
   }
-  return 1;
+  return v.type != ZX_USERDATA || !v.heap->userdata_class->call;
 }
 
 static inline bool same_string(const ZxHeap *a, const ZxHeap *b) {
@@ -3888,7 +3888,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       return zx_utf8(r, "symbol");
     }
     if (args[0].type == ZX_USERDATA || args[0].type == ZX_PROMISE) {
-      return zx_utf8(r, "object");
+      return zx_utf8(r, zx_truth(args[0]) ? "object" : "undefined");
     }
     static const char *names[] = {"undefined", "number", "boolean",  "string",
                                   "object",    "object", "function", "object"};
@@ -4409,6 +4409,9 @@ ZxValue zx_closure_body_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size
 ZxValue zx_call_values(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
   int last = zx_was_last(r);
   if (fn.type != ZX_FUNCTION) {
+    if (fn.type == ZX_USERDATA && fn.heap->userdata_class->call) {
+      return fn.heap->userdata_class->call(r, fn, args, n);
+    }
     property_error(r, "value is not callable");
   }
   /* Intrinsics have a dense ID range. Service handles follow that range,

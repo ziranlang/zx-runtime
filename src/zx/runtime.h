@@ -175,6 +175,9 @@ typedef struct {
   const char *name;
   void (*finalize)(void *data);
   void (*trace)(void *data, void (*mark)(ZxValue));
+  /* Calls a value of the class. Only for document.all, which a program can call and
+     which passes for undefined: it is not true, and its type is "undefined". */
+  ZxValue (*call)(ZxRuntime *, ZxValue self, const ZxValue *args, size_t count);
 } ZxClass;
 
 typedef struct {
