@@ -481,8 +481,12 @@ static inline uint32_t zx_memory_length(ZxMemory *m, uint32_t address) {
  */
 static inline int zx_memory_plain(uint32_t op) {
   return op <= ZX_MEMORY_ZEROED || op == ZX_MEMORY_LENGTH || op == ZX_MEMORY_TRIM ||
-         op == ZX_MEMORY_SHA256;
+         op == ZX_MEMORY_SHA256 || op == ZX_MEMORY_ROOTS;
 }
+
+/* The words in a range of addresses that the program holds in registers, on stacks and
+   in module slots; see roots.h. */
+uint32_t zx_memory_roots(ZxMemory *, uint32_t bounds, uint32_t to, uint32_t capacity);
 
 /* The operations on addresses and sizes alone, shared with native code. */
 static inline uint32_t zx_memory_operation(ZxMemory *m, uint32_t op, uint32_t a,
@@ -534,6 +538,8 @@ static inline uint32_t zx_memory_operation(ZxMemory *m, uint32_t op, uint32_t a,
       zx_sha256_blocks(m->base + a, m->base + b, c);
     }
     return 0;
+  case ZX_MEMORY_ROOTS:
+    return zx_memory_roots(m, a, b, c);
   case ZX_MEMORY_LENGTH:
     return zx_memory_length(m, a);
   default:

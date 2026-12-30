@@ -769,7 +769,7 @@ static void suspend(ZxRuntime *r, Task *task) {
 static Task *run_turn(ZxRuntime *r, Task *task) {
   Async *async = r->async;
   if (zx_fiber_unused(&task->fiber) && async->idle_count) {
-    task->fiber = async->idle[--async->idle_count];
+    zx_fiber_move(&task->fiber, &async->idle[--async->idle_count]);
   }
   Task *previous = task_current;
   task->state = TASK_RUNNING;
@@ -815,7 +815,7 @@ static Task *run_turn(ZxRuntime *r, Task *task) {
       task->next->previous = task->previous;
     }
     if (async->idle_count < IDLE_FIBERS) {
-      async->idle[async->idle_count++] = task->fiber;
+      zx_fiber_move(&async->idle[async->idle_count++], &task->fiber);
     } else {
       zx_fiber_dispose(&task->fiber);
     }

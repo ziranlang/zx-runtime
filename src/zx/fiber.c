@@ -101,6 +101,8 @@ int zx_stack_measure(ZxRuntime *r) {
   return zx_stack_between(r, low, high);
 }
 
+#include "roots.h"
+
 /* A fiber that shares the C stack of its caller takes as much of it as so many calls,
    and does not begin without room for some more. */
 enum { FIBER_DEPTH = 1, FIBER_CALLS = 32 };
@@ -149,8 +151,15 @@ void zx_fiber_resume(ZxRuntime *r, ZxFiber *fiber, void (*entry)(void)) {
     zx_context_create(&fiber->context, ZX_FIBER_STACK_BYTES, STACK_GUARD, entry);
     fiber->memory = &r->memory;
     fiber->memory_bytes = ZX_MEMORY_FIBER_STACK;
+    fiber->next = r->fibers;
+    fiber->link = &r->fibers;
+    if (fiber->next) {
+      fiber->next->link = &fiber->next;
+    }
+    r->fibers = fiber;
   }
   ZxFiber *parent = running;
+  fiber->outer = parent;
   fiber->nesting = parent ? parent->nesting + 1 : 1;
   swap_execution(r, fiber);
   running = fiber;
@@ -208,6 +217,17 @@ void zx_fiber_mark(const ZxFiber *fiber, void (*mark)(ZxValue)) {
   }
 }
 
+void zx_fiber_move(ZxFiber *to, ZxFiber *from) {
+  *to = *from;
+  *from = (ZxFiber){0};
+  if (to->link) {
+    *to->link = to;
+    if (to->next) {
+      to->next->link = &to->next;
+    }
+  }
+}
+
 void zx_fiber_dispose(ZxFiber *fiber) {
   if (fiber->memory_limit) {
     zx_memory_stack_free(fiber->memory, fiber->memory_limit);
@@ -219,6 +239,12 @@ void zx_fiber_dispose(ZxFiber *fiber) {
   zx_context_dispose_caller(fiber->caller);
 #endif
   zx_stack_dispose(fiber->base);
+  if (fiber->link) {
+    *fiber->link = fiber->next;
+    if (fiber->next) {
+      fiber->next->link = fiber->link;
+    }
+  }
   *fiber = (ZxFiber){0};
 }
 

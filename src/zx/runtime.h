@@ -713,6 +713,7 @@ struct ZxRuntime {
 #ifdef ZX_RESUMABLE
   int last_call; /* See zx_last_call. */
 #endif
+  struct ZxFiber *fibers; /* Those with a stack of their own; see roots.h. */
 };
 
 /* Ends the process. A host with threads of its own sets zx_before_exit to stop

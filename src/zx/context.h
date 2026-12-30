@@ -36,12 +36,14 @@ enum { ZX_FIBER_WAITS, ZX_FIBER_RETURNED, ZX_FIBER_RAISED };
 
 /* Holds the suspended execution, or its caller while the fiber runs. */
 typedef struct ZxFiber {
+  struct ZxFiber *outer; /* The one that runs this one. */
+  /* The others of the same runtime that have a stack. */
+  struct ZxFiber *next, **link;
 #ifdef ZX_RESUMABLE
   /* The protected calls that wait, the innermost first, and the one on the C stack
      below all others while the fiber runs. */
   ZxWaiting *waiting;
   void *base_protection;
-  struct ZxFiber *outer; /* The one that runs this one. */
   uint32_t memory_start; /* Its shadow stack before the first call. */
   int started;
 #else
@@ -110,4 +112,6 @@ void zx_fiber_check_nesting(ZxRuntime *);
 int zx_fiber_is_running(const ZxFiber *);
 void zx_fiber_mark(const ZxFiber *, void (*mark)(ZxValue));
 void zx_fiber_dispose(ZxFiber *);
+/* Gives a fiber that does not run another place. The old one holds nothing. */
+void zx_fiber_move(ZxFiber *to, ZxFiber *from);
 #endif
