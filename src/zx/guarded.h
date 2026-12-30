@@ -305,6 +305,7 @@ static inline ZxValue zx_guarded(ZxRuntime *r, unsigned op, ZxValue fn,
     zx_heap_safepoint(r);
     return zx_iterator_value(r, fn, args[0]);
   }
-  return zx_call(r, fn, args, n);
+  zx_error("invalid guarded operation");
+  return zx_void();
 }
 #endif

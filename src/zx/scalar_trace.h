@@ -31,18 +31,11 @@ enum {
   ZX_TRACE_INDEXABLE = 254
 };
 
-/* Path markers above the step bound. TYPEOF_FN..APPLY_FN name builtin
+/* Path markers above the step bound. APPLY_FN..KIND_FN name builtin
    callees; STRING_AT plus a relative instruction offset identifies a
    literal's STRING instruction; a PACK function instead records the literal
    and callee globals as bindings. */
-enum {
-  TYPEOF_FN = ZX_TRACE_STEPS + 1,
-  NUMBER_FN,
-  TYPE_NUMBER,
-  APPLY_FN,
-  KIND_FN,
-  STRING_AT
-};
+enum { APPLY_FN = ZX_TRACE_STEPS + 1, KIND_FN, STRING_AT };
 
 /* IDs above the scalar temporaries describe fresh lists. They have no runtime
    representation in a batch. Moves preserve the ID, constant in-bounds reads
@@ -750,7 +743,7 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
     if (!ins->count) {
       return 0;
     }
-    unsigned dst = a[0], op, first, left = 0, right = 0, kind = ZX_NUMBER;
+    unsigned dst = a[0], op, left = 0, right = 0, kind = ZX_NUMBER;
     if (ins->op == ZX_OP_JUMP) {
       /* A continue and the final backedge can share the same header. */
       if (dst == top) {
@@ -1087,13 +1080,10 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
         t->alias[dst] = 255;
         continue;
       }
-      if (f->result == ZX_RESULT_PACK ||
-          (a[1] != 19 && a[1] != ZX_BUILTIN_NUMBER && a[1] != ZX_BUILTIN_CALL_THIS)) {
+      if (f->result == ZX_RESULT_PACK || a[1] != ZX_BUILTIN_CALL_THIS) {
         return 0;
       }
-      path[dst] = a[1] == 19                  ? TYPEOF_FN
-                  : a[1] == ZX_BUILTIN_NUMBER ? NUMBER_FN
-                                              : APPLY_FN;
+      path[dst] = APPLY_FN;
       t->alias[dst] = 255;
       continue;
     case ZX_OP_DIRECT:
@@ -1177,20 +1167,6 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
           t->type[result] = ZX_NUMBER;
         }
         path[dst] = 0;
-        continue;
-      }
-      if (ins->count == 3 && a[1] < regs && a[2] < regs &&
-          (path[a[1]] == TYPEOF_FN || path[a[1]] == NUMBER_FN)) {
-        unsigned id = t->alias[a[2]];
-        if (id == 255 || !zx_trace_expect(t, id, ZX_NUMBER)) {
-          return 0;
-        }
-        if (id < ZX_TRACE_REGS) {
-          t->read[id] = 1;
-        }
-        int type = path[a[1]] == TYPEOF_FN;
-        t->alias[dst] = type ? 255 : id;
-        path[dst] = type ? TYPE_NUMBER : 0;
         continue;
       }
       /* The kind of a proven Number or Boolean is a constant. */
@@ -1527,30 +1503,23 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
       break;
     }
     case ZX_OP_GUARDED:
-    case ZX_OP_ARITH: {
-      int guard = ins->op == ZX_OP_GUARDED;
-      op = a[1];
-      if (guard) {
-        if (op == ZX_GUARD_ITER_VALUE) {
-          if (ins->count != 4 || a[2] >= regs || a[3] >= regs || t->iterator ||
-              t->alias[a[2]] >= regs || t->alias[a[3]] >= regs) {
-            return 0;
-          }
-          t->next = t->alias[a[2]] + 1;
-          t->iterator = t->alias[a[3]] + 1;
-          t->read[t->next - 1] = t->read[t->iterator - 1] = 1;
-          op = ZX_TRACE_NEXT;
-          exit = 1;
-          break;
-        }
+      if (ins->count != 4 || a[1] != ZX_GUARD_ITER_VALUE || a[2] >= regs ||
+          a[3] >= regs || t->iterator || t->alias[a[2]] >= regs ||
+          t->alias[a[3]] >= regs) {
         return 0;
-      } else {
-        if (op > ZX_GUARD_GE || op == 5) {
-          return 0;
-        }
-        first = 2;
       }
-      for (unsigned i = 2; i < (guard ? ins->count : 4); ++i) {
+      t->next = t->alias[a[2]] + 1;
+      t->iterator = t->alias[a[3]] + 1;
+      t->read[t->next - 1] = t->read[t->iterator - 1] = 1;
+      op = ZX_TRACE_NEXT;
+      exit = 1;
+      break;
+    case ZX_OP_ARITH: {
+      op = a[1];
+      if (op > ZX_GUARD_GE || op == 5) {
+        return 0;
+      }
+      for (unsigned i = 2; i < 4; ++i) {
         if (a[i] >= regs) {
           return 0;
         }
@@ -1559,27 +1528,13 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
           t->read[id] = 1;
         }
       }
-      /* Increment and decrement branch on typeof before ToNumeric. A
-         proven Number can never take the BigInt edge or call valueOf. */
-      if (ins->op == ZX_OP_ARITH && (op == 6 || op == 7) && path[a[2]] == TYPE_NUMBER &&
-          path[a[3]] >= STRING_AT) {
-        static const uint16_t number[] = {'n', 'u', 'm', 'b', 'e', 'r'};
-        ZxValue key = program->strings[f->code[top + path[a[3]] - STRING_AT].args[1]];
-        int equal = key.type == ZX_STRING && key.heap->length == 6 &&
-                    !memcmp(key.heap->text, number, sizeof number);
-        step->bits = equal == (op == 6) ? UINT64_C(0x3ff0000000000000) : 0;
-        kind = ZX_BOOLEAN;
-        op = ZX_TRACE_CONSTANT;
-        break;
-      }
-      left = t->alias[a[first]];
+      left = t->alias[a[2]];
       if (left == 255) {
         return 0;
       }
       /* A successful numeric pull cannot equal the undefined miss marker.
          The ordinary IteratorStep handles the first rejected pull. */
-      if (ins->op == ZX_OP_ARITH && op == ZX_GUARD_EQ && left >= ZX_TRACE_REGS &&
-          left < ZX_TRACE_FIRST_LIST &&
+      if (op == ZX_GUARD_EQ && left >= ZX_TRACE_REGS && left < ZX_TRACE_FIRST_LIST &&
           t->steps[left - ZX_TRACE_REGS].op == ZX_TRACE_NEXT && t->alias[a[3]] < regs &&
           !t->missing) {
         t->missing = t->alias[a[3]] + 1;
@@ -1588,59 +1543,18 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
         left = 0;
         break;
       }
-      if (op == ZX_GUARD_TRUTH) {
-        if (t->type[left] == ZX_BOOLEAN) {
-          path[dst] = 0;
-          t->alias[dst] = left;
-          continue;
-        }
-        if (!zx_trace_expect(t, left, ZX_NUMBER)) {
-          return 0;
-        }
-        kind = ZX_BOOLEAN;
-        right = left;
-        break;
-      }
-      right = t->alias[a[first + 1]];
-      if (right == 255 ||
-          !(op == ZX_GUARD_INDEX ? zx_trace_plan_key(t, right)
-                                 : zx_trace_expect(t, right, ZX_NUMBER))) {
+      right = t->alias[a[3]];
+      if (right == 255 || !zx_trace_expect(t, right, ZX_NUMBER) ||
+          !zx_trace_expect(t, left, ZX_NUMBER)) {
         return 0;
       }
-      if (op == ZX_GUARD_INDEX) {
-        t->reads_array = 1;
-        /* A borrowed string can name the same entry as a delayed literal
-           field. The batch must never observe the old backing value. */
-        reads_map |= zx_trace_boxed_key(t, right);
-        if (t->store || left >= ZX_TRACE_REGS ||
-            !zx_trace_expect(t, left, ZX_TRACE_INDEXABLE)) {
-          return 0;
-        }
-        /* A proven plain Array with a numeric key reads through the same
-           step as the subscript path. A negative index, a hole, an
-           out-of-range index or a non-numeric element fails the step and
-           replays the iteration exactly in the interpreter, so the wrap
-           and coercion semantics stay untouched. A boxed key keeps its
-           guarded container read because only that form can name the
-           borrowed entry. */
-        if (op == ZX_GUARD_INDEX && t->type[left] == ZX_ARRAY &&
-            !zx_trace_boxed_key(t, right)) {
-          op = ZX_TRACE_JS_ITEM;
-        }
+      if (zx_guard_comparison(op)) {
+        kind = ZX_BOOLEAN;
+      } else if (op == 4) {
+        /* ARITH remainder truncates toward zero. */
+        op = ZX_TRACE_REMAINDER;
       } else {
-        if (!zx_trace_expect(t, left, ZX_NUMBER)) {
-          return 0;
-        }
-        if (zx_guard_comparison(op)) {
-          kind = ZX_BOOLEAN;
-        }
-        if (ins->op == ZX_OP_ARITH && op == 4) {
-          /* The ordinary numeric remainder truncates toward zero. It must
-             not acquire the guarded floor semantics. */
-          op = ZX_TRACE_REMAINDER;
-        } else if (!guard && op < ZX_GUARD_EQ) {
-          op += ZX_TRACE_PLAIN;
-        }
+        op += ZX_TRACE_PLAIN;
       }
       break;
     }
