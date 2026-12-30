@@ -2,7 +2,7 @@
 ## [Unreleased]
 - The realm of a proxy that constructs is the realm of its target, and a revoked one throws.
 - Built-in constructors own their `prototype`, which cannot be deleted. `new AggregateError` reads the message before the errors. The Base64 and hexadecimal methods check the buffer again after they have read their options.
-- `import()` finds the module that the program starts with and gives the same object as `import * as name`. A loop reads an iterator's `next` once. A text of more than 536,870,888 characters is a RangeError instead of taking all memory.
+- `import()` checks all attribute values before rejecting unsupported keys and shares the entry module namespace with static imports. Iterators read `next` once. Oversized text throws a RangeError.
 - Delegating objects can have the hidden state and class name that ordinary objects can have. `Function` converts its arguments to text before it refuses unknown source.
 - `toString` with another base gives the same digits on every processor, and the runtime can be compiled by `ziran cc`: it uses no `long double`, no arrays of variable length and no assembler there.
 - Loading a function with Lua debug tables and shared registers no longer leaks a copy of the tables.
@@ -11,8 +11,7 @@
 - Compiled C and Go functions open stack frames without a call into the runtime. Freeing and copying memory looks at 64 bytes instead of a page for each stored value. Zeroed allocations no longer clear memory that was never used. The memory operation `sha256` hashes whole blocks, with the SHA instructions of x86-64 processors that have them. `roots` finds addresses that running functions hold, on native Unix hosts. `fiber`, `resume` and `yield` switch fibers by number, without a value that crosses.
 - Hosts on x86-64 Linux can keep the machine code of an image between launches. A kept function runs at its first call without decoding, and so do the initializers of modules. Top-level loops of a module run as machine code. Functions without loops skip the intermediate form, and code is written after 32 entries instead of 8 or after 8 passes of a loop.
 - On x86-64 ELF, functions that run often keep typed values in untagged 8-byte registers and run as generated machine code. Hosts that refuse executable memory, and the portable library, run the same steps in a loop.
-- Run long shift, mask and XOR loops with byte tables derived from their word operations.
-- Loop batches handle word XOR, checked byte, 16-bit and pointer reads, contiguous word fills and masked byte and word sums directly. SSE2 and NEON process four words together for fills and modular sums.
+- Word loops batch shifts, masks, XOR, checked reads, fills and sums with SSE2 and NEON where available.
 - Reuse completed calls in pure recursive word functions while preserving call depth limits.
 - Preserve negated conditions used after a branch. Reuse direct closures in repeated calls. Pass block arguments directly to their final registers and combine literal frame sizes with stack entry.
 - Return whole free pages to the host on request while preserving live allocations and top padding. Skip empty liveness words and dead numeric slots while releasing live references. Skip unused scaled offsets and addresses on indexed reads. Check memory ranges before adding offsets.
@@ -38,30 +37,23 @@
 - Desktop builds can fetch only the required files from large source repositories.
 - Native hosts share JSON argument validation and result encoding for ZX libraries.
 - Listing the fields of plain records allocates less memory during repeated renders. Large dense array slices avoid clearing storage before copying and can append one item without growing.
-
 - Native fibers use Mach-O symbols on Apple silicon and Intel Macs.
 - `window_state` of the runtime tells the services that the window goes to the background or comes back.
 - The end of a scope also frees the values that several blocks shared, so a big list goes as soon as nothing reads it.
 - `Object.keys`, `for`-`in` and property descriptors ask the host about its objects, and `zx_list_iterator` walks a list of the host as it changes.
 - `Array.from`, spread and typed arrays walk maps, sets, texts and all iterators also where an image has no parent for them. Before, `Array.from(map.keys())` was empty in small programs.
-- `LOCALE` keeps its last answers and the last date formatter: a date in a named language takes 19 µs instead of 285.
-- 32-bit Android phones read local dates before 1901 and after 2038. `LOCALE` reads every installed ICU from version 68 on. Without ICU a program keeps its dates and time zones.
+- Date formatting caches recent results, supports installed ICU versions from 68 and keeps 32-bit Android dates outside 1901–2038.
 - An object of the host keeps the fields that a program gives it, and `DELETE` asks the host too.
 - `PROPERTY_DEFINE` on an object with its own rules asks that object, also in a program with an HTML page. `PROPERTY_SET` of a list writes to the receiver that it is given.
-- `FUNCTION_WRAP` can give a function its receiver and the function being constructed together.
-- `FUNCTION_WRAP` gives a function the plain list of its arguments; the arguments object is made by `ziran/javascript`.
+- `FUNCTION_WRAP` passes the receiver, constructor and arguments list to the JavaScript adapter.
 - Code that only some programs need is marked (`parts.h`), so a web build can leave out what its program never reaches. Everywhere else the marks are nothing.
 - Built with `ZX_RESUMABLE`, a call that waits keeps its frames beside the C stack and needs no stack of its own (`waiting.h`). Other builds are unchanged.
 - An error that is caught and thrown again is reported with the place where it was thrown first. Hosts can take the trace of an error as a text (`zx_trace_of`, `zx_trace_text`).
-- `Object.groupBy`, `defineProperties`, `seal`, `isSealed`, `isFrozen`, `getOwnPropertyDescriptors`, `getOwnPropertyNames` and `getOwnPropertySymbols` are functions of `ziran/javascript`, no longer of the runner.
-- Templates are written once, straight into the new text, and short parts of a text are copied without a loop.
-- A short template or joined text comes together without copying its parts twice.
-- Hosts can translate functions, replace running code, handle locale data and supply frontend callbacks per runtime.
-- Source lines, traces and uncaught async errors improve diagnostics. Deep calls raise recoverable errors.
-- Object shapes, array access, typed arrays, maps, sets, numbers and text joins take less time and memory.
-- Shared language modules own JavaScript prototypes, collections, promises, dates, patterns, Python dictionaries and Lua support.
-- Typed operations, hidden state, result types, iteration, captures, disposal and fibers are available to frontends.
+- JavaScript owns object enumeration, descriptor and integrity methods. Templates and short joins avoid extra copies.
+- Hosts can translate functions, replace code, handle locales and supply per-runtime callbacks. Source lines, async errors and traces improve diagnostics.
+- Object shapes, numeric slots, typed arrays, maps, sets and string joins use less time or memory.
+- Shared modules provide JavaScript prototypes, collections, promises, dates and patterns, Python dictionaries and Lua support.
+- Frontends can use typed operations, hidden state, result types, iteration, captures, disposal and fibers.
 - Async hosts can detect stalled work and settle pending results across calls. Programs can reread stdin after EOF.
-- The standalone ZX01 loader checks lazy functions and rejects invalid encodings and obsolete features.
-- Linear memory traps on invalid access and returns zero for impossible allocations. Numeric slots start at zero.
-- Fixed cleanup of live values, native errors and exceptions raised in finally blocks.
+- The ZX01 loader checks lazy functions and rejects invalid encodings and obsolete features.
+- Linear memory traps invalid access. Impossible allocations return zero. Exceptions in finally blocks and native errors release live values.

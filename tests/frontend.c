@@ -218,7 +218,38 @@ static void check_handled_calls(ZxRuntime *r) {
   r->roots = roots.parent;
 }
 
+static ZxValue request(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t n) {
+  (void)self;
+  assert(n == 1);
+  return zx_import_request(r, zx_utf8(r, "./example"), args[0], NULL);
+}
+
+static void check_import_attributes(void) {
+  ZxRuntime r = {0};
+  ZxValue fn = zx_native_closure(&r, request, NULL, 0);
+  ZxValue keys[] = {zx_utf8(&r, "unsupported"), zx_utf8(&r, "other")};
+  ZxValue values[] = {zx_utf8(&r, "text"), zx_number(1)};
+  ZxValue with = zx_utf8(&r, "with");
+  for (size_t count = 1; count <= 2; count++) {
+    ZxValue attrs = zx_object(&r, keys, values, count);
+    ZxValue options = zx_object(&r, &with, &attrs, 1), error;
+    assert(!zx_protected_call(&r, fn, &options, 1, &error));
+    ZxValue message = zx_get(&r, error, zx_utf8(&r, "message"));
+    const char *expected = count == 1 ? "unsupported import attribute"
+                                      : "import attribute values must be strings";
+    assert(zx_same_value(message, zx_utf8(&r, expected)));
+  }
+  int json = 0;
+  ZxValue type = zx_utf8(&r, "type"), format = zx_utf8(&r, "json");
+  ZxValue attrs = zx_object(&r, &type, &format, 1);
+  ZxValue options = zx_object(&r, &with, &attrs, 1);
+  zx_import_request(&r, zx_utf8(&r, "./data"), options, &json);
+  assert(json);
+  zx_dispose(&r);
+}
+
 int main(void) {
+  check_import_attributes();
   check_memory_pages();
   check_frame_reuse();
   puts("PASS untyped frame reuse and collector roots");

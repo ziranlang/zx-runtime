@@ -19,6 +19,10 @@ ZxValue zx_import_request(ZxRuntime *r, ZxValue specifier, ZxValue options, int 
         if (pair[1].type != ZX_STRING) {
           property_error(r, "import attribute values must be strings");
         }
+      }
+      /* Validate every value before asking whether the host accepts the keys. */
+      if (entries.heap->length) {
+        ZxValue *pair = entries.heap->items[0].heap->items;
         if (!json || entries.heap->length != 1 || !named(pair[0], "type") ||
             !named(pair[1], "json")) {
           property_error(r, "unsupported import attribute");
