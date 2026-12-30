@@ -192,9 +192,8 @@ static int llvm_loop_step(ZxLoopIR *b, const ZxTraceStep *s, unsigned slot,
     unsigned check = llvm_loop_ir(b, "fcmp %s double %%n%u, %%n%u",
                                   predicates[op - ZX_GUARD_EQ], x, y);
     result = llvm_loop_ir(b, "uitofp i1 %%n%u to double", check);
-  } else if (op == ZX_TRACE_NOT || op == ZX_GUARD_TRUTH) {
-    unsigned check = llvm_loop_ir(b, "fcmp %s double %%n%u, 0.0",
-                                  op == ZX_TRACE_NOT ? "oeq" : "one", x);
+  } else if (op == ZX_TRACE_NOT) {
+    unsigned check = llvm_loop_ir(b, "fcmp oeq double %%n%u, 0.0", x);
     result = llvm_loop_ir(b, "uitofp i1 %%n%u to double", check);
   } else if (zx_guard_bits(op)) {
     unsigned left = llvm_loop_integer(b, x, 0), right = llvm_loop_integer(b, y, 0);

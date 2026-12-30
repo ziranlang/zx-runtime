@@ -374,7 +374,6 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
         ZX_NUMBER_STEP(ZX_GUARD_GE);
         ZX_NUMBER_STEP(ZX_GUARD_EQ);
         ZX_NUMBER_STEP(ZX_GUARD_NE);
-        ZX_NUMBER_STEP(ZX_GUARD_TRUTH);
         ZX_NUMBER_STEP(ZX_TRACE_PLAIN + 0);
         ZX_NUMBER_STEP(ZX_TRACE_PLAIN + 1);
         ZX_NUMBER_STEP(ZX_TRACE_PLAIN + 2);

@@ -97,9 +97,6 @@ ZX_TRACE_INLINE int zx_guard_number(unsigned op, double x, double y, double *val
   case ZX_GUARD_GE:
     *value = x >= y;
     return 1;
-  case ZX_GUARD_TRUTH:
-    *value = x != 0 && !isnan(x);
-    return 1;
   case ZX_TRACE_REMAINDER:
     *value = zx_number_remainder(x, y);
     return 1;

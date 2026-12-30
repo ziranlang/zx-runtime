@@ -19,8 +19,7 @@ enum {
   ZX_GUARD_LE,
   ZX_GUARD_GT,
   ZX_GUARD_GE,
-  ZX_GUARD_TRUTH,
-  ZX_GUARD_INDEX,
+  ZX_GUARD_INDEX = 13,
   ZX_GUARD_ITER_VALUE = 17,
   ZX_GUARD_MAP_GET = 24,
   /* 25..29 are retired Python method/conversion selectors. */

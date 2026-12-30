@@ -130,7 +130,7 @@ static inline unsigned zx_trace_byte_source(const ZxScalarTrace *t, unsigned for
         return 0;
       }
       source = s->left + 1u;
-    } else if (op > ZX_GUARD_TRUTH && op != ZX_TRACE_CONSTANT && op != ZX_TRACE_TRUE &&
+    } else if (op > ZX_GUARD_GE && op != ZX_TRACE_CONSTANT && op != ZX_TRACE_TRUE &&
                op != ZX_TRACE_FALSE && op != ZX_TRACE_NOT && op != ZX_TRACE_REMAINDER &&
                !(op >= ZX_TRACE_PLAIN && op < ZX_TRACE_PLAIN + 4)) {
       return 0;
@@ -384,7 +384,7 @@ static inline void zx_trace_hoist(ZxScalarTrace *t) {
       }
       continue;
     }
-    int pure = op <= ZX_GUARD_TRUTH || zx_guard_bits(op) || op == ZX_TRACE_REMAINDER ||
+    int pure = op <= ZX_GUARD_GE || zx_guard_bits(op) || op == ZX_TRACE_REMAINDER ||
                (op >= ZX_TRACE_PLAIN && op < ZX_TRACE_PLAIN + 4) || op == ZX_TRACE_NOT;
     int load = readonly && (op == ZX_TRACE_LEN || op == ZX_TRACE_ITEM ||
                             op == ZX_TRACE_JS_ITEM || op == ZX_GUARD_INDEX ||
@@ -1417,17 +1417,9 @@ static inline int zx_trace_plan_body(ZxScalarTrace *t, const ZxProgram *program,
       if (left < ZX_TRACE_REGS) {
         t->read[left] = 1;
       }
-      /* A numeric branch needs the same truth conversion as zx_condition.
-         Testing the raw double would incorrectly accept NaN. */
-      if (t->type[left] == ZX_NUMBER) {
-        if (t->count + 1 >= ZX_TRACE_STEPS) {
-          return 0;
-        }
-        *step++ = (ZxTraceStep){.op = ZX_GUARD_TRUTH, .left = left, .right = left};
-        t->type[result] = ZX_BOOLEAN;
-        left = result++;
-        ++t->count;
-      } else if (!zx_trace_expect(t, left, ZX_BOOLEAN)) {
+      /* Trace only Boolean conditions. A branch on any other kind must
+         execute its conversion in the ordinary instruction path. */
+      if (!zx_trace_expect(t, left, ZX_BOOLEAN)) {
         return 0;
       }
       if (a[1] <= tail && f->code[a[1] - 1].op == ZX_OP_JUMP &&
@@ -1803,7 +1795,7 @@ static inline int zx_trace_sum(const ZxScalarTrace *t, unsigned id, int allow_pl
   }
   for (unsigned i = 0; i < t->count; ++i) {
     const ZxTraceStep *s = t->steps + i;
-    if (!(s->op <= ZX_GUARD_TRUTH || zx_guard_bits(s->op) ||
+    if (!(s->op <= ZX_GUARD_GE || zx_guard_bits(s->op) ||
           (s->op >= ZX_TRACE_REMAINDER && s->op < ZX_TRACE_PLAIN + 4) ||
           s->op == ZX_TRACE_CONSTANT || s->op == ZX_TRACE_NOT ||
           s->op == ZX_TRACE_NEXT || s->op == ZX_TRACE_TRUE ||
