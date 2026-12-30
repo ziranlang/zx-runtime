@@ -183,6 +183,11 @@ static int enumerable_own(ZxRuntime *r, ZxValue source, ZxValue key) {
 }
 
 static ZxValue object_list(ZxRuntime *r, ZxValue source, int id) {
+  ZxValue hosted;
+  if (id == ZX_BUILTIN_OBJECT_KEYS &&
+      host_answers(r, ZX_HOST_ENUMERABLE_KEYS, &source, 1, &hosted)) {
+    return hosted;
+  }
   ZxValue keys = own_string_keys(r, source);
   ZxValue live[] = {keys, zx_array(r, NULL, 0), zx_void()};
   ZxRoots roots = {r->roots, live, 3};
