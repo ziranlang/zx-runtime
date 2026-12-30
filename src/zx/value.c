@@ -5314,6 +5314,8 @@ void zx_dispose(ZxRuntime *r) {
     free(names);
   }
   zx_memory_dispose(&r->memory);
+  free(r->numbered);
+  r->numbered = NULL;
   zx_heap_drop(r->spare_string);
   free(r->heap_pool);
   zx_natives_dispose(r);

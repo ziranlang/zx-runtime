@@ -566,7 +566,7 @@ static inline uint32_t zx_memory_length(ZxMemory *m, uint32_t address) {
  */
 static inline int zx_memory_plain(uint32_t op) {
   return op <= ZX_MEMORY_ZEROED || op == ZX_MEMORY_LENGTH || op == ZX_MEMORY_TRIM ||
-         op == ZX_MEMORY_SHA256 || op == ZX_MEMORY_ROOTS;
+         op == ZX_MEMORY_SHA256 || (op >= ZX_MEMORY_ROOTS && op <= ZX_MEMORY_YIELD);
 }
 
 /* The words in a range of addresses that the program holds in registers, on stacks and
@@ -577,6 +577,7 @@ static inline int zx_memory_plain(uint32_t op) {
       defined(__i386__))
 /* This host does not tell where the stacks of its compiled code are. */
 #define ZX_ROOTS_UNKNOWN
+
 static inline uint32_t zx_memory_roots(ZxMemory *m, uint32_t bounds, uint32_t to,
                                        uint32_t capacity) {
   (void)m;
@@ -587,6 +588,31 @@ static inline uint32_t zx_memory_roots(ZxMemory *m, uint32_t bounds, uint32_t to
 }
 #else
 uint32_t zx_memory_roots(ZxMemory *, uint32_t bounds, uint32_t to, uint32_t capacity);
+#endif
+
+/* Fibers by number; see fiber.c. */
+#if defined(ZX_RESUMABLE) || defined(ZX_PORTABLE) || defined(__wasm__)
+/* A fiber of this host waits by leaving the C functions below, which only calls can do.
+ */
+static inline uint32_t zx_memory_fiber(ZxMemory *m) {
+  (void)m;
+  return 0;
+}
+
+static inline uint32_t zx_memory_resume(ZxMemory *m, uint32_t number) {
+  (void)m;
+  zx_error("no fiber has the number %u", number);
+}
+
+static inline void zx_memory_yield(ZxMemory *m) {
+  (void)m;
+  zx_error("yield is only available inside a fiber");
+}
+#else
+#define ZX_NUMBERED_FIBERS
+uint32_t zx_memory_fiber(ZxMemory *);
+uint32_t zx_memory_resume(ZxMemory *, uint32_t number);
+void zx_memory_yield(ZxMemory *);
 #endif
 
 /* The operations on addresses and sizes alone, shared with native code. */
@@ -631,6 +657,13 @@ static inline uint32_t zx_memory_operation(ZxMemory *m, uint32_t op, uint32_t a,
     return 0;
   case ZX_MEMORY_ROOTS:
     return zx_memory_roots(m, a, b, c);
+  case ZX_MEMORY_FIBER:
+    return zx_memory_fiber(m);
+  case ZX_MEMORY_RESUME:
+    return zx_memory_resume(m, a);
+  case ZX_MEMORY_YIELD:
+    zx_memory_yield(m);
+    return 0;
   case ZX_MEMORY_LENGTH:
     return zx_memory_length(m, a);
   default:

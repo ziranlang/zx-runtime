@@ -714,6 +714,12 @@ struct ZxRuntime {
   int last_call; /* See zx_last_call. */
 #endif
   struct ZxFiber *fibers; /* Those with a stack of their own; see roots.h. */
+  /* What the numbers from 1 name, and the first free one. */
+  struct ZxNumberedFiber {
+    struct ValueFiber *fiber;
+    uint32_t next;
+  } *numbered;
+  uint32_t numbered_count, numbered_free;
 };
 
 /* Ends the process. A host with threads of its own sets zx_before_exit to stop

@@ -267,11 +267,19 @@ typedef struct ValueFiber {
   /* The fiber that resumed this one, or NULL for the thread's execution. */
   struct ValueFiber *resumer;
   int state, outcome, started;
+  uint32_t number; /* See zx_memory_fiber. */
 } ValueFiber;
 
 static _Thread_local ValueFiber *value_current;
 
 static void value_fiber_release(ValueFiber *f) {
+  if (f->number && f->runtime->numbered) {
+    struct ZxNumberedFiber *entry = &f->runtime->numbered[f->number - 1];
+    entry->fiber = NULL;
+    entry->next = f->runtime->numbered_free;
+    f->runtime->numbered_free = f->number;
+    f->number = 0;
+  }
   if (f->started) {
     zx_fiber_dispose(&f->fiber);
     f->started = 0;
@@ -368,8 +376,8 @@ static void value_fiber_run(ZxRuntime *r, ValueFiber *f) {
 }
 #endif
 
-ZxValue zx_fiber_value_resume(ZxRuntime *r, ZxValue fiber, ZxValue value) {
-  ValueFiber *f = value_fiber_of(fiber);
+/* Runs F until it yields, returns or raises. */
+static void value_fiber_switch(ZxRuntime *r, ValueFiber *f, ZxValue value) {
   if (f->state != FIBER_SUSPENDED) {
     zx_error("only a suspended fiber can be resumed");
   }
@@ -392,6 +400,11 @@ ZxValue zx_fiber_value_resume(ZxRuntime *r, ZxValue fiber, ZxValue value) {
   if (r->trapped) {
     zx_trap_continue(r);
   }
+}
+
+ZxValue zx_fiber_value_resume(ZxRuntime *r, ZxValue fiber, ZxValue value) {
+  ValueFiber *f = value_fiber_of(fiber);
+  value_fiber_switch(r, f, value);
   ZxValue pair[] = {zx_number(f->outcome), f->transfer};
   f->transfer = zx_void();
   ZxRoots rooted = {r->roots, pair, 2};
@@ -427,6 +440,65 @@ ZxValue zx_fiber_value_yield(ZxRuntime *r, ZxValue value) {
   return resumed;
 #endif
 }
+
+#ifdef ZX_NUMBERED_FIBERS
+static ZxRuntime *memory_runtime(ZxMemory *m) {
+  return (ZxRuntime *)(void *)((char *)m - offsetof(ZxRuntime, memory));
+}
+
+/* The memory operations that switch fibers for a program without dynamic values. Each
+   does the same as the function above for values. */
+uint32_t zx_memory_fiber(ZxMemory *m) {
+  ZxRuntime *r = memory_runtime(m);
+  ValueFiber *f = value_current;
+  if (!f || f->number) {
+    return f ? f->number : 0;
+  }
+  if (!r->numbered_free) {
+    uint32_t count = r->numbered_count ? r->numbered_count * 2 : 16;
+    void *grown = realloc(r->numbered, count * sizeof *r->numbered);
+    if (!grown) {
+      zx_error("out of memory");
+    }
+    r->numbered = grown;
+    for (uint32_t i = count; i-- > r->numbered_count;) {
+      r->numbered[i] = (struct ZxNumberedFiber){NULL, r->numbered_free};
+      r->numbered_free = i + 1;
+    }
+    r->numbered_count = count;
+  }
+  f->number = r->numbered_free;
+  r->numbered_free = r->numbered[f->number - 1].next;
+  r->numbered[f->number - 1].fiber = f;
+  return f->number;
+}
+
+uint32_t zx_memory_resume(ZxMemory *m, uint32_t number) {
+  ZxRuntime *r = memory_runtime(m);
+  ValueFiber *f =
+      number && number <= r->numbered_count ? r->numbered[number - 1].fiber : NULL;
+  if (!f) {
+    zx_error("no fiber has the number %u", number);
+  }
+  value_fiber_switch(r, f, zx_void());
+  if (f->state != FIBER_DEAD) {
+    f->transfer = zx_void();
+    return 1;
+  }
+  ZxValue result = f->transfer;
+  int raised = f->outcome == FIBER_RAISED;
+  f->transfer = zx_void();
+  value_fiber_release(f);
+  if (raised) {
+    zx_throw(r, result);
+  }
+  return 0;
+}
+
+void zx_memory_yield(ZxMemory *m) {
+  zx_fiber_value_yield(memory_runtime(m), zx_void());
+}
+#endif
 
 double zx_fiber_value_state(ZxValue fiber) {
   return value_fiber_of(fiber)->state;
