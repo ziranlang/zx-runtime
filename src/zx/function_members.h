@@ -497,7 +497,37 @@ static size_t lambda_marker(ZxValue name) {
   return name_prefix(name, "<lambda>");
 }
 
+/* Only the immediate caller of the innermost active invocation is visible.
+ * An unmarked frame (in particular strict code) is a privacy boundary. */
+static ZxValue sloppy_caller(ZxRuntime *r, ZxValue fn) {
+  ZxValue table = *parent_slot(r, PARENT_OTHERS);
+  if (table.type != ZX_OBJECT) {
+    return zx_void();
+  }
+  ZxValue key = raw_field(r, table, zx_utf8(r, "SloppyFunctions"));
+  if (key.type != ZX_OBJECT || !zx_truth(state_get(r, fn, key))) {
+    return zx_void();
+  }
+  ZxValue body = native_function_is(r, fn, call_wrapped_function) ? fn.heap->items[0] : fn;
+  for (ZxFrame *frame = r->frame; frame; frame = frame->parent) {
+    if (frame->closure.heap == body.heap && frame->parent) {
+      ZxValue caller = frame->parent->closure;
+      if (caller.type == ZX_FUNCTION) {
+        ZxValue marker = state_get(r, caller, key);
+        if (zx_truth(marker)) {
+          return marker.type == ZX_FUNCTION ? marker : caller;
+        }
+      }
+      break;
+    }
+  }
+  return zx_null();
+}
+
 static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
+  if (named(key, "caller")) {
+    return sloppy_caller(r, fn);
+  }
   if (named(key, "constructor")) {
     return zx_void();
   }

@@ -535,6 +535,14 @@ static ZxValue state_set(ZxRuntime *r, const ZxValue *args, size_t n) {
       args[1].type != ZX_OBJECT || args[2].type != ZX_STRING) {
     zx_error("a hidden state requires an ordinary object, a key object and a name");
   }
+  /* Frames execute the private body. Remember the public callable on that
+   * body for caller reflection, without retaining inactive invocations. */
+  if (native_function_is(r, args[0], call_wrapped_function) &&
+      named(args[2], "Function") &&
+      equal(args[1], named_prototype(r, zx_utf8(r, "SloppyFunctions")))) {
+    ZxValue body[] = {args[0].heap->items[0], args[1], args[2], args[0]};
+    state_set(r, body, 4);
+  }
   ZxValue *state = object_state(hidden ? args[0] : target);
   if (!state) {
     ZxValue fresh = zx_array(r, args + 1, STATE_LENGTH);
