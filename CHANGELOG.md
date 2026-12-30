@@ -41,7 +41,7 @@
 - `LOCALE` keeps its last answers and the last date formatter: a date in a named language takes 19 µs instead of 285.
 - 32-bit Android phones read local dates before 1901 and after 2038. `LOCALE` reads every installed ICU from version 68 on. Without ICU a program keeps its dates and time zones.
 - An object of the host keeps the fields that a program gives it, and `DELETE` asks the host too.
-- `PROPERTY_DEFINE` on an object with its own rules asks that object, also in a program with an HTML page.
+- `PROPERTY_DEFINE` on an object with its own rules asks that object, also in a program with an HTML page. `PROPERTY_SET` of a list writes to the receiver that it is given.
 - `FUNCTION_WRAP` can give a function its receiver and the function being constructed together.
 - `FUNCTION_WRAP` gives a function the plain list of its arguments; the arguments object is made by `ziran/javascript`.
 - Code that only some programs need is marked (`parts.h`), so a web build can leave out what its program never reaches. Everywhere else the marks are nothing.

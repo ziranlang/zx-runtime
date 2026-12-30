@@ -914,7 +914,9 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
       return zx_boolean(record_write(r, target, key, third, n > 3 ? args[3] : target));
     }
     if (target.type == ZX_ARRAY) {
-      return zx_boolean(array_write(r, target, key, third));
+      return zx_boolean(n > 3 && !equal(target, args[3])
+                            ? record_write(r, target, key, third, args[3])
+                            : array_write(r, target, key, third));
     }
     zx_set(r, target, key, third);
     return zx_boolean(1);

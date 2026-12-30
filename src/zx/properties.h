@@ -248,7 +248,8 @@ static int record_write(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue value
         v.type == ZX_ARRAY ? array_fields(r, v, 0) : property_storage(r, v, 0);
     size_t index;
     int indexed =
-        v.type == ZX_ARRAY && array_key(key, &index) && array_own_index(r, v, index);
+        v.type == ZX_ARRAY &&
+        (array_key(key, &index) ? array_own_index(r, v, index) : named(key, "length"));
     if (!indexed && !own_field(r, fields, key)) {
       v = v.type == ZX_OBJECT  ? record_parent(r, v, key)
           : v.type == ZX_ARRAY ? array_parent(r, v, key)
