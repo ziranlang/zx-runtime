@@ -112,7 +112,9 @@ uint32_t zx_memory_roots(ZxMemory *m, uint32_t bounds, uint32_t to, uint32_t cap
   RootSearch search = {m, low, high > low ? high - low : 0, to, capacity, 0, 0};
   /* The registers that a call keeps can hold values of the functions below. */
   uintptr_t kept[12] = {0};
-#if defined(__x86_64__)
+#if defined(__ZIRAN__)
+  __builtin_saved_registers(kept);
+#elif defined(__x86_64__)
   __asm__ volatile("movq %%rbx, (%0)\n movq %%rbp, 8(%0)\n movq %%r12, 16(%0)\n"
                    " movq %%r13, 24(%0)\n movq %%r14, 32(%0)\n movq %%r15, 40(%0)"
                    :

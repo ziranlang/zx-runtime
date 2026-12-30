@@ -3,6 +3,7 @@
 #include "../../modules/math/decimal.h"
 #include <float.h>
 #include <math.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -344,6 +345,68 @@ ZxValue zx_parse_number(ZxValue value, int integer, uint32_t radix) {
   return zx_number(number);
 }
 
+/* bits * 2^exponent, with the top bit set unless the number is 0. Processors disagree
+ * about long double, so what needs 64 significant bits is written out. */
+typedef struct {
+  uint64_t bits;
+  int exponent;
+} WideNumber;
+
+static WideNumber wide_number(uint64_t bits, int exponent) {
+  while (bits && !(bits >> 63)) {
+    bits <<= 1;
+    exponent--;
+  }
+  return (WideNumber){bits, bits ? exponent : INT_MIN};
+}
+
+static WideNumber wide_double(double value) {
+  int exponent;
+  double mantissa = frexp(value, &exponent);
+  return wide_number((uint64_t)ldexp(mantissa, 53), exponent - 53);
+}
+
+/* The product with a number below 64, rounded to the nearest, ties to even. */
+static WideNumber wide_times(WideNumber n, unsigned by) {
+  uint64_t low = (n.bits & UINT32_MAX) * by, high = (n.bits >> 32) * by + (low >> 32);
+  uint64_t bits = high << 32 | (low & UINT32_MAX), top = high >> 32;
+  if (!top) {
+    return wide_number(bits, n.exponent);
+  }
+  int shift = 0;
+  while (top >> shift) {
+    shift++;
+  }
+  uint64_t half = (uint64_t)1 << (shift - 1), rest = bits & (2 * half - 1);
+  bits = top << (64 - shift) | bits >> shift;
+  bits += rest > half || (rest == half && (bits & 1));
+  if (!bits) {
+    return (WideNumber){(uint64_t)1 << 63, n.exponent + shift + 1};
+  }
+  return (WideNumber){bits, n.exponent + shift};
+}
+
+static int wide_less(WideNumber a, WideNumber b) {
+  return a.exponent != b.exponent ? a.exponent < b.exponent : a.bits < b.bits;
+}
+
+/* 1 - n for 0 <= n < 1, rounded like a product. */
+static WideNumber wide_rest(WideNumber n) {
+  int shift = n.bits ? -64 - n.exponent : 65;
+  if (!shift) {
+    return wide_number(0 - n.bits, -64);
+  }
+  uint64_t half = shift <= 64 ? (uint64_t)1 << (shift - 1) : 0;
+  uint64_t whole = shift < 64 ? n.bits >> shift : 0;
+  uint64_t rest = shift > 64 ? 0 : n.bits & (2 * half - 1), bits = 0 - whole;
+  if (rest) {
+    /* What is left of the last bit is 2 * half - rest. */
+    bits--;
+    bits += rest < half || (rest == half && (bits & 1));
+  }
+  return bits ? wide_number(bits, -64) : (WideNumber){(uint64_t)1 << 63, -63};
+}
+
 /* Convert the integer significand by shifting one binary digit at a time.
  * Keeping all integer digits avoids a lossy double division for large values. */
 ZxValue zx_radix_string(ZxRuntime *r, double number, double base) {
@@ -382,21 +445,30 @@ ZxValue zx_radix_string(ZxRuntime *r, double number, double base) {
   while (count) {
     result[at++] = alphabet[digits[--count]];
   }
-  long double fraction = value - floor(value);
-  if (fraction) {
+  WideNumber fraction = wide_double(value - floor(value));
+  if (fraction.bits) {
     result[at++] = '.';
     /* Stop as soon as the prefix rounds back to the input. An exact power
      * of two has a smaller spacing to its predecessor. */
-    long double lower = (long double)(value - nextafter(value, 0)) / 2;
-    long double upper = (long double)(nextafter(value, INFINITY) - value) / 2;
-    while (fraction && at < sizeof result - 1) {
-      fraction *= radix;
-      lower *= radix;
-      upper *= radix;
-      unsigned d = (unsigned)fraction;
-      fraction -= d;
-      int down = fraction < lower, up = 1 - fraction < upper;
-      if (up && (!down || fraction > 0.5L || (fraction == 0.5L && (d & 1)))) {
+    WideNumber lower = wide_double(value - nextafter(value, 0));
+    WideNumber upper = wide_double(nextafter(value, INFINITY) - value);
+    lower.exponent--;
+    upper.exponent--;
+    const WideNumber middle = {(uint64_t)1 << 63, -64};
+    while (fraction.bits && at < sizeof result - 1) {
+      fraction = wide_times(fraction, radix);
+      lower = wide_times(lower, radix);
+      upper = wide_times(upper, radix);
+      unsigned d = 0;
+      if (fraction.exponent > -64) {
+        d = (unsigned)(fraction.bits >> -fraction.exponent);
+        fraction =
+            wide_number(fraction.bits & (((uint64_t)1 << -fraction.exponent) - 1),
+                        fraction.exponent);
+      }
+      int down = wide_less(fraction, lower), up = wide_less(wide_rest(fraction), upper);
+      int above = wide_less(middle, fraction);
+      if (up && (!down || above || (!wide_less(fraction, middle) && (d & 1)))) {
         d++;
         while (d == radix) {
           if (result[at - 1] == '.') {

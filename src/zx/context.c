@@ -227,6 +227,12 @@ static void *context_make(void *stack, size_t size, void (*entry)(void)) {
 
 #elif defined(__x86_64__)
 
+#ifdef __ZIRAN__
+/* Ziran writes the instructions below for this. */
+void zx_context_switch(void **save, void *load) {
+  __builtin_switch_stack(save, load);
+}
+#else
 __asm__(".text\n" ZX_SWITCH_BEGIN "  pushq %rbp\n"
         "  pushq %rbx\n"
         "  pushq %r12\n"
@@ -247,6 +253,7 @@ __asm__(".text\n" ZX_SWITCH_BEGIN "  pushq %rbp\n"
         "  popq %rbx\n"
         "  popq %rbp\n"
         "  ret\n" ZX_SWITCH_END);
+#endif
 
 static void *context_make(void *stack, size_t size, void (*entry)(void)) {
   uintptr_t top = ((uintptr_t)stack + size) & ~(uintptr_t)15;

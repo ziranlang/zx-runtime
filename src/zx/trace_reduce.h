@@ -604,8 +604,8 @@ static int zx_trace_columns(const ZxScalarTrace *primary, const ZxScalarTrace *o
        (!zx_reduce_tail(idle, counter, fork + 1, v, &skip) || skip != stride))) {
     return 0;
   }
-  /* Bound scratch by the validated trace length, including unrolled copies. */
-  double input[ZX_REDUCE_WIDTH], rows[t->count][ZX_REDUCE_WIDTH];
+  /* The trace was checked to have no more steps, including unrolled copies. */
+  double input[ZX_REDUCE_WIDTH], rows[ZX_TRACE_STEPS][ZX_REDUCE_WIDTH];
   const double *sources[ZX_TRACE_REGS + ZX_TRACE_STEPS] = {0}, *filter = NULL;
   /* Only broadcast numbers that remain unchanged on both backedges.
      The sign of a runtime stride is itself an entry guard. */
@@ -625,7 +625,7 @@ static int zx_trace_columns(const ZxScalarTrace *primary, const ZxScalarTrace *o
     sources[id] = stable[used++];
   }
   sources[counter] = input;
-  ZxColumn columns[t->count];
+  ZxColumn columns[ZX_TRACE_STEPS];
   const double *increments[ZX_REDUCE_STEPS];
   unsigned count = 0, partial = sum, additions = 0, subtract = 0;
   for (unsigned i = 0; i < t->count - !state; ++i) {
