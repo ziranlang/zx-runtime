@@ -10,6 +10,7 @@
 
 #include "context.h"
 #include "memory.h"
+#include "opcodes.h"
 #include <stddef.h>
 
 #ifndef ZX_ROOTS_UNKNOWN
@@ -122,9 +123,50 @@ static uintptr_t root_stack_end(const ZxFiber *fiber) {
   return high;
 }
 
-/* Not part of its caller, so that the frame of that one lies above. */
-static __attribute__((noinline)) void root_running(RootSearch *s, uintptr_t end) {
-  root_range(s, zx_stack_end(), end);
+/* The space between two ordinary interpreter activations at a direct call
+   holds dispatch scratch, including spills from previous instructions. The
+   caller's arguments and all live registers are on the value stack. Never
+   cross a native, provider or indirect call. Compiled code can enter typed
+   functions without frames, after installing the linear memory globals. */
+static void root_host_stack(RootSearch *s, const ZxRuntime *r, const ZxFrame *frame,
+                            uintptr_t from, uintptr_t end) {
+  /* A provider can reenter the interpreter with a guest address in a
+     callee-saved register. Any younger call can spill that register. */
+  for (const ZxFrame *f = frame; f; f = f->parent) {
+    if (f->native) {
+      root_range(s, from, end);
+      return;
+    }
+  }
+  if (!s->memory->globals) {
+    for (const ZxFrame *child = frame; child && child->parent; child = child->parent) {
+      const ZxFrame *parent = child->parent;
+      uintptr_t low = (uintptr_t)child, high = (uintptr_t)parent;
+      if (!child->root_pc || !parent->root_pc || low < from || high <= low ||
+          high > end || high - low < sizeof *child) {
+        continue;
+      }
+      const ZxFunction *f = r->program.functions + parent->closure.heap->function;
+      if (!f->decoded || !f->code || parent->root_pc > f->length || f->native ||
+          f->result == ZX_RESULT_ASYNC) {
+        continue;
+      }
+      const ZxInstruction *call = f->code + parent->root_pc - 1;
+      const ZxFunction *callee = r->program.functions + child->closure.heap->function;
+      if (call->op == ZX_OP_DIRECT && call->count >= 2 &&
+          call->args[1] == child->closure.heap->function && callee->decoded &&
+          !callee->native && callee->result != ZX_RESULT_ASYNC) {
+        root_range(s, from, low + sizeof *child);
+        from = high;
+      }
+    }
+  }
+  root_range(s, from, end);
+}
+
+static __attribute__((noinline)) void root_running(RootSearch *s, const ZxRuntime *r,
+                                                   uintptr_t end) {
+  root_host_stack(s, r, r->frame, zx_stack_end(), end);
 }
 
 uint32_t zx_memory_roots(ZxMemory *m, uint32_t bounds, uint32_t to, uint32_t capacity) {
@@ -171,13 +213,13 @@ uint32_t zx_memory_roots(ZxMemory *m, uint32_t bounds, uint32_t to, uint32_t cap
                    : "memory");
 #endif
   root_range(&search, (uintptr_t)kept, (uintptr_t)(kept + 12));
-  root_running(&search, running ? root_stack_end(running) : main_end);
+  root_running(&search, r, running ? root_stack_end(running) : main_end);
   root_execution(&search, r, r->frame, r->stack_base, r->stack, m->stack,
                  m->stack_limit, m->stack_bytes);
   /* A fiber that runs holds what waits below it. */
   for (const ZxFiber *f = running; f; f = f->outer) {
-    root_range(&search, (uintptr_t)f->caller,
-               f->outer ? root_stack_end(f->outer) : main_end);
+    root_host_stack(&search, r, f->frame, (uintptr_t)f->caller,
+                    f->outer ? root_stack_end(f->outer) : main_end);
   }
   for (const ZxFiber *f = r->fibers; f; f = f->next) {
     root_execution(&search, r, f->frame, f->base, f->stack, f->memory_stack,
@@ -187,7 +229,8 @@ uint32_t zx_memory_roots(ZxMemory *m, uint32_t bounds, uint32_t to, uint32_t cap
       active = active->outer;
     }
     if (!active) {
-      root_range(&search, (uintptr_t)f->context.saved, root_stack_end(f));
+      root_host_stack(&search, r, f->frame, (uintptr_t)f->context.saved,
+                      root_stack_end(f));
     }
   }
   for (uint32_t i = 0; i < r->program.module_count; i++) {
