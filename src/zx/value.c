@@ -1286,6 +1286,9 @@ int zx_string_order(ZxValue left, ZxValue right) {
   return first < second ? -1 : first > second;
 }
 
+/* The longest text that joining or repeating makes, in UTF-16 code units. */
+#define ZX_STRING_LIMIT ((size_t)0x1fffffe8)
+
 /* Texts below this length are copied by each join. */
 enum { TEXT_ROOM_MIN = 512 };
 
@@ -1388,8 +1391,12 @@ ZxValue zx_join_strings(ZxRuntime *r, ZxValue left, ZxValue right) {
   if (!first && (bytes || right.heap->builtin != ZX_HEAP_BYTES)) {
     return right;
   }
-  if (second > SIZE_MAX / sizeof(uint16_t) - first) {
-    zx_error("string length overflow");
+  size_t limit =
+      left.heap->builtin == ZX_HEAP_BYTES || right.heap->builtin == ZX_HEAP_BYTES
+          ? SIZE_MAX / sizeof(uint16_t)
+          : ZX_STRING_LIMIT;
+  if (first > limit || second > limit - first) {
+    zx_throw_error(r, ZX_BUILTIN_RANGE_ERROR, "invalid string length");
   }
   /* Rejoining chunks of an imported buffer can reuse its immutable storage.
    * Ignore small appends and prepends so repeated growth remains linear.
@@ -1649,6 +1656,7 @@ static bool template_array(ZxValue v) {
 
 static ZxValue array_from_constructor(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 static ZxValue iterator_dispatch(ZxRuntime *, ZxValue, ZxValue);
+static ZxValue iterator_of(ZxRuntime *, ZxValue, int);
 static ZxValue iterator_open(ZxRuntime *, ZxValue, int);
 static ZxValue iterator_call(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
@@ -3425,7 +3433,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   }
   if (id == ZX_BUILTIN_ITERATOR_OPEN) {
     ZX_ONLY_BUILTIN(ZX_BUILTIN_ITERATOR_OPEN);
-    return iterator_open(r, n ? args[0] : zx_void(), 0).heap->items[0];
+    return iterator_of(r, n ? args[0] : zx_void(), 0);
   }
   if (id == ZX_BUILTIN_JSX_BINDING) {
     ZX_ONLY_BUILTIN(ZX_BUILTIN_JSX_BINDING);
@@ -4521,8 +4529,8 @@ static ZxValue join_elements(ZxRuntime *r, ZxValue array, ZxValue separator,
     return zx_utf8(r, "");
   }
   size_t width = separator.heap->length;
-  if (width && (count - 1) > SIZE_MAX / width) {
-    numeric_range_error(r, "joined array is too long");
+  if (width && (count - 1) > ZX_STRING_LIMIT / width) {
+    numeric_range_error(r, "invalid string length");
   }
   size_t length = (count - 1) * width;
   ZxValue fields = heap(r, ZX_ARRAY, count);
@@ -4536,8 +4544,8 @@ static ZxValue join_elements(ZxRuntime *r, ZxValue array, ZxValue separator,
     }
     ZxValue text = value.type == ZX_ARRAY ? join_elements(r, value, zx_void(), &path)
                                           : zx_text(r, value);
-    if (text.heap->length > SIZE_MAX - length) {
-      numeric_range_error(r, "joined array is too long");
+    if (text.heap->length > ZX_STRING_LIMIT - length) {
+      numeric_range_error(r, "invalid string length");
     }
     fields.heap->items[i] = text;
     length += text.heap->length;

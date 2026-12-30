@@ -66,7 +66,8 @@ static int parentless_items(ZxRuntime *r, ZxValue *value) {
                                     own_items(r, value));
 }
 
-static ZxValue iterator_open(ZxRuntime *r, ZxValue value, int require_iterable) {
+/* The iterator of VALUE, whose "next" the caller reads. */
+static ZxValue iterator_of(ZxRuntime *r, ZxValue value, int require_iterable) {
   if (!proxy_object(value) && value.type != ZX_STRING) {
     property_error(r, "expected an iterable or iterator");
   }
@@ -77,9 +78,15 @@ static ZxValue iterator_open(ZxRuntime *r, ZxValue value, int require_iterable) 
       (require_iterable || (open.type != ZX_VOID && open.type != ZX_NULL))) {
     value = iterator_invoke(r, value, open);
   }
-  ZxValue result = iterator_direct(r, value);
+  if (!proxy_object(value)) {
+    property_error(r, "expected an iterator object");
+  }
   r->roots = roots.parent;
-  return result;
+  return value;
+}
+
+static ZxValue iterator_open(ZxRuntime *r, ZxValue value, int require_iterable) {
+  return iterator_direct(r, iterator_of(r, value, require_iterable));
 }
 
 static ZxValue iterator_return(ZxRuntime *r, ZxValue source) {

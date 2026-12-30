@@ -1,13 +1,14 @@
 /* Measure substitutions before allocating the result. Guest callbacks run only
  * in the first pass and their strings remain reachable across later calls. */
 typedef struct {
+  ZxRuntime *r;
   uint16_t *text;
   size_t length;
 } Replacement;
 
 static void emit_units(Replacement *out, const uint16_t *text, size_t size) {
   if (size > ZX_STRING_LIMIT - out->length) {
-    zx_error("replacement string is too long");
+    numeric_range_error(out->r, "invalid string length");
   }
   if (out->text && size) {
     memcpy(out->text + out->length, text, size * sizeof *text);
@@ -97,7 +98,7 @@ static ZxValue string_replace(ZxRuntime *r, ZxValue input, ZxValue match,
   r->roots = &roots;
   ZxValue result = zx_void();
   for (int pass = 0; pass < 2; pass++) {
-    Replacement out = {pass ? result.heap->text : NULL, 0};
+    Replacement out = {r, pass ? result.heap->text : NULL, 0};
     size_t copied = 0, index = 0;
     for (size_t at = 0; at <= length && width <= length - at;) {
       at = string_find_units(input.heap, match.heap, at);

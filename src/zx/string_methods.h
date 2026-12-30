@@ -246,9 +246,6 @@ static ZxValue string_fields(ZxRuntime *r, ZxValue value, ZxValue delimiter,
   return result;
 }
 
-/* Limit constructed strings before multiplying a repetition count or allocating
- * a guest-controlled amount of memory. Lengths are UTF-16 code units. */
-#define ZX_STRING_LIMIT ((size_t)0x1fffffe8)
 #include "string_replace.h"
 
 static ZxValue string_fill(ZxRuntime *r, ZxValue value, ZxValue fill, size_t count,
