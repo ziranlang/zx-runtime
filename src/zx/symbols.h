@@ -11,7 +11,7 @@ static void symbol_trace(void *data, void (*mark)(ZxValue)) {
   mark(((SymbolData *)data)->description);
 }
 
-static const ZxClass symbol_class = {"Symbol", free, symbol_trace};
+static const ZxClass symbol_class = {"Symbol", free, symbol_trace, NULL};
 
 static SymbolData *symbol_data(ZxValue value) {
   return ZX_EXISTS(ZX_PART_SYMBOL) ? zx_userdata_data(value, &symbol_class) : NULL;

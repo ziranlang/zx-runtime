@@ -17,7 +17,7 @@ static void exotic_trace(void *data, void (*mark)(ZxValue)) {
   mark(exotic->hidden);
 }
 
-static const ZxClass exotic_class = {"Exotic", free, exotic_trace};
+static const ZxClass exotic_class = {"Exotic", free, exotic_trace, NULL};
 
 static ExoticData *exotic_data(ZxValue value) {
   if (value.type == ZX_FUNCTION && value.heap->builtin == ZX_HEAP_NATIVE &&

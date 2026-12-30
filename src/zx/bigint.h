@@ -4,7 +4,7 @@
 
 typedef ZiranBigInt BigInt;
 
-static const ZxClass bigint_class = {"BigInt", free, NULL};
+static const ZxClass bigint_class = {"BigInt", free, NULL, NULL};
 static int named(ZxValue, const char *);
 static double property_number(ZxRuntime *, ZxValue);
 

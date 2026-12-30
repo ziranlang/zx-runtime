@@ -47,7 +47,7 @@ static void pattern_free(void *p) {
   free(pattern);
 }
 
-static const ZxClass pattern_class = {"Pattern", pattern_free, NULL};
+static const ZxClass pattern_class = {"Pattern", pattern_free, NULL, NULL};
 
 static int pattern_integer(ZxValue value, double limit) {
   return value.type == ZX_NUMBER && value.number >= 0 && value.number < limit &&

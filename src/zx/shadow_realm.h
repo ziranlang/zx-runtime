@@ -43,7 +43,7 @@ static void realm_exchange(ZxRuntime *r) {
 #endif
 }
 
-static const ZxClass shadow_class = {"ShadowRealm", NULL, NULL};
+static const ZxClass shadow_class = {"ShadowRealm", NULL, NULL, NULL};
 
 static void switch_realm(ZxRuntime *r, ZxValue next) {
   realm_exchange(r);

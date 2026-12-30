@@ -179,7 +179,7 @@ static void promise_trace(void *data, void (*mark)(ZxValue)) {
   mark(promise->value);
 }
 
-const ZxClass zx_promise_class = {"Promise", promise_finalize, promise_trace};
+const ZxClass zx_promise_class = {"Promise", promise_finalize, promise_trace, NULL};
 
 static uint32_t parent_module(ZxRuntime *, ZxValue function);
 

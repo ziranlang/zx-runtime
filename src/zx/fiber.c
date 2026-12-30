@@ -302,7 +302,7 @@ static void value_fiber_trace(void *data, void (*mark)(ZxValue)) {
 }
 
 static const ZxClass value_fiber_class = {"fiber", value_fiber_finalize,
-                                          value_fiber_trace};
+                                          value_fiber_trace, NULL};
 
 static ValueFiber *value_fiber_of(ZxValue value) {
   if (value.type != ZX_USERDATA || value.heap->userdata_class != &value_fiber_class) {

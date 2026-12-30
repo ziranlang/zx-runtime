@@ -55,8 +55,8 @@ static unsigned char *view_bytes(NumericView *view) {
   return buffer->shared->data + view->offset;
 }
 
-static const ZxClass buffer_class = {"ArrayBuffer", release_buffer, NULL};
-static const ZxClass shared_buffer_class = {"SharedArrayBuffer", release_buffer, NULL};
+static const ZxClass buffer_class = {"ArrayBuffer", release_buffer, NULL, NULL};
+static const ZxClass shared_buffer_class = {"SharedArrayBuffer", release_buffer, NULL, NULL};
 
 static NumericBuffer *as_buffer(ZxValue v) {
   if (!ZX_EXISTS(ZX_PART_VIEW)) {
@@ -81,7 +81,7 @@ static int refresh_view(NumericView *view) {
   return 1;
 }
 
-static const ZxClass view_class = {"TypedArray", free, trace_view};
+static const ZxClass view_class = {"TypedArray", free, trace_view, NULL};
 
 static NumericView *as_view(ZxValue v) {
   if (!ZX_EXISTS(ZX_PART_VIEW)) {

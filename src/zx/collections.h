@@ -44,12 +44,12 @@ static void collection_trace(void *data, void (*mark)(ZxValue)) {
 }
 
 static const ZxClass collection_classes[] = {
-    {"Map", collection_free, collection_trace},
-    {"Set", collection_free, collection_trace},
-    {"WeakMap", collection_free, collection_trace},
-    {"WeakSet", collection_free, collection_trace},
-    {"WeakRef", collection_free, collection_trace},
-    {"FinalizationRegistry", collection_free, collection_trace}};
+    {"Map", collection_free, collection_trace, NULL},
+    {"Set", collection_free, collection_trace, NULL},
+    {"WeakMap", collection_free, collection_trace, NULL},
+    {"WeakSet", collection_free, collection_trace, NULL},
+    {"WeakRef", collection_free, collection_trace, NULL},
+    {"FinalizationRegistry", collection_free, collection_trace, NULL}};
 
 static const char *zx_collection_name(int index) {
   const int count = sizeof collection_classes / sizeof *collection_classes;

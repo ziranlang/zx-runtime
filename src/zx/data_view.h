@@ -1,6 +1,6 @@
 /* DataView offsets are relative to the view, can be unaligned, and default to
  * big-endian. Reuse the numeric view conversions on a single local element. */
-static const ZxClass data_view_class = {"DataView", free, trace_view};
+static const ZxClass data_view_class = {"DataView", free, trace_view, NULL};
 
 static ZxValue data_view_method(ZxRuntime *r, NumericView *view, int kind, int writing,
                                 const ZxValue *args, size_t count) {
