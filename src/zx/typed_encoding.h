@@ -31,6 +31,10 @@ static ZxValue encode_bytes(ZxRuntime *r, NumericView *view, bool hex,
                             ZxValue options) {
   const char *digits = hex ? hex_digits : alphabet(r, options);
   int omit = !hex && zx_truth(codec_option(r, options, "omitPadding"));
+  /* Reading the options can detach or shrink the buffer. */
+  if (!refresh_view(view)) {
+    property_error(r, "out-of-bounds typed array");
+  }
   size_t count = view->length;
   if (count > (SIZE_MAX - 4) / 4) {
     zx_throw_error(r, ZX_BUILTIN_RANGE_ERROR, "encoded value too long");
@@ -177,6 +181,9 @@ static ZxValue decode_view(ZxRuntime *r, NumericView *dest, bool hex,
   bool strict = named(mode, "strict"), partial = named(mode, "stop-before-partial");
   if (!partial && !strict && mode.type != ZX_VOID && !named(mode, "loose")) {
     zx_throw_error(r, ZX_BUILTIN_TYPE_ERROR, "invalid last chunk handling");
+  }
+  if (dest && !refresh_view(dest)) {
+    property_error(r, "out-of-bounds typed array");
   }
   ByteProgress done =
       decode_bytes(r, args[0], dest ? view_bytes(dest) : NULL,

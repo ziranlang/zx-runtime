@@ -71,6 +71,44 @@ static void define_species(ZxRuntime *r, ZxValue fields) {
 
 static ZxValue call_wrapped_function(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
+static const struct {
+  short id, kind;
+} constructors[] = {{ZX_BUILTIN_OBJECT, PARENT_RECORD},
+                    {ZX_BUILTIN_BOOLEAN, PARENT_BOOLEAN},
+                    {ZX_BUILTIN_NUMBER, PARENT_NUMBER},
+                    {ZX_BUILTIN_STRING, PARENT_TEXT},
+                    {ZX_BUILTIN_ARRAY, PARENT_LIST},
+                    {ZX_BUILTIN_MAP, PARENT_TABLES},
+                    {ZX_BUILTIN_SET, PARENT_TABLES + 1},
+                    {ZX_BUILTIN_WEAK_MAP, PARENT_TABLES + 2},
+                    {ZX_BUILTIN_WEAK_SET, PARENT_TABLES + 3},
+                    {ZX_BUILTIN_WEAK_REF, PARENT_TABLES + 4},
+                    {ZX_BUILTIN_FINALIZATION_REGISTRY, PARENT_TABLES + 5},
+
+#define ERROR_CTOR(id, name) {id, PARENT_ERRORS + id - ZX_BUILTIN_ERROR},
+                    ZX_ERROR_CLASSES(ERROR_CTOR)
+#undef ERROR_CTOR
+};
+
+/* The kind of value that this builtin constructs, or 0. */
+static int constructor_kind(int id) {
+  for (size_t i = 0; i < sizeof constructors / sizeof *constructors; i++) {
+    if (constructors[i].id == id) {
+      return constructors[i].kind;
+    }
+  }
+  return 0;
+}
+
+/* Gives a constructor's FIELDS the prototype. While that is being made it can already
+ * need the fields, and gets its place when it is there. */
+static void constructor_parent(ZxRuntime *r, ZxValue fields, int kind) {
+  ZxImageParent *parent = image_parent(r, kind);
+  if (parent && (parent_slot(r, kind)->type != ZX_VOID || !parent->making)) {
+    builtin_field(r, fields, "prototype", intrinsic_prototype(r, kind), 0);
+  }
+}
+
 static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
   ZxHeap *h = fn.heap;
   if (h->builtin == ZX_HEAP_NATIVE && h->function_properties) {
@@ -101,6 +139,7 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
         builtin_field(r, fields, "prototype", proto, PROP_WRITE);
       }
     }
+    constructor_parent(r, fields, constructor_kind(h->builtin));
     if (species && ZX_EXISTS(ZX_PART_SYMBOL)) {
       define_species(r, fields);
     }
@@ -111,19 +150,16 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
       ZX_MAKES_BUILTIN(ZX_BUILTIN_FROM_CHAR_CODE);
       ZX_MAKES_BUILTIN(ZX_BUILTIN_FROM_CODE_POINT);
       ZX_MAKES_BUILTIN(ZX_BUILTIN_STRING_RAW);
-      builtin_field(r, fields, "prototype", intrinsic_prototype(r, PARENT_TEXT), 0);
       methods = string_statics;
       count = sizeof string_statics / sizeof *string_statics;
     } else if (h->builtin == ZX_BUILTIN_OBJECT) {
       /* ziran/javascript/primitive defines the static methods. */
       ZX_ONLY_BUILTIN(ZX_BUILTIN_OBJECT);
-      builtin_field(r, fields, "prototype", intrinsic_prototype(r, PARENT_RECORD), 0);
     } else if (h->builtin == ZX_BUILTIN_NUMBER) {
       ZX_ONLY_BUILTIN(ZX_BUILTIN_NUMBER);
       ZX_MAKES_BUILTINS(ZX_BUILTIN_IS_FINITE, ZX_BUILTIN_IS_SAFE_INTEGER);
       ZX_MAKES_BUILTIN(ZX_BUILTIN_PARSE_FLOAT);
       ZX_MAKES_BUILTIN(ZX_BUILTIN_PARSE_INT);
-      builtin_field(r, fields, "prototype", intrinsic_prototype(r, PARENT_NUMBER), 0);
       builtin_field(r, fields, "EPSILON", zx_number(DBL_EPSILON), 0);
       builtin_field(r, fields, "MAX_SAFE_INTEGER", zx_number(9007199254740991.), 0);
       builtin_field(r, fields, "MAX_VALUE", zx_number(DBL_MAX), 0);
@@ -148,35 +184,6 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
     }
   }
   return h->data ? (ZxValue){ZX_OBJECT, .heap = h->data} : zx_void();
-}
-
-static const struct {
-  short id, kind;
-} constructors[] = {{ZX_BUILTIN_OBJECT, PARENT_RECORD},
-                    {ZX_BUILTIN_BOOLEAN, PARENT_BOOLEAN},
-                    {ZX_BUILTIN_NUMBER, PARENT_NUMBER},
-                    {ZX_BUILTIN_STRING, PARENT_TEXT},
-                    {ZX_BUILTIN_ARRAY, PARENT_LIST},
-                    {ZX_BUILTIN_MAP, PARENT_TABLES},
-                    {ZX_BUILTIN_SET, PARENT_TABLES + 1},
-                    {ZX_BUILTIN_WEAK_MAP, PARENT_TABLES + 2},
-                    {ZX_BUILTIN_WEAK_SET, PARENT_TABLES + 3},
-                    {ZX_BUILTIN_WEAK_REF, PARENT_TABLES + 4},
-                    {ZX_BUILTIN_FINALIZATION_REGISTRY, PARENT_TABLES + 5},
-
-#define ERROR_CTOR(id, name) {id, PARENT_ERRORS + id - ZX_BUILTIN_ERROR},
-                    ZX_ERROR_CLASSES(ERROR_CTOR)
-#undef ERROR_CTOR
-};
-
-/* The kind of value that this builtin constructs, or 0. */
-static int constructor_kind(int id) {
-  for (size_t i = 0; i < sizeof constructors / sizeof *constructors; i++) {
-    if (constructors[i].id == id) {
-      return constructors[i].kind;
-    }
-  }
-  return 0;
 }
 
 /* A global may have been rebound since compilation, even to another wrapper

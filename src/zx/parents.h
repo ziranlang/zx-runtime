@@ -107,6 +107,9 @@ static int parent_run(ZxRuntime *r, ZxValue maker, ZxValue kind, ZxValue *made) 
   return done;
 }
 
+static int constructor_kind(int);
+static void constructor_parent(ZxRuntime *, ZxValue, int);
+
 /* The parent of a kind that the image names, made when this is the first need. */
 static ZX_RARE ZxValue parent_make(ZxRuntime *r, int kind) {
   ZxImageParent *parent = image_parent(r, kind);
@@ -144,6 +147,11 @@ static ZX_RARE ZxValue parent_make(ZxRuntime *r, int kind) {
   *parent_slot(r, kind) = live[2];
   zx_parents_changed(r);
   methods_adopt(r, kind, parent_fields(r, live[2], 0));
+  ZxValue maker = raw_field(r, live[2], zx_utf8(r, "constructor"));
+  if (maker.type == ZX_FUNCTION && constructor_kind(maker.heap->builtin) == kind &&
+      maker.heap->data) {
+    constructor_parent(r, (ZxValue){ZX_OBJECT, .heap = maker.heap->data}, kind);
+  }
   r->roots = roots.parent;
   return live[2];
 }

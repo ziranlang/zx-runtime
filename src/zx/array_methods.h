@@ -1711,7 +1711,8 @@ static int view_set(ZxRuntime *r, NumericView *view, const ZxValue *args, size_t
 static int view_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *args,
                      size_t n, ZxValue *out) {
   NumericView *view = as_view(value);
-  if (!refresh_view(view) && core != CORE_VIEW_SUBARRAY) {
+  /* The codecs read their options first. */
+  if (!refresh_view(view) && core != CORE_VIEW_SUBARRAY && core < CORE_VIEW_BASE64) {
     property_error(r, "out-of-bounds typed array");
   }
   if (!plain_positions(core, args, n)) {

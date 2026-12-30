@@ -66,11 +66,6 @@ static ZxValue error_new(ZxRuntime *r, int id, const ZxValue *args, size_t count
   ZxValue live[] = {zx_void(), zx_void()};
   ZxRoots roots = {r->roots, live, 2};
   r->roots = &roots;
-  if (id == ZX_BUILTIN_AGGREGATE_ERROR) {
-    ZxValue iterable = count ? args[0] : zx_void();
-    ZX_ONLY_BUILTIN(ZX_BUILTIN_AGGREGATE_ERROR);
-    live[1] = zx_call(r, zx_builtin(r, ZX_BUILTIN_ARRAY_FROM), &iterable, 1);
-  }
   ZxValue result = live[0] = zx_object(r, NULL, NULL, 0);
   result.heap->builtin = id;
   if (count > index && args[index].type != ZX_VOID) {
@@ -85,6 +80,9 @@ static ZxValue error_new(ZxRuntime *r, int id, const ZxValue *args, size_t count
     }
   }
   if (id == ZX_BUILTIN_AGGREGATE_ERROR) {
+    ZxValue iterable = count ? args[0] : zx_void();
+    ZX_ONLY_BUILTIN(ZX_BUILTIN_AGGREGATE_ERROR);
+    live[1] = zx_call(r, zx_builtin(r, ZX_BUILTIN_ARRAY_FROM), &iterable, 1);
     error_field(r, result, "errors", live[1]);
   }
   error_field(r, result, "stack", error_stack(r, result));
