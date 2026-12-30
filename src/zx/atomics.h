@@ -49,6 +49,7 @@ static int atomic_matches(void *address, unsigned width, uint64_t expected) {
 #include <errno.h>
 
 typedef struct AtomicSleeper {
+  ZxRuntime *agent;
   void *address;
   pthread_cond_t wake;
   int notified;
@@ -72,8 +73,21 @@ static unsigned atomic_signal(void *address, unsigned count) {
   return n;
 }
 
-static const char *atomic_sleep(void *address, unsigned width, uint64_t expected,
-                                double timeout) {
+/* Termination must also release a worker parked in an infinite wait. Serialize
+ * the permission change with queue insertion so a wake cannot be lost. */
+void zx_stop_waiting(ZxRuntime *r) {
+  pthread_mutex_lock(&atomic_lock);
+  __atomic_store_n(&r->nonblocking_agent, 1, __ATOMIC_RELEASE);
+  for (AtomicSleeper *s = atomic_sleepers; s; s = s->next) {
+    if (s->agent == r) {
+      pthread_cond_signal(&s->wake);
+    }
+  }
+  pthread_mutex_unlock(&atomic_lock);
+}
+
+static const char *atomic_sleep(ZxRuntime *r, void *address, unsigned width,
+                                uint64_t expected, double timeout) {
   struct timespec until = {0};
   if (isfinite(timeout)) {
     clock_gettime(CLOCK_REALTIME, &until);
@@ -85,7 +99,7 @@ static const char *atomic_sleep(void *address, unsigned width, uint64_t expected
       until.tv_nsec -= 1000000000;
     }
   }
-  AtomicSleeper sleeper = {.address = address, .wake = PTHREAD_COND_INITIALIZER};
+  AtomicSleeper sleeper = {.agent = r, .address = address, .wake = PTHREAD_COND_INITIALIZER};
   pthread_mutex_lock(&atomic_lock);
   if (!atomic_matches(address, width, expected)) {
     pthread_mutex_unlock(&atomic_lock);
@@ -98,7 +112,7 @@ static const char *atomic_sleep(void *address, unsigned width, uint64_t expected
   }
   *tail = &sleeper;
   int status = 0;
-  while (!sleeper.notified && !status) {
+  while (!sleeper.notified && !status && !r->nonblocking_agent) {
     status = isfinite(timeout)
                  ? pthread_cond_timedwait(&sleeper.wake, &atomic_lock, &until)
                  : pthread_cond_wait(&sleeper.wake, &atomic_lock);
@@ -108,8 +122,12 @@ static const char *atomic_sleep(void *address, unsigned width, uint64_t expected
     slot = &(*slot)->next;
   }
   *slot = sleeper.next;
+  int stopped = r->nonblocking_agent;
   pthread_mutex_unlock(&atomic_lock);
   pthread_cond_destroy(&sleeper.wake);
+  if (stopped) {
+    zx_trap(r, "worker terminated");
+  }
   if (status && status != ETIMEDOUT) {
     zx_error("atomic wait failed");
   }
@@ -207,6 +225,9 @@ static ZxValue atomic_method(ZxRuntime *r, ZxValue fn, const ZxValue *args, size
       view->kind != ZX_TA_BIG_I64) {
     property_error(r, "expected an Int32Array or BigInt64Array");
   }
+  if (b->immutable && !wait && op != ZX_ATOM_LOAD && op != ZX_ATOM_NOTIFY) {
+    property_error(r, "immutable typed array");
+  }
   if (wait && !b->shareable && !b->shared) {
     property_error(r, "wait requires shared memory");
   }
@@ -250,7 +271,8 @@ static ZxValue atomic_method(ZxRuntime *r, ZxValue fn, const ZxValue *args, size
   double timeout = wait && n > 3 ? property_number(r, args[3]) : NAN;
   /* AgentCanSuspend is checked after argument conversion but before even
    * a zero timeout or mismatched value can complete the wait. */
-  if (op == ZX_ATOM_WAIT && r->nonblocking_agent) {
+  if (op == ZX_ATOM_WAIT &&
+      __atomic_load_n(&r->nonblocking_agent, __ATOMIC_ACQUIRE)) {
     property_error(r, "blocking waits unavailable on this agent");
   }
   /* Coercion may resize or detach the buffer. Never retain its old address. */
@@ -268,7 +290,7 @@ static ZxValue atomic_method(ZxRuntime *r, ZxValue fn, const ZxValue *args, size
     if (op == ZX_ATOM_WAIT) {
 #if defined(__linux__) && !defined(ZX_PORTABLE)
       if (!status) {
-        status = atomic_sleep(address, width, x, timeout);
+        status = atomic_sleep(r, address, width, x, timeout);
       }
 #else
       /* On an isolated heap no other agent can change the word or notify

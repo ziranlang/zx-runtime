@@ -182,6 +182,9 @@ static ZxValue decode_view(ZxRuntime *r, NumericView *dest, bool hex,
   if (!partial && !strict && mode.type != ZX_VOID && !named(mode, "loose")) {
     zx_throw_error(r, ZX_BUILTIN_TYPE_ERROR, "invalid last chunk handling");
   }
+  if (dest && as_buffer(dest->buffer)->immutable) {
+    property_error(r, "immutable typed array");
+  }
   if (dest && !refresh_view(dest)) {
     property_error(r, "out-of-bounds typed array");
   }

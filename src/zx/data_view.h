@@ -4,6 +4,9 @@ static const ZxClass data_view_class = {"DataView", free, trace_view, NULL};
 
 static ZxValue data_view_method(ZxRuntime *r, NumericView *view, int kind, int writing,
                                 const ZxValue *args, size_t count) {
+  if (writing && as_buffer(view->buffer)->immutable) {
+    property_error(r, "immutable data view");
+  }
   size_t required = writing ? 2 : 1;
   unsigned width = zx_typed_bytes(kind);
   size_t offset = count ? buffer_index(r, args[0]) : 0;

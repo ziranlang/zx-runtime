@@ -816,6 +816,9 @@ ZxValue zx_linear_buffer(ZxRuntime *, ZxValue previous, size_t bytes,
                          int shared);
 void zx_buffer_detach(ZxValue);
 ZxValue zx_buffer_copy(ZxRuntime *, ZxValue);
+#if defined(__linux__) && !defined(ZX_PORTABLE)
+void zx_stop_waiting(ZxRuntime *);
+#endif
 ZxValue zx_view_storage(ZxValue);
 /* A new typed array of KIND (a ZX_TA_* format from numeric_views.h) holding
    a copy of COUNT host-order elements. */

@@ -39,6 +39,7 @@ static int host_answers(ZxRuntime *r, int operation, const ZxValue *args, size_t
 static int buffer_or_data_view(ZxValue);
 static int numeric_record_property(ZxValue, ZxValue);
 static int typed_array_object(ZxValue);
+static int immutable_elements(ZxValue);
 static int typed_index(ZxRuntime *, ZxValue, double *);
 static int typed_element(ZxRuntime *, ZxValue, ZxValue, ZxValue *);
 static int typed_array_valid_index(ZxValue, double);
@@ -237,6 +238,10 @@ static int record_write(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue value
     }
     double numeric;
     if (typed_array_object(v) && typed_index(r, key, &numeric)) {
+      /* Even an out-of-range canonical index blocks an inherited write. */
+      if (immutable_elements(v)) {
+        return 0;
+      }
       if (equal(v, receiver)) {
         zx_set(r, v, key, value);
         return 1;
@@ -283,7 +288,7 @@ static int record_write(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue value
   }
   double numeric;
   if (typed_array_object(receiver) && typed_index(r, key, &numeric)) {
-    if (!typed_array_valid_index(receiver, numeric)) {
+    if (immutable_elements(receiver) || !typed_array_valid_index(receiver, numeric)) {
       return 0;
     }
     zx_set(r, receiver, key, value);

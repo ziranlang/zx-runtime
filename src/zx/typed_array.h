@@ -12,7 +12,7 @@ typedef struct {
 
 typedef struct {
   size_t size, maximum, references;
-  int detached, linear, resizable, shareable;
+  int detached, linear, resizable, shareable, immutable;
   SharedBytes *shared;
   unsigned char bytes[];
 } NumericBuffer;
@@ -37,7 +37,7 @@ static void trace_view(void *p, void (*mark)(ZxValue)) {
 
 static void release_buffer(void *data) {
   NumericBuffer *buffer = data;
-  if (--buffer->references) {
+  if (__atomic_fetch_sub(&buffer->references, 1, __ATOMIC_ACQ_REL) != 1) {
     return;
   }
   if (buffer->shared && !--buffer->shared->references) {
@@ -96,6 +96,11 @@ static NumericView *as_view(ZxValue v) {
 
 static int typed_array_object(ZxValue value) {
   return as_view(value) != NULL;
+}
+
+static int immutable_elements(ZxValue value) {
+  NumericView *view = as_view(value);
+  return view && as_buffer(view->buffer)->immutable;
 }
 
 static int typed_array_valid_index(ZxValue value, double index) {
@@ -252,6 +257,9 @@ static void view_write_converted(NumericView *view, size_t index, ZxValue value)
 }
 
 static void view_write(NumericView *view, size_t index, ZxValue value) {
+  if (view->buffer.heap && as_buffer(view->buffer)->immutable) {
+    property_error(view->runtime, "immutable typed array");
+  }
   view_write_converted(view, index, view_value(view, value));
 }
 
@@ -465,7 +473,7 @@ static ZxValue new_view(ZxRuntime *r, int kind, ZxValue buffer, size_t offset,
   ZxValue result =
       zx_userdata(r, &view_class, view, zx_native_closure(r, view_access, NULL, 0));
   if (kind >= ZX_TA_I8 && kind <= ZX_TA_F64 && !storage->shared &&
-      !storage->resizable && !storage->shareable) {
+      !storage->resizable && !storage->shareable && !storage->immutable) {
     result.heap->fixed_words = (uint32_t)length;
   }
   return result;
@@ -504,6 +512,9 @@ static ZxValue view_snapshot(ZxRuntime *r, NumericView *view) {
 }
 
 static void set_view(ZxRuntime *r, NumericView *dest, size_t offset, ZxValue source) {
+  if (as_buffer(dest->buffer)->immutable) {
+    property_error(r, "immutable typed array");
+  }
   NumericView *other = as_view(source);
   if (!refresh_view(dest) || (other && !refresh_view(other))) {
     property_error(r, "out-of-bounds typed array");
@@ -633,6 +644,8 @@ static void initialize_buffer_prototype(ZxRuntime *r, ZxValue proto, int kind) {
   define_numeric_member(r, proto, kind, shared ? "grow" : "resize", 1, 0);
   define_numeric_member(r, proto, kind, "slice", 2, 0);
   if (!shared) {
+    define_numeric_member(r, proto, kind, "immutable", -1, 0);
+    define_numeric_member(r, proto, kind, "transferToImmutable", 0, 0);
     define_numeric_member(r, proto, kind, "detached", -1, 0);
     define_numeric_member(r, proto, kind, "transfer", 0, 0);
     define_numeric_member(r, proto, kind, "transferToFixedLength", 0, 0);
@@ -721,6 +734,9 @@ static ZxValue numeric_dispatch(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   if (named(key, "resizable") || named(key, "growable")) {
     return zx_boolean(buffer->resizable);
   }
+  if (named(key, "immutable")) {
+    return zx_boolean(buffer->immutable);
+  }
   if (named(key, "detached")) {
     return zx_boolean(buffer->detached);
   }
@@ -753,7 +769,7 @@ int zx_buffer_fixed_private(ZxValue value) {
 
 int zx_buffer_transferable(ZxValue value) {
   NumericBuffer *buffer = zx_userdata_data(value, &buffer_class);
-  return buffer && !buffer->detached && !buffer->linear;
+  return buffer && !buffer->detached && !buffer->linear && !buffer->immutable;
 }
 
 ZxValue zx_linear_buffer(ZxRuntime *r, ZxValue previous, size_t bytes, int shared) {
@@ -806,11 +822,12 @@ ZxValue zx_buffer_copy(ZxRuntime *r, ZxValue value) {
     return zx_void();
   }
   if (from->shareable) {
-    from->references++;
+    __atomic_fetch_add(&from->references, 1, __ATOMIC_RELAXED);
     return buffer_object(r, from);
   }
   ZxValue copy = allocate_buffer(r, from->size, from->maximum, from->resizable, 0);
   NumericBuffer *to = zx_userdata_data(copy, &buffer_class);
+  to->immutable = from->immutable;
   memcpy(to->bytes, from->bytes, from->size);
   return copy;
 }

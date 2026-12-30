@@ -201,7 +201,7 @@ static int own_property(ZxRuntime *r, ZxValue target, ZxValue key, PropertyState
         trunc(numeric) != numeric || numeric >= view->length) {
       return 0;
     }
-    state->flags = PROP_DEFAULT;
+    state->flags = immutable_elements(target) ? PROP_ENUM : PROP_DEFAULT;
     *value = view_read(view, (size_t)numeric);
     return 1;
   }
@@ -295,6 +295,14 @@ static int apply_descriptor(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue s
   NumericView *view = as_view(target);
   double numeric;
   if (view && typed_index(r, key, &numeric)) {
+    if (immutable_elements(target)) {
+      return typed_array_valid_index(target, numeric) && !accessor &&
+             !zx_truth(read_field(r, spec, "configurable")) &&
+             !zx_truth(read_field(r, spec, "writable")) &&
+             (!has_field(r, spec, "enumerable") || zx_truth(read_field(r, spec, "enumerable"))) &&
+             (!has_field(r, spec, "value") ||
+              same_value(view_read(view, (size_t)numeric), read_field(r, spec, "value")));
+    }
     if (!isfinite(numeric) || numeric < 0 || signbit(numeric) ||
         trunc(numeric) != numeric || numeric >= view->length || accessor ||
         (has_field(r, spec, "configurable") &&

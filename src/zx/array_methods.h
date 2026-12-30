@@ -34,7 +34,7 @@ static ZxValue slice_buffer(ZxRuntime *r, ZxValue value, size_t first, size_t le
   }
   r->roots = roots.parent;
   NumericBuffer *dest = as_buffer(result);
-  if (!dest || dest->shareable != source->shareable || dest->detached ||
+  if (!dest || dest->immutable || dest->shareable != source->shareable || dest->detached ||
       dest->size < length || dest == source || source->detached ||
       (dest->shared && dest->shared == source->shared)) {
     property_error(r, "invalid ArrayBuffer slice result");
@@ -77,7 +77,8 @@ static ZxValue buffer_method(ZxRuntime *r, ZxValue fn, const ZxValue *args, size
   }
   size = b->size;
   unsigned char *bytes = b->shared ? b->shared->data : b->bytes;
-  int variable = b->resizable && !named(key, "transferToFixedLength");
+  int immutable = named(key, "transferToImmutable");
+  int variable = b->resizable && !immutable && !named(key, "transferToFixedLength");
   if (input < 0 || input > UINT32_MAX || (variable && input > b->maximum) ||
       (b->shareable && input < size)) {
     ZxValue msg = zx_utf8(r, "invalid buffer length");
@@ -94,6 +95,7 @@ static ZxValue buffer_method(ZxRuntime *r, ZxValue fn, const ZxValue *args, size
   ZxValue result =
       allocate_buffer(r, length, variable ? b->maximum : length, variable, 0);
   memcpy(as_buffer(result)->bytes, bytes, size < length ? size : length);
+  as_buffer(result)->immutable = immutable;
   zx_buffer_detach(value);
   return result;
 }
@@ -1719,6 +1721,11 @@ static int view_core(ZxRuntime *r, unsigned core, ZxValue value, const ZxValue *
     return 0;
   }
   unsigned shared = core < CORE_VIEW_SUBARRAY ? core - CORE_KIND : core;
+  if ((shared == CORE_ARRAY_COPY_WITHIN || shared == CORE_ARRAY_FILL ||
+       shared == CORE_ARRAY_REVERSE || shared == CORE_ARRAY_SORT) &&
+      immutable_elements(value)) {
+    property_error(r, "immutable typed array");
+  }
   if ((shared == CORE_ARRAY_SLICE || shared == CORE_ARRAY_FILTER ||
        shared == CORE_ARRAY_MAP || shared == CORE_VIEW_SUBARRAY) &&
       classed_view(r, value)) {
