@@ -511,7 +511,7 @@ int zx_copy_state(ZxRuntime *r, ZxValue source, ZxValue copy) {
   return 1;
 }
 
-/* STATE_SET (object, key, name, value). The key is compared by identity, so
+/* STATE_SET (object or function, key, name, value). The key is compared by identity, so
  * only the module that made it can read or replace the state. With a parent and
  * no object, the result is a new object: nothing refers to it yet, so it needs
  * none of the checks for changing a parent. */
@@ -528,14 +528,17 @@ static ZxValue state_set(ZxRuntime *r, const ZxValue *args, size_t n) {
     return made;
   }
   ZxValue *hidden = n ? exotic_hidden(args[0]) : NULL;
-  if (n != STATE_LENGTH + 1 || (args[0].type != ZX_OBJECT && !hidden) ||
+  ZxValue target = n && args[0].type == ZX_FUNCTION && !hidden
+                       ? function_fields(r, args[0], 1)
+                       : args[0];
+  if (n != STATE_LENGTH + 1 || (target.type != ZX_OBJECT && !hidden) ||
       args[1].type != ZX_OBJECT || args[2].type != ZX_STRING) {
     zx_error("a hidden state requires an ordinary object, a key object and a name");
   }
-  ZxValue *state = object_state(args[0]);
+  ZxValue *state = object_state(hidden ? args[0] : target);
   if (!state) {
     ZxValue fresh = zx_array(r, args + 1, STATE_LENGTH);
-    *(hidden ? hidden : &object_info(r, args[0])->state) = fresh;
+    *(hidden ? hidden : &object_info(r, target)->state) = fresh;
   } else if (state[STATE_KEY].heap != args[1].heap) {
     property_error(r, "the object already has a state of another module");
   } else {
@@ -545,7 +548,10 @@ static ZxValue state_set(ZxRuntime *r, const ZxValue *args, size_t n) {
   return zx_void();
 }
 
-static ZxValue state_get(ZxValue value, ZxValue key) {
+static ZxValue state_get(ZxRuntime *r, ZxValue value, ZxValue key) {
+  if (value.type == ZX_FUNCTION && !exotic_hidden(value)) {
+    value = function_fields(r, value, 0);
+  }
   const ZxValue *state = object_state(value);
   return state && key.type == ZX_OBJECT && state[STATE_KEY].heap == key.heap
              ? state[STATE_VALUE]

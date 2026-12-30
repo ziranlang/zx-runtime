@@ -1658,7 +1658,7 @@ static int view_length_fixed(ZxRuntime *, ZxValue, ZxValue);
 static int is_array_object(ZxRuntime *, ZxValue);
 static ZxValue exotic_new(ZxRuntime *, const ZxValue *, size_t);
 static ZxValue state_set(ZxRuntime *, const ZxValue *, size_t);
-static ZxValue state_get(ZxValue, ZxValue);
+static ZxValue state_get(ZxRuntime *, ZxValue, ZxValue);
 static ZxValue state_name(ZxValue);
 static ZxValue exotic_state(ZxValue);
 static void exotic_revoke(ZxValue);
@@ -3263,7 +3263,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       if (n != 2) {
         zx_error("a hidden state takes a value and a key");
       }
-      return state_get(args[0], args[1]);
+      return state_get(r, args[0], args[1]);
     case ZX_BUILTIN_STATE_NAME: {
       ZX_ONLY_BUILTIN(ZX_BUILTIN_STATE_NAME);
       if (n != 1) {
