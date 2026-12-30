@@ -451,6 +451,85 @@ zx_memory_copy_refs(ZxMemory *m, uint32_t to, uint32_t from, uint32_t bytes) {
   free(moved);
 }
 
+/* Moves 1 to ZX_MEMORY_GRAIN bytes without a call. All loads come before the first
+   store, so the ranges may overlap. */
+static inline void zx_memory_move_few(unsigned char *to, const unsigned char *from,
+                                      uint32_t bytes) {
+  typedef struct {
+    uint64_t low, high;
+  } Pair;
+
+  if (bytes >= 16) {
+    Pair first, second, third, last;
+    uint32_t middle = bytes > 32 ? 16 : 0, later = bytes > 32 ? bytes - 32 : 0;
+    memcpy(&first, from, 16);
+    memcpy(&second, from + middle, 16);
+    memcpy(&third, from + later, 16);
+    memcpy(&last, from + bytes - 16, 16);
+    memcpy(to, &first, 16);
+    memcpy(to + middle, &second, 16);
+    memcpy(to + later, &third, 16);
+    memcpy(to + bytes - 16, &last, 16);
+  } else if (bytes >= 8) {
+    uint64_t first, last;
+    memcpy(&first, from, 8);
+    memcpy(&last, from + bytes - 8, 8);
+    memcpy(to, &first, 8);
+    memcpy(to + bytes - 8, &last, 8);
+  } else if (bytes >= 4) {
+    uint32_t first, last;
+    memcpy(&first, from, 4);
+    memcpy(&last, from + bytes - 4, 4);
+    memcpy(to, &first, 4);
+    memcpy(to + bytes - 4, &last, 4);
+  } else {
+    unsigned char first = from[0], middle = from[bytes / 2], last = from[bytes - 1];
+    to[0] = first;
+    to[bytes / 2] = middle;
+    to[bytes - 1] = last;
+  }
+}
+
+static inline void zx_memory_fill(ZxMemory *m, uint32_t to, uint32_t byte,
+                                  uint32_t bytes) {
+  if (!bytes) {
+    return;
+  }
+  zx_memory_check(m, to, bytes);
+  unsigned char *at = m->base + to;
+  if (bytes < 8 || bytes > ZX_MEMORY_GRAIN) {
+    memset(at, (int)(byte & 255), bytes);
+    return;
+  }
+  uint64_t word = (byte & 255) * UINT64_C(0x0101010101010101);
+  for (uint32_t i = 0; i + 8 < bytes; i += 8) {
+    memcpy(at + i, &word, 8);
+  }
+  memcpy(at + bytes - 8, &word, 8);
+}
+
+static inline uint32_t zx_memory_compare(ZxMemory *m, uint32_t a, uint32_t b,
+                                         uint32_t bytes) {
+  if (!bytes) {
+    return 0;
+  }
+  zx_memory_check(m, a, bytes);
+  zx_memory_check(m, b, bytes);
+  const unsigned char *x = m->base + a, *y = m->base + b;
+  if (bytes >= 8 && bytes <= 16) {
+    uint64_t first[2], last[2];
+    memcpy(&first[0], x, 8);
+    memcpy(&first[1], y, 8);
+    memcpy(&last[0], x + bytes - 8, 8);
+    memcpy(&last[1], y + bytes - 8, 8);
+    if (first[0] == first[1] && last[0] == last[1]) {
+      return 0;
+    }
+  }
+  int order = memcmp(x, y, bytes);
+  return (uint32_t)(order < 0 ? -1 : order > 0);
+}
+
 /* Most copies only need the range checks and the byte move. Keep the
    temporary reference table and its cleanup off that path. */
 static void zx_memory_copy(ZxMemory *m, uint32_t to, uint32_t from, uint32_t bytes) {
@@ -459,6 +538,12 @@ static void zx_memory_copy(ZxMemory *m, uint32_t to, uint32_t from, uint32_t byt
   }
   zx_memory_check(m, from, bytes);
   zx_memory_check(m, to, bytes);
+  if (bytes <= ZX_MEMORY_GRAIN &&
+      !(m->ref_grains[from / ZX_MEMORY_GRAIN] |
+        m->ref_grains[(from + bytes - 1) / ZX_MEMORY_GRAIN])) {
+    zx_memory_move_few(m->base + to, m->base + from, bytes);
+    return;
+  }
   if (zx_memory_next_ref(m, from, from + bytes) == from + bytes) {
     memmove(m->base + to, m->base + from, bytes);
     return;
@@ -503,20 +588,10 @@ static inline uint32_t zx_memory_operation(ZxMemory *m, uint32_t op, uint32_t a,
     zx_memory_copy(m, a, b, c);
     return 0;
   case ZX_MEMORY_FILL:
-    if (c) {
-      zx_memory_check(m, a, c);
-      memset(m->base + a, (int)(b & 255), c);
-    }
+    zx_memory_fill(m, a, b, c);
     return 0;
-  case ZX_MEMORY_COMPARE: {
-    if (!c) {
-      return 0;
-    }
-    zx_memory_check(m, a, c);
-    zx_memory_check(m, b, c);
-    int order = memcmp(m->base + a, m->base + b, c);
-    return (uint32_t)(order < 0 ? -1 : order > 0);
-  }
+  case ZX_MEMORY_COMPARE:
+    return zx_memory_compare(m, a, b, c);
   case ZX_MEMORY_ZEROED:
     return zx_memory_zeroed(m, a, b);
   case ZX_MEMORY_ENTER:
