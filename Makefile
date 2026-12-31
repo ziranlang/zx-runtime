@@ -31,6 +31,9 @@ build/conversions: tests/conversions.c src/zx/context.c build/libzx.a
 build/pending: tests/pending.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
+build/partial-collection: tests/partial_collection.c src/zx/context.c build/libzx.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
+
 build/plain-slots: tests/plain_slots.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
@@ -70,7 +73,7 @@ build/text-search: tests/text_search.c src/zx/context.c build/libzx.a
 build/context-switch: tests/context_switch.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
-check: build/context-switch build/utf-pairs build/vector-views build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait build/memory-refs build/memory-trim build/call-roots
+check: build/context-switch build/utf-pairs build/vector-views build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait build/memory-refs build/memory-trim build/call-roots build/partial-collection
 	./build/context-switch
 	./build/utf-pairs
 	./build/vector-views
@@ -85,6 +88,7 @@ check: build/context-switch build/utf-pairs build/vector-views build/reader buil
 	./build/repeated
 	./build/plain-slots
 	./build/pending
+	./build/partial-collection
 	./build/conversions
 	./build/frontend
 	$(MAKE) -C $(SPEC) build/zx01-check build/zx01-ssa-oracle
@@ -98,4 +102,4 @@ check: build/context-switch build/utf-pairs build/vector-views build/reader buil
 	ZX_SPEC_DIR="$(abspath $(SPEC))" python3 tests/numeric_api.py
 
 clean:
-	rm -f build/utf-pairs build/vector-views build/libzx.a build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait build/memory-refs build/memory-trim build/call-roots
+	rm -f build/utf-pairs build/vector-views build/libzx.a build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait build/memory-refs build/memory-trim build/call-roots build/partial-collection

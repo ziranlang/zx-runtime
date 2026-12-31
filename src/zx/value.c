@@ -4808,139 +4808,13 @@ static ZxValue zx_method_intrinsic(ZxRuntime *r, ZxValue v, ZxValue name,
   property_error(r, "unsupported method");
 }
 
-/* The trace callback ABI passes only a value. Each collection saves the
-   caller's worklist so a host can trace an independent runtime on this thread.
-   The last link points to itself, leaving NULL exclusively for white objects. */
-static _Thread_local ZxHeap *pending;
+#include "tracing.h"
 
-static inline void mark_into(ZxHeap **head, ZxValue value) {
-  if (!zx_is_reference(value)) {
-    return;
-  }
-  ZxHeap *heap = value.heap;
-  if (!heap || zx_heap_marked(heap)) {
-    return;
-  }
-  zx_heap_mark(heap, *head ? *head : heap);
-  if (heap->type != ZX_STRING) {
-    *head = heap;
-  } else if (heap->room && heap->room->owner) {
-    /* The mark of a text is never followed, so any value but NULL will do. */
-    zx_heap_mark(heap->room->owner, heap);
-  }
-}
-
-static void mark(ZxValue value) {
-  mark_into(&pending, value);
-}
-
-#ifdef ZX_LINUX_TEXT_SSE2
-/* Reduce sixteen tags to four unsigned maxima. Only the first word in each
-   slot is a tag. Payload and padding lanes cannot influence the result.
-   Negative tags (including boxed locals) must reach mark_into. */
-__attribute__((target("avx512f"))) static size_t scalar_prefix(const ZxValue *values,
-                                                               size_t count) {
-  _Static_assert(sizeof(ZxValue) == 16 && offsetof(ZxValue, type) == 0 &&
-                     sizeof values->type == 4 && ZX_STRING == 3,
-                 "ZX tag layout");
-  __m512i limit = _mm512_set1_epi32(ZX_STRING - 1);
-  size_t i = 0;
-  for (; count - i >= 16; i += 16) {
-    const ZxValue *p = values + i;
-    unsigned mask;
-    __asm__("vmovdqu32 (%1), %%zmm0\n\tvmovdqu32 128(%1), %%zmm1\n\t"
-            "vpmaxud 64(%1), %%zmm0, %%zmm0\n\tvpmaxud 192(%1), %%zmm1, %%zmm1\n\t"
-            "vpmaxud %%zmm1, %%zmm0, %%zmm0\n\tvpcmpud $1, %%zmm0, %2, %%k1\n\t"
-            "kmovw %%k1, %0"
-            : "=r"(mask)
-            : "r"(p), "v"(limit), "m"(*(const ZxValue(*)[16])p)
-            : "zmm0", "zmm1", "k1");
-    if (mask & 0x1111) {
-      break;
-    }
-  }
-  return i;
-}
-#endif
-
-/* Resolve the thread-local worklist once in the collector. On hosts with
-   emulated TLS, resolving it inside this loop's function costs a runtime
-   call for every nonempty object, even for arrays of scalars. */
-static void mark_values(ZxHeap **head, const ZxValue *values, size_t count) {
-#ifdef ZX_LINUX_TEXT_SSE2
-  if (count >= 64 && __builtin_cpu_supports("avx512f")) {
-    size_t skipped = scalar_prefix(values, count);
-    values += skipped;
-    count -= skipped;
-  }
-#elif defined(__ANDROID__) && defined(__ARM_NEON)
-  while (count >= 4) {
-    if (!zx_scalar_group(values)) {
-      for (unsigned i = 0; i < 4; ++i) {
-        mark_into(head, values[i]);
-      }
-    }
-    values += 4;
-    count -= 4;
-  }
-#endif
-  for (size_t i = 0; i < count; i++) {
-    mark_into(head, values[i]);
-  }
-}
-
-static void mark_names(ZxRuntime *r, ZxHeap **head, ZxNames *names) {
-  if (names->round != r->names_round) {
-    names->round = r->names_round;
-    mark_values(head, names->keys, names->count);
-  }
-}
-
-/* Scan flat records while their headers are hot instead of linking every
-   row into the pending list and walking the array again in reverse. Mark
-   children normally so cycles and nested arrays never recurse here. */
-static void mark_array(ZxRuntime *r, ZxHeap **head, const ZxHeap *array) {
-  ZxHeapPage *page = NULL;
-  for (size_t i = 0; i < array->length; i++) {
-    ZxValue item = array->items[i];
-    if (item.type == ZX_OBJECT && item.heap) {
-      ZxHeap *row = item.heap;
-      /* Adjacent records often share a page across several snapshots. Read
-         its mark bitmap before touching another cold record header. The page
-         stays allocated throughout tracing, even when the array is sparse. */
-      if (!page || (uintptr_t)row - (uintptr_t)page >= ZX_PAGE_BYTES) {
-        if (row->mark) {
-          continue;
-        }
-        page = ((ZxSlotHeader *)row - 1)->page;
-      }
-      if (page && zx_page_has(page->marked, zx_page_bit(page, row))) {
-        continue;
-      }
-      if (!page || row->type != ZX_OBJECT || row->data) {
-        mark_into(head, item);
-        continue;
-      }
-      ZxNames *names = shared_names(row);
-      if (names) {
-        zx_page_mark(page, row);
-        page->traced++;
-        page->fields += row->length;
-        mark_names(r, head, names);
-        mark_values(head, row->items, row->length);
-        continue;
-      }
-    }
-    mark_into(head, item);
-  }
-}
-
-static void trace_pending(ZxRuntime *r, ZxValue *cleanup) {
+static void trace_pending(ZxRuntime *r, Tracer *t, ZxValue *cleanup) {
   Collection *weak_collections = NULL;
   do {
-    while (pending) {
-      ZxHeap *heap = pending;
-      pending = heap->mark == heap ? NULL : heap->mark;
+    while (t->chain) {
+      ZxHeap *heap = trace_next(t);
       if (heap->type == ZX_USERDATA && heap->userdata_class->trace) {
         heap->userdata_class->trace(heap->data, mark);
         if (heap->userdata_class->trace == collection_trace) {
@@ -4951,48 +4825,35 @@ static void trace_pending(ZxRuntime *r, ZxValue *cleanup) {
           }
         }
       }
-      /* Keep the ordinary tight loop for short and numeric arrays. */
-      if (heap->type == ZX_ARRAY && heap->length >= 64 &&
-          heap->items[0].type == ZX_OBJECT) {
-        mark_array(r, &pending, heap);
-      } else {
-        mark_values(&pending, heap->items, heap->length);
-      }
-      if (heap->type == ZX_OBJECT) {
-        ZxNames *names = shared_names(heap);
-        if (!names) {
-          mark_values(&pending, heap->keys, heap->length);
-        } else {
-          mark_names(r, &pending, names);
-        }
-        ObjectIndex *info = heap->data;
-        if (info) {
-          mark(info->descriptors);
-          mark(info->prototype);
-          mark(info->boxed);
-          mark(info->state);
-          if (info->iterator_state) {
-            mark((ZxValue){ZX_FUNCTION, .heap = info->iterator_state});
-          }
-        }
-      } else if (heap->type == ZX_FUNCTION) {
-        if (heap->builtin == ZX_HEAP_CLOSURE && heap->closure_prototype) {
-          mark((ZxValue){ZX_OBJECT, .heap = heap->closure_prototype});
-        }
-        if (heap->data) {
-          mark((ZxValue){ZX_OBJECT, .heap = heap->data});
-        }
-      } else if (heap->type == ZX_ARRAY) {
-        if (heap->array_prototype) {
-          mark((ZxValue){ZX_OBJECT, .heap = heap->array_prototype});
-        }
-        if (heap->data) {
-          mark((ZxValue){ZX_OBJECT, .heap = heap->data});
+#ifdef ZX_TRACE_HELPERS
+      if (!t->crew) {
+        t->seen += heap->type == ZX_ARRAY ? heap->length : 0;
+        if (t->seen >= TRACE_ALONE) {
+          trace_call(r, t);
+          t->seen = 0;
         }
       }
+#endif
+      trace_heap(r, t, heap);
+#ifdef ZX_TRACE_HELPERS
+      if (t->crew && t->seen % 32 == 0 && t->chain) {
+        trace_give(t);
+      }
+#endif
     }
+#ifdef ZX_TRACE_HELPERS
+    if (t->crew && trace_wait(r, t)) {
+      continue;
+    }
+#endif
     collection_mark_values(weak_collections, mark);
-  } while (pending);
+    if (!t->chain) {
+      break;
+    }
+  } while (1);
+#ifdef ZX_TRACE_HELPERS
+  trace_dismiss(t);
+#endif
   collection_clear_weak(r, weak_collections, cleanup);
 }
 
@@ -5028,92 +4889,166 @@ static size_t survive(ZxRuntime *r, ZxHeap *h, size_t allowance) {
   return allowance;
 }
 
-/* Frees every value without a mark. */
-static size_t sweep(ZxRuntime *r) {
-  size_t allowance = 0;
-  for (ZxHeap **p = &r->heap, *h; (h = *p);) {
-    if (h->mark) {
-      allowance = survive(r, h, allowance);
-      p = &h->next;
+/* A step looks at about SWEEP_STEP places of values and follows SWEEP_BYTES of new
+   values, so the memory of dead values cannot grow with the program. The first step
+   comes at once and finishes a small heap. */
+enum { SWEEP_STEP = 4096, SWEEP_FIRST = 4 * SWEEP_STEP, SWEEP_BYTES = 16 * 1024 };
+
+static void collection_stage(ZxRuntime *r, int stage) {
+  if (r->collecting) {
+    r->collecting(r, stage);
+  }
+}
+
+/* Frees the values of PAGE without a mark. Returns how many places it looked at. */
+static size_t sweep_page(ZxRuntime *r, ZxHeapPage *page) {
+  size_t allowance = r->sweep.allowance, looked = ZX_PAGE_WORDS;
+  ZxHeapPool *pool = r->heap_pool;
+  unsigned live = 0;
+  /* Runs have returned their unused slots. If every allocated slot was
+     traced in place, there are no links to clear or dead values to free. */
+  if (page->traced && page->traced == page->live && !page->owns) {
+    live = page->traced;
+    size_t extra = page->fields * sizeof(ZxValue) / 4;
+    allowance += extra < ZX_ALLOWANCE - allowance ? extra : ZX_ALLOWANCE - allowance;
+  } else {
+    unsigned marked = 0;
+    for (int i = 0; i < ZX_PAGE_WORDS; i++) {
+      marked |= page->marked[i];
+    }
+    if (marked || page->owns) {
+      int owns = 0;
+      looked += page->used;
+      for (unsigned i = 0; i < page->used; i++) {
+        ZxHeap *h = zx_page_slot(page, i);
+        if (zx_page_has(page->marked, zx_page_bit(page, h))) {
+          allowance = survive(r, h, allowance);
+          owns |= page->owns && owns_memory(h);
+          live++;
+        } else if (page->owns && h->type) {
+          release_contents(h);
+          h->type = 0;
+        }
+      }
+      page->owns = owns;
+    }
+  }
+  r->sweep.allowance = allowance;
+  page->traced = page->fields = 0;
+  r->heap_count -= page->live - live;
+  page->live = live;
+  page->next = NULL;
+  page->prev = NULL;
+  if (!live) {
+    if (pool->spares < ZX_SPARE_PAGES) {
+      page->next_page = pool->spare;
+      pool->spare = page;
+      pool->spares++;
     } else {
-      *p = h->next;
+      free(page);
+    }
+    return looked;
+  }
+  zx_page_keep_marks(page);
+  page->free = live == page->count ? page->count : zx_page_free(page, 0);
+  if (live < page->count) {
+    zx_page_add(pool, page);
+  }
+  page->next_page = pool->pages;
+  pool->pages = page;
+  return looked;
+}
+
+/* The limits that make the next safepoint call the collector. */
+static void collection_limits(ZxRuntime *r) {
+  if (r->collection_paused) {
+    r->next_collection = SIZE_MAX;
+    r->next_collection_bytes = 0;
+    return;
+  }
+  if (r->sweep.active) {
+    r->next_collection = SIZE_MAX;
+    r->next_collection_bytes = r->allocation_bytes + SWEEP_BYTES;
+    return;
+  }
+  /* Keep the allocation budget proportional to live storage. Count each
+   * backing buffer once, independently of how many views share its bytes.
+   * A fixed ceiling bounds the extra space between collections.
+   * Widen the next interval to about four live-heap sizes (plus a fixed
+     megabyte floor): pauses stay short because live data dominates the mark
+     walk, while the fixed fraction of each interval that is garbage drops,
+     cutting both pause count and total pause time. The byte math widens in
+     64 bits and clamps before narrowing, so the factor cannot overflow a
+     32-bit size_t, and the count term caps at a quarter of the address
+     range the same way. */
+  size_t allowance = r->sweep.allowance;
+  uint64_t live_bytes = (uint64_t)r->heap_count * sizeof(ZxHeap) + (uint64_t)allowance;
+  uint64_t widened = 1024 * 1024 + 4 * live_bytes;
+  r->next_collection_bytes = widened > (uint64_t)SIZE_MAX ? SIZE_MAX : (size_t)widened;
+  uint64_t widened_count =
+      (uint64_t)r->heap_count * 4 + 4096 + allowance / sizeof(ZxHeap);
+  r->next_collection =
+      widened_count > (uint64_t)SIZE_MAX ? SIZE_MAX : (size_t)widened_count;
+}
+
+/* Frees values without a mark until it has looked at PLACES. Each value leaves the
+   list first, because a finalizer may run anything. */
+static void sweep(ZxRuntime *r, size_t places) {
+  if (!r->sweep.active) {
+    return;
+  }
+  collection_stage(r, 0);
+  size_t looked = 0;
+  for (ZxHeap *h; looked < places && (h = r->sweep.blocks); looked += 8) {
+    r->sweep.blocks = h->next;
+    if (h->mark) {
+      r->sweep.allowance = survive(r, h, r->sweep.allowance);
+      h->next = r->heap;
+      r->heap = h;
+    } else {
       r->heap_count--;
       release(r, h);
     }
   }
-  ZxHeapPool *pool = r->heap_pool;
-  for (ZxHeapPage **link = pool ? &pool->pages : NULL, *page; link && (page = *link);) {
-    unsigned live = 0;
-    /* Runs have returned their unused slots. If every allocated slot was
-       traced in place, there are no links to clear or dead values to free. */
-    if (page->traced && page->traced == page->live && !page->owns) {
-      live = page->traced;
-      size_t extra = page->fields * sizeof(ZxValue) / 4;
-      allowance += extra < ZX_ALLOWANCE - allowance ? extra : ZX_ALLOWANCE - allowance;
-    } else {
-      unsigned marked = 0;
-      for (int i = 0; i < ZX_PAGE_WORDS; i++) {
-        marked |= page->marked[i];
-      }
-      if (marked || page->owns) {
-        int owns = 0;
-        for (unsigned i = 0; i < page->used; i++) {
-          ZxHeap *h = zx_page_slot(page, i);
-          if (zx_page_has(page->marked, zx_page_bit(page, h))) {
-            allowance = survive(r, h, allowance);
-            owns |= page->owns && owns_memory(h);
-            live++;
-          } else if (page->owns && h->type) {
-            release_contents(h);
-            h->type = 0;
-          }
-        }
-        page->owns = owns;
-      }
-    }
-    page->traced = page->fields = 0;
-    r->heap_count -= page->live - live;
-    page->live = live;
-    if (!live) {
-      *link = page->next_page;
-      if (page->prev) {
-        zx_page_remove(page);
-      }
-      if (pool->spares < ZX_SPARE_PAGES) {
-        page->next_page = pool->spare;
-        pool->spare = page;
-        pool->spares++;
-      } else {
-        free(page);
-      }
-      continue;
-    }
-    zx_page_keep_marks(page);
-    page->free = live == page->count ? page->count : zx_page_free(page, 0);
-    if (live < page->count && !page->prev) {
-      zx_page_add(pool, page);
-    }
-    link = &page->next_page;
+  for (ZxHeapPage *page; looked < places && (page = r->sweep.pages);) {
+    r->sweep.pages = page->next_page;
+    looked += sweep_page(r, page);
   }
-  return allowance;
+  r->sweep.active = r->sweep.blocks || r->sweep.pages;
+  if (!r->sweep.active) {
+    r->sweep.kept = r->heap_count;
+  }
+  collection_limits(r);
+  collection_stage(r, 2);
 }
 
-void zx_collect(ZxRuntime *r) {
+/* Marks what is alive and frees the rest until it has looked at PLACES. */
+static void collect(ZxRuntime *r, size_t places) {
 #ifdef ZIRAN_POSIX_RUNNER
   ZxHeapProfile *profile = zx_heap_profile;
   int measuring = profile && profile->runtime == r;
   uint64_t start = measuring ? zx_profile_now() : 0;
 #endif
-  ZxHeap *outer = pending;
-  pending = NULL;
+  /* The marks of the last collection say what it has yet to free. */
+  sweep(r, SIZE_MAX);
+  collection_stage(r, 0);
+  Tracer tracer = {0}, *outer = tracing, *t = &tracer;
+  tracing = t;
+#ifdef ZX_TRACE_HELPERS
+  TraceCrew crew;
+  tracer.room = &crew;
+  if (r->sweep.kept >= TRACE_ALONE) {
+    trace_call(r, t);
+  }
+#endif
   r->names_round++;
   r->texts.round++;
-  mark_values(&pending, r->program.strings, r->program.string_count);
+  trace_shared(r, t, r->program.strings, r->program.string_count);
   for (uint32_t i = 0; i < r->program.resource_count; i++) {
     mark(r->program.resources[i].value);
   }
   for (uint32_t m = 0; m < r->program.module_count; m++) {
-    mark_values(&pending, r->program.modules[m].globals, r->program.modules[m].slots);
+    mark_values(t, r->program.modules[m].globals, r->program.modules[m].slots);
   }
   for (size_t i = 0; i < sizeof r->texts.letters / sizeof *r->texts.letters; i++) {
     mark((ZxValue){ZX_STRING, .heap = r->texts.letters[i]});
@@ -5136,7 +5071,7 @@ void zx_collect(ZxRuntime *r) {
 #endif
   mark(r->atomics);
   mark(r->atomic_waiters);
-  mark_values(&pending, r->builtins, ZX_BUILTIN_COUNT);
+  mark_values(t, r->builtins, ZX_BUILTIN_COUNT);
   zx_memory_mark(&r->memory, mark);
   zx_natives_mark(r, mark);
   mark(r->empty_pack);
@@ -5148,54 +5083,45 @@ void zx_collect(ZxRuntime *r) {
 #endif
   for (ZxFrame *f = r->frame; f; f = f->parent) {
     mark(f->closure);
-    mark_values(&pending, f->locals, f->nlocals);
-    mark_values(&pending, f->registers, f->nregisters);
+    mark_values(t, f->locals, f->nlocals);
+    mark_values(t, f->registers, f->nregisters);
 #ifdef ZX_RESUMABLE
     mark(f->copied);
 #endif
   }
   for (ZxRoots *roots = r->roots; roots; roots = roots->parent) {
-    mark_values(&pending, roots->values, roots->count);
+    mark_values(t, roots->values, roots->count);
   }
   ZxValue cleanup = zx_void();
-  trace_pending(r, &cleanup);
+  trace_pending(r, t, &cleanup);
   if (cleanup.heap) {
     zx_heap_mark(cleanup.heap, cleanup.heap);
   }
-  pending = outer;
+  tracing = outer;
   memset(r->interned_bytes, 0, sizeof r->interned_bytes);
   memset(r->short_ascii, 0, sizeof r->short_ascii);
   /* Following weak references may have made values, so not earlier. */
   zx_runs_end(r);
-  /* Keep the allocation budget proportional to live storage. Count each
-   * backing buffer once, independently of how many views share its bytes.
-   * A fixed ceiling bounds the extra space between collections. */
 #ifdef ZIRAN_POSIX_RUNNER
   if (measuring) {
     zx_profile_allocations(profile, r);
   }
 #endif
-  size_t allowance = sweep(r);
   sweep_names(r);
-  /* Widen the next interval to about four live-heap sizes (plus a fixed
-     megabyte floor): pauses stay short because live data dominates the mark
-     walk, while the fixed fraction of each interval that is garbage drops,
-     cutting both pause count and total pause time. The byte math widens in
-     64 bits and clamps before narrowing, so the factor cannot overflow a
-     32-bit size_t, and the count term caps at a quarter of the address
-     range the same way. */
-  uint64_t live_bytes = (uint64_t)r->heap_count * sizeof(ZxHeap) + (uint64_t)allowance;
-  uint64_t widened = 1024 * 1024 + 4 * live_bytes;
-  r->next_collection_bytes = widened > (uint64_t)SIZE_MAX ? SIZE_MAX : (size_t)widened;
-  uint64_t widened_count =
-      (uint64_t)r->heap_count * 4 + 4096 + allowance / sizeof(ZxHeap);
-  r->next_collection =
-      widened_count > (uint64_t)SIZE_MAX ? SIZE_MAX : (size_t)widened_count;
-  if (r->collection_paused) {
-    r->next_collection = SIZE_MAX;
-    r->next_collection_bytes = 0;
+  /* New values go to new pages until a step has looked at the old ones. */
+  r->sweep.blocks = r->heap;
+  r->heap = NULL;
+  ZxHeapPool *pool = r->heap_pool;
+  if (pool) {
+    r->sweep.pages = pool->pages;
+    pool->pages = NULL;
+    memset(pool->available, 0, sizeof pool->available);
   }
+  r->sweep.allowance = 0;
+  r->sweep.active = 1;
   r->allocation_bytes = 0;
+  collection_stage(r, 1);
+  sweep(r, places);
 #ifdef ZIRAN_POSIX_RUNNER
   if (measuring) {
     uint64_t elapsed = zx_profile_now() - start;
@@ -5211,6 +5137,23 @@ void zx_collect(ZxRuntime *r) {
   r->roots = &cleanup_root;
   collection_cleanup(r, cleanup);
   r->roots = cleanup_root.parent;
+}
+
+void zx_collect(ZxRuntime *r) {
+  collect(r, SIZE_MAX);
+}
+
+void zx_collect_step(ZxRuntime *r) {
+  /* A limit of 0 asks for a new collection. */
+  if (r->sweep.active && r->next_collection) {
+    sweep(r, SWEEP_STEP);
+  } else {
+    collect(r, SWEEP_FIRST);
+  }
+}
+
+void zx_collect_rest(ZxRuntime *r) {
+  sweep(r, SIZE_MAX);
 }
 
 void zx_safepoint(ZxRuntime *r) {
@@ -5246,6 +5189,26 @@ void zx_clear_trace_sites(ZxRuntime *r) {
 #endif
     free(r->trace_sites[i]);
     r->trace_sites[i] = NULL;
+  }
+}
+
+static void drop_blocks(ZxHeap *h) {
+  for (ZxHeap *next; h; h = next) {
+    next = h->next;
+    release(NULL, h);
+  }
+}
+
+static void drop_pages(ZxHeapPage *page) {
+  for (ZxHeapPage *next; page; page = next) {
+    next = page->next_page;
+    for (unsigned i = 0; page->owns && i < page->used; i++) {
+      ZxHeap *h = zx_page_slot(page, i);
+      if (h->type) {
+        release_contents(h);
+      }
+    }
+    free(page);
   }
 }
 
@@ -5296,22 +5259,12 @@ void zx_dispose(ZxRuntime *r) {
   free(r->program.resources);
   /* Release the resident image mapping and the retained decode tables. */
   zx_image_release(&r->program);
-  for (ZxHeap *h = r->heap, *next; h; h = next) {
-    next = h->next;
-    release(NULL, h);
-  }
+  drop_blocks(r->heap);
+  drop_blocks(r->sweep.blocks);
   zx_runs_end(r);
   ZxHeapPool *pool = r->heap_pool;
-  for (ZxHeapPage *page = pool ? pool->pages : NULL, *next; page; page = next) {
-    next = page->next_page;
-    for (unsigned i = 0; page->owns && i < page->used; i++) {
-      ZxHeap *h = zx_page_slot(page, i);
-      if (h->type) {
-        release_contents(h);
-      }
-    }
-    free(page);
-  }
+  drop_pages(pool ? pool->pages : NULL);
+  drop_pages(r->sweep.pages);
   for (ZxHeapPage *page = pool ? pool->spare : NULL, *next; page; page = next) {
     next = page->next_page;
     free(page);

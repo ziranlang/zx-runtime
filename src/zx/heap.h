@@ -154,7 +154,7 @@ static inline void zx_heap_safepoint(ZxRuntime *r) {
 #endif
   if (r->heap_count > r->next_collection ||
       (r->next_collection_bytes && r->allocation_bytes >= r->next_collection_bytes)) {
-    zx_collect(r);
+    zx_collect_step(r);
   }
 }
 

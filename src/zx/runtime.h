@@ -719,11 +719,11 @@ struct ZxRuntime {
     uintptr_t hash;
     ZxNames *names;
   } name_slots[128];
-#if !defined(__linux__) || defined(ZX_PORTABLE)
   /* Single-agent hosts with private memory can park until a timeout. Zero
-   * checks permission to block. Return zero if the host forbids parking. */
+   * checks permission to block. Return zero if the host forbids parking. Only the
+   * portable library and hosts without Linux call it, but every build has the field,
+   * because a program can link the portable library without its build flags. */
   int (*park_isolated)(double milliseconds);
-#endif
 #ifdef ZX_RESUMABLE
   int last_call; /* See zx_last_call. */
 #endif
@@ -734,6 +734,19 @@ struct ZxRuntime {
     uint32_t next;
   } *numbered;
   uint32_t numbered_count, numbered_free;
+  /* A collection frees in steps while the program runs on. What it has not looked
+     at yet is in the two lists here. A mark still tells there what is alive. */
+  struct {
+    ZxHeap *blocks;
+    struct ZxHeapPage *pages;
+    size_t allowance;
+    int active;
+    /* How many values the last collection kept. */
+    size_t kept;
+  } sweep;
+  /* Set by a host that times collections: called with 0 before one marks, with 1
+     after that, and with 0 and 2 around each step that frees. */
+  void (*collecting)(ZxRuntime *, int stage);
 };
 
 /* Ends the process. A host with threads of its own sets zx_before_exit to stop
@@ -1081,7 +1094,13 @@ void zx_digest_record(const char digest[65]);
 void zx_initialize(ZxRuntime *);
 ZxValue zx_export(ZxRuntime *, const char *module_id, const char *name);
 ZxValue zx_start(ZxRuntime *);
+/* Frees everything that the program cannot reach. */
 void zx_collect(ZxRuntime *);
+/* What a safepoint does when a limit is reached: the next step of a collection that
+   still frees, or a new collection, which then frees most of it in later steps. */
+void zx_collect_step(ZxRuntime *);
+/* Frees at once what the last collection has yet to free. */
+void zx_collect_rest(ZxRuntime *);
 void zx_safepoint(ZxRuntime *);
 void zx_release_operands(ZxFunction *, uint32_t first, uint32_t end);
 void zx_dispose_function(ZxFunction *);
