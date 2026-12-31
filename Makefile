@@ -67,7 +67,11 @@ build/vector-views: tests/vector_views.c src/zx/context.c build/libzx.a
 build/text-search: tests/text_search.c src/zx/context.c build/libzx.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
 
-check: build/utf-pairs build/vector-views build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait build/memory-refs build/memory-trim build/call-roots
+build/context-switch: tests/context_switch.c src/zx/context.c build/libzx.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLAGS) -D_DEFAULT_SOURCE $^ $(LDFLAGS) -lm -o $@
+
+check: build/context-switch build/utf-pairs build/vector-views build/reader build/frontend build/conversions build/plain-slots build/pending build/repeated build/text-joins build/text-search build/parents build/indices build/isolated-wait build/memory-refs build/memory-trim build/call-roots
+	./build/context-switch
 	./build/utf-pairs
 	./build/vector-views
 	./build/text-search

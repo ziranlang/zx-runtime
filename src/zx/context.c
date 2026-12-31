@@ -305,21 +305,33 @@ static void *context_make(void *stack, size_t size, void (*entry)(void)) {
 
 #elif defined(__arm__)
 
+/* Save d8-d15 when the target can use FP registers, including softfp.
+ * Pure software floating point has only the ten core register slots. */
+#if defined(__ARM_FP) && __ARM_FP
+#define ZX_ARM_SAVE_FP "  vpush {d8-d15}\n"
+#define ZX_ARM_LOAD_FP "  vpop {d8-d15}\n"
+enum { ARM_CONTEXT_WORDS = 10 + 16 };
+#else
+#define ZX_ARM_SAVE_FP ""
+#define ZX_ARM_LOAD_FP ""
+enum { ARM_CONTEXT_WORDS = 10 };
+#endif
+
 __asm__(".text\n"
         ".syntax unified\n"
         ".arm\n" ZX_SWITCH_BEGIN "  push {r4-r12, lr}\n"
-        "  vpush {d8-d15}\n"
+        ZX_ARM_SAVE_FP
         "  str sp, [r0]\n"
         "  mov sp, r1\n"
-        "  vpop {d8-d15}\n"
+        ZX_ARM_LOAD_FP
         "  pop {r4-r12, lr}\n"
         "  bx lr\n" ZX_SWITCH_END);
 
 static void *context_make(void *stack, size_t size, void (*entry)(void)) {
   uintptr_t top = ((uintptr_t)stack + size) & ~(uintptr_t)7;
-  uint32_t *sp = (uint32_t *)(top - 104);
-  memset(sp, 0, 104);
-  sp[25] = (uint32_t)(uintptr_t)entry;
+  uint32_t *sp = (uint32_t *)top - ARM_CONTEXT_WORDS;
+  memset(sp, 0, ARM_CONTEXT_WORDS * sizeof *sp);
+  sp[ARM_CONTEXT_WORDS - 1] = (uint32_t)(uintptr_t)entry;
   return sp;
 }
 

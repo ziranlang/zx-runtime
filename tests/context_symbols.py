@@ -7,7 +7,8 @@ import tempfile
 source = Path('src/zx/context.c').read_text()
 macros = source[source.index('/* Mach-O'):source.index('#if defined(_WIN32)\n\ntypedef struct')]
 for arch, flag in [('arm64', '__aarch64__'), ('x86_64', '__x86_64__')]:
-    start = source.index('__asm__', source.index('#elif defined(' + flag + ')'))
+    # Include the entire conditional around the native x86-64 switch.
+    start = source.index('\n', source.index('#elif defined(' + flag + ')')) + 1
     assembly = source[start:source.index('static void *context_make', start)]
     with tempfile.TemporaryDirectory() as directory:
         obj = Path(directory) / 'context.o'

@@ -37,7 +37,7 @@
 - Desktop builds can fetch only the required files from large source repositories.
 - Native hosts share JSON argument validation and result encoding for ZX libraries.
 - Listing the fields of plain records allocates less memory during repeated renders. Large dense array slices avoid clearing storage before copying and can append one item without growing.
-- Native fibers use Mach-O symbols on Apple silicon and Intel Macs.
+- Native fibers work on ARMv7 with or without VFP registers and use Mach-O symbols on Apple silicon and Intel Macs.
 - `window_state` of the runtime tells the services that the window goes to the background or comes back.
 - The end of a scope also frees the values that several blocks shared, so a big list goes as soon as nothing reads it.
 - `Object.keys`, `for`-`in` and property descriptors ask the host about its objects, and `zx_list_iterator` walks a list of the host as it changes.
