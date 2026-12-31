@@ -2585,6 +2585,14 @@ static ZxValue cell_content(ZxValue value) {
    are [line, position] and then [name, slot << 1 | in-locals] pairs. */
 static ZxValue *frame_local_slot(ZxRuntime *r, ZxFrame *frame, ZxValue index,
                                  ZxValue *name) {
+  if (frame && !frame->debug_scope) {
+    /* Compiled code can enter a function before anything reads its records. */
+    const ZxFunction *f = reflected_function(r, frame->closure);
+    if (f) {
+      frame->debug_scope = f->debug_scope;
+      frame->debug_count = f->debug_scope_len;
+    }
+  }
   if (!frame || index.type != ZX_NUMBER || !(index.number >= 0) ||
       trunc(index.number) != index.number || frame->debug_count < 2 ||
       index.number >= (double)((frame->debug_count - 2) / 2)) {
