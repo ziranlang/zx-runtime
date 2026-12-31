@@ -5227,9 +5227,11 @@ void zx_dispose_function(ZxFunction *f) {
   free(f->code_lines);
   free(f->debug_info);
   free(f->debug_scope);
-  free(f->parameters);
+  if (!f->shared_signature) {
+    free(f->parameters);
+    free(f->signature);
+  }
   free(f->types);
-  free(f->signature);
 }
 
 void zx_clear_trace_sites(ZxRuntime *r) {

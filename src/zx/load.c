@@ -202,6 +202,10 @@ void zx_image_release(ZxProgram *p) {
   if (p->reader) {
     ZxImageReader *reader = p->reader;
     free(reader->binding_bits);
+    for (uint32_t i = 0; i < reader->sig_count; i++) {
+      free(reader->sig[i].parameters);
+      free(reader->sig[i].signature);
+    }
     free(reader->sig);
     free(reader->imports);
     free(reader->blobs);

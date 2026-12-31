@@ -11,6 +11,7 @@ typedef struct {
   uint32_t arity, result, pack;
   int async;
   const unsigned char *types;
+  unsigned char *parameters, *signature;
 } Signature01;
 
 typedef struct {
@@ -2412,20 +2413,32 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     f->captures = word(in);
     f->arity = s.pack ? 0 : s.arity;
     f->locals = f->arity;
-    f->parameters = alloc(f->arity, 1);
-    int lossy = !s.pack &&
-                (s.result == ZX01_I32 || s.result == ZX01_I64 || s.result == ZX01_F32);
-    for (uint32_t k = 0; k < f->arity; k++) {
-      uint32_t type = zx_image_word(s.types + 4 * k);
-      f->parameters[k] = parameter01(type);
-      lossy |= type == ZX01_I32 || type == ZX01_I64 || type == ZX01_F32;
-    }
-    if (lossy) {
-      f->signature = alloc(f->arity + 1, 1);
+    /* Repeated signatures are common even among functions never called. Only
+       resident images retain the signature table for the entire program. */
+    f->shared_signature = lazy != 0;
+    if (lazy && s.parameters) {
+      f->parameters = s.parameters;
+      f->signature = s.signature;
+    } else {
+      f->parameters = alloc(f->arity, 1);
+      int lossy = !s.pack && (s.result == ZX01_I32 || s.result == ZX01_I64 ||
+                              s.result == ZX01_F32);
       for (uint32_t k = 0; k < f->arity; k++) {
-        f->signature[k] = (unsigned char)zx_image_word(s.types + 4 * k);
+        uint32_t type = zx_image_word(s.types + 4 * k);
+        f->parameters[k] = parameter01(type);
+        lossy |= type == ZX01_I32 || type == ZX01_I64 || type == ZX01_F32;
       }
-      f->signature[f->arity] = (unsigned char)s.result;
+      if (lossy) {
+        f->signature = alloc(f->arity + 1, 1);
+        for (uint32_t k = 0; k < f->arity; k++) {
+          f->signature[k] = (unsigned char)zx_image_word(s.types + 4 * k);
+        }
+        f->signature[f->arity] = (unsigned char)s.result;
+      }
+      if (lazy) {
+        sig[signature_index].parameters = f->parameters;
+        sig[signature_index].signature = f->signature;
+      }
     }
     f->result = s.async       ? ZX_RESULT_ASYNC
                 : s.pack == 1 ? ZX_RESULT_PACK

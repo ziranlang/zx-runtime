@@ -304,6 +304,8 @@ struct ZxFunction {
   /* Instructions came from a validated portable typed graph. ZX_DECODED_TYPES: one
      byte for each of them follows the last, the portable type of its result. */
   unsigned char decoded;
+  /* Resident functions borrow both immutable type arrays from the image reader. */
+  unsigned char shared_signature;
   unsigned char *parameters;
   /* A decoded function whose every value is a bool, integer or float keeps
      its portable parameter types, its result type and then the result type

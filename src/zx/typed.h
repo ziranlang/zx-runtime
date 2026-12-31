@@ -545,7 +545,17 @@ static inline ZxValue zx_typed_memory(ZxRuntime *r, unsigned op, ZxValue x, ZxVa
     if (bytes->length) {
       zx_memory_check(m, a, bytes->length);
     }
-    for (uint32_t i = 0; i < bytes->length; i++) {
+    /* The source is heap text and the destination is linear memory. Fixed
+       groups let the compiler narrow whole vectors without saturating. */
+    uint32_t i = 0;
+    for (; bytes->length - i >= 16; i += 16) {
+      unsigned char block[16];
+      for (unsigned j = 0; j < 16; j++) {
+        block[j] = (unsigned char)bytes->text[i + j];
+      }
+      memcpy(m->base + a + i, block, sizeof block);
+    }
+    for (; i < bytes->length; i++) {
       m->base[a + i] = (unsigned char)bytes->text[i];
     }
     return zx_void();
