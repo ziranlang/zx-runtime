@@ -383,7 +383,6 @@ zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closure, const ZxValue *a
     return;
   }
   r->depth++;
-  zx_raise_runtime(r);
   ZxValue *values = stack->values + start;
   /* Store each field. A compound literal zeroes the whole record first, and
      compilers do that with a slow block clear. zx_debug_enter sets the rest. */
@@ -412,6 +411,9 @@ zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closure, const ZxValue *a
   } else {
     zx_clear_values(values, slots);
   }
+  /* Frame setup cannot raise. Install the diagnostic runtime before debug hooks,
+     once the frame inputs no longer need to survive the call. */
+  zx_raise_runtime(r);
   zx_debug_enter(r, frame, &r->program.functions[closure.heap->function]);
 }
 
