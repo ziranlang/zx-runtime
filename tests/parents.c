@@ -9,7 +9,44 @@ static ZxValue text(const char *name) {
   return zx_utf8(&r, name);
 }
 
+static void inherited_indices(void) {
+  static ZxRuntime realm;
+  ZxRuntime *rt = &realm;
+  ZxValue list = zx_array(rt, NULL, 0), key = zx_utf8(rt, "23");
+  ZxValue record = zx_object(rt, NULL, NULL, 0);
+  assert(parents_lack_index(rt, list, 23));
+  zx_set(rt, record, key, zx_number(71));
+  list.heap->array_prototype = record.heap;
+  assert(zx_get(rt, list, zx_number(23)).number == 71);
+  list.heap->array_prototype = NULL;
+  assert(set_parent(rt, list, record) && !parents_lack_index(rt, list, 23));
+  assert(set_parent(rt, list, zx_null()) && parents_lack_index(rt, list, 23));
+
+  ZxImageParent parents[] = {{.kind = PARENT_RECORD},
+                             {.kind = PARENT_LIST, .base = PARENT_RECORD}};
+  uint16_t by_kind[] = {0, 1, 2};
+  rt->program.parents = parents;
+  rt->program.parent_count = 2;
+  rt->program.parent_index = by_kind;
+  rt->program.parent_limit = 3;
+  ZxValue plain = zx_array(rt, NULL, 0);
+  assert(parents_lack_index(rt, plain, 23));
+  parent_link(rt, record, zx_null());
+  *parent_slot(rt, PARENT_RECORD) = record;
+  assert(zx_get(rt, plain, zx_number(23)).number == 71);
+  assert(zx_get(rt, list, zx_number(23)).type == ZX_VOID);
+  zx_object_delete(rt, record, key);
+  assert(parents_lack_index(rt, plain, 23));
+  zx_set(rt, record, key, zx_number(43));
+  assert(zx_get(rt, plain, zx_number(23)).number == 43);
+  *parent_slot(rt, PARENT_RECORD) = zx_void();
+  method_register(rt, CORE_ARRAY_VALUES, key, 0, zx_void());
+  assert(parent_expects(rt, &parents[1], key));
+  assert(!parent_expects(rt, &parents[0], key));
+}
+
 int main(void) {
+  inherited_indices();
   ZxValue parent = zx_object(&r, NULL, NULL, 0), plain = zx_object(&r, NULL, NULL, 0);
   ZxValue other = zx_object(&r, NULL, NULL, 0);
   zx_set(&r, parent, text("method"), zx_number(1));
