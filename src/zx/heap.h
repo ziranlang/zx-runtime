@@ -360,10 +360,14 @@ static inline void zx_frame_begin(ZxRuntime *r, ZxFrame *frame, const ZxValue *a
    passes its compact register count here, while direct execution uses the full set. A
    frame that needs a new chunk or a diagnostic goes through the checked entry point
    before changing the current stack or call depth. */
-static inline void zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closure,
-                                    const ZxValue *args, size_t argc,
-                                    uint32_t registers, uint32_t locals,
-                                    uint32_t arity) {
+#if defined(ZIRAN_AOT) && defined(__clang__) && defined(__x86_64__) &&                 \
+    !defined(__OPTIMIZE_SIZE__)
+/* Keep the frame dimensions in the caller instead of passing three stack arguments. */
+__attribute__((always_inline))
+#endif
+static inline void
+zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closure, const ZxValue *args,
+                 size_t argc, uint32_t registers, uint32_t locals, uint32_t arity) {
   ZxStackChunk *caller = r->stack, *stack = caller;
   size_t slots = (size_t)registers + locals, used = stack ? stack->used : 0;
   size_t start = used;
