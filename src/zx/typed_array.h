@@ -56,7 +56,8 @@ static unsigned char *view_bytes(NumericView *view) {
 }
 
 static const ZxClass buffer_class = {"ArrayBuffer", release_buffer, NULL, NULL};
-static const ZxClass shared_buffer_class = {"SharedArrayBuffer", release_buffer, NULL, NULL};
+static const ZxClass shared_buffer_class = {"SharedArrayBuffer", release_buffer, NULL,
+                                            NULL};
 
 static NumericBuffer *as_buffer(ZxValue v) {
   if (!ZX_EXISTS(ZX_PART_VIEW)) {
@@ -66,16 +67,21 @@ static NumericBuffer *as_buffer(ZxValue v) {
   return b ? b : zx_userdata_data(v, &shared_buffer_class);
 }
 
-/* Offsets and fixed lengths are restored when a formerly out-of-bounds
- * view comes back into range. Tracking views expose only complete elements. */
-static int refresh_view(NumericView *view) {
-  NumericBuffer *b = as_buffer(view->buffer);
+/* Construction validates the buffer and the complete initial byte range.
+ * The traced buffer keeps its identity, even when shared bytes move. */
+static inline int refresh_view(NumericView *view) {
+  NumericBuffer *b = view->buffer.heap->data;
+  if (!b->detached && !b->resizable && !view->tracking) {
+    return 1;
+  }
   size_t off = view->initial_offset;
   if (b->detached || off > b->size ||
-      (!view->tracking && view->initial_length > (b->size - off) / view->width)) {
+      (!view->tracking && view->initial_length * view->width > b->size - off)) {
     view->length = view->offset = 0;
     return 0;
   }
+  /* Restore fixed ranges after regrowth. Tracking views expose only
+   * complete elements, including when copied onto a different buffer. */
   view->offset = off;
   view->length = view->tracking ? (b->size - off) / view->width : view->initial_length;
   return 1;

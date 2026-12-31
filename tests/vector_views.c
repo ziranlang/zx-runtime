@@ -132,7 +132,52 @@ static void reversal(void) {
   }
 }
 
+static void live_bounds(void) {
+  static ZxRuntime r;
+  ZxValue buffer = new_buffer(&r, 8);
+  NumericView *fixed = as_view(new_view(&r, ZX_TA_U16, buffer, 2, 2));
+  for (unsigned i = 0; i < 16; i++) {
+    view_write_converted(fixed, i % 2, zx_number(i));
+    assert(view_read(fixed, i % 2).number == i);
+    assert(view_read(fixed, 2).type == ZX_VOID);
+  }
+  unsigned char before[8];
+  memcpy(before, as_buffer(buffer)->bytes, sizeof before);
+  zx_buffer_detach(buffer);
+  view_write_converted(fixed, 0, zx_number(99));
+  assert(!memcmp(before, as_buffer(buffer)->bytes, sizeof before));
+  assert(view_read(fixed, 0).type == ZX_VOID && !fixed->offset && !fixed->length);
+
+  buffer = allocate_buffer(&r, 8, 16, 1, 0);
+  NumericBuffer *storage = as_buffer(buffer);
+  fixed = as_view(new_view(&r, ZX_TA_U16, buffer, 2, 2));
+  ZxValue source = new_view(&r, ZX_TA_U16, buffer, 2, 3);
+  NumericView *tracking = as_view(source);
+  tracking->tracking = 1;
+  storage->size = 5;
+  assert(!refresh_view(fixed) && !fixed->offset && !fixed->length);
+  assert(refresh_view(tracking) && tracking->length == 1);
+  storage->size = 1;
+  assert(!refresh_view(tracking) && !tracking->offset && !tracking->length);
+  storage->size = 2;
+  assert(refresh_view(tracking) && tracking->offset == 2 && !tracking->length);
+  storage->size = 9;
+  assert(refresh_view(fixed) && fixed->offset == 2 && fixed->length == 2);
+  assert(refresh_view(tracking) && tracking->offset == 2 && tracking->length == 3);
+  NumericView *copy = as_view(zx_copy_view(&r, source, new_buffer(&r, 12)));
+  assert(copy->length == 5 && copy->offset == 2);
+
+  ZxValue shared = zx_linear_buffer(&r, zx_void(), 8, 1);
+  NumericView *old = as_view(new_view(&r, ZX_TA_U8, shared, 2, 6));
+  ZxValue grown = zx_linear_buffer(&r, shared, 4096, 1);
+  NumericView *current = as_view(new_view(&r, ZX_TA_U8, grown, 0, 4096));
+  view_write_converted(current, 7, zx_number(42));
+  assert(view_read(old, 5).number == 42 && view_read(old, 6).type == ZX_VOID);
+  zx_dispose(&r);
+}
+
 int main(void) {
+  live_bounds();
   searches();
   floating_searches();
   reversal();
