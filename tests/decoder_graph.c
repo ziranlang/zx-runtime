@@ -15,14 +15,17 @@ static _Thread_local pthread_barrier_t *begin_decode;
 void *__real_calloc(size_t, size_t);
 void *__real_malloc(size_t);
 void *__real_realloc(void *, size_t);
+
 void *__wrap_calloc(size_t n, size_t width) {
   allocations++;
   return __real_calloc(n, width);
 }
+
 void *__wrap_malloc(size_t size) {
   allocations++;
   return __real_malloc(size);
 }
+
 void *__wrap_realloc(void *p, size_t size) {
   allocations++;
   if (begin_decode) {
