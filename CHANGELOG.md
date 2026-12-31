@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- C programs can return negative exit codes even when ZX stores the result as an unsigned 32-bit value.
 - The realm of a proxy that constructs is the realm of its target, and a revoked one throws.
 - Built-in constructors own their `prototype`, which cannot be deleted. `new AggregateError` reads the message before the errors. The Base64 and hexadecimal methods check the buffer again after they have read their options.
 - `import()` checks all attribute values before rejecting unsupported keys and shares the entry module namespace with static imports. Iterators read `next` once. Oversized text throws a RangeError.
@@ -24,8 +25,7 @@
 - Repeated functions combine constant-offset word loads and branches on globals into fewer interpreter steps.
 - Provider discovery can read verified images without decoding unrelated functions or module initializers.
 - Linux batches unsigned arithmetic, sums periodic branches directly and preserves floating-point addition order.
-- Hosts can forbid synchronous atomic waits per agent, including immediate waits. Isolated heaps support timed waits.
-- Hosts can distinguish fixed private buffers from shared or resizable storage even after detachment.
+- Hosts can forbid synchronous atomic waits per agent, including immediate waits. Isolated heaps support timed waits. Hosts can distinguish fixed private buffers from shared or resizable storage even after detachment.
 - Linux x86-64 and Android ARM use relative dispatch tables. Android ARM batches register moves, arithmetic, call arguments, stack clearing and garbage collection.
 - Search UTF-16 in both directions with ARM NEON or x86 SSE2, retaining AVX-512BW on Linux x86-64. Android ARM and Linux x86-64 also vectorize ASCII conversion. x86-64 converts runs of two-byte UTF-8 in both directions.
 - Functions whose branches copy many values no longer write past a buffer while the image loads.

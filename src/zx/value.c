@@ -3575,7 +3575,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   if (id == ZX_BUILTIN_C_TERMINATE) {
     ZX_ONLY_BUILTIN(ZX_BUILTIN_C_TERMINATE);
     if (n != 2 || args[0].type != ZX_NUMBER || args[1].type != ZX_NUMBER ||
-        !(args[0].number >= INT_MIN && args[0].number <= INT_MAX)) {
+        !(args[0].number >= INT32_MIN && args[0].number <= UINT32_MAX) ||
+        args[0].number != (int64_t)args[0].number) {
       zx_error("C termination requires an exit status and mode");
     }
 #if defined(__ANDROID__) || defined(ZX_PORTABLE)
@@ -3588,10 +3589,14 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
       abort();
 #endif
     }
+    /* Typed i32 results carry unsigned bits in a number. Decode the signed
+       C int before converting to the host status, including INT32_MIN. */
+    int status = (int)(args[0].number > INT32_MAX ? args[0].number - 4294967296.0
+                                                  : args[0].number);
     if (args[1].number == 1) {
-      _Exit((int)args[0].number);
+      _Exit(status);
     }
-    zx_exit((int)args[0].number);
+    zx_exit(status);
 #endif
   }
   if (id == ZX_BUILTIN_C_ENVIRONMENT || id == ZX_BUILTIN_C_SYSTEM) {
