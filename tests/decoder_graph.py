@@ -186,11 +186,15 @@ def main():
                 objects.append(target)
                 subprocess.run([*flags, '-c', 'src/zx/' + name + '.c', '-o', target],
                                cwd=ROOT, check=True)
-        subprocess.run([*flags, 'tests/decoder_graph.c', *objects,
+        count = []
+        if sys.platform.startswith('linux') and not args.sanitize:
+            count = ['-DCOUNT_DECODE_ALLOCATIONS', '-pthread',
+                     '-Wl,--wrap=calloc,--wrap=malloc,--wrap=realloc']
+        subprocess.run([*flags, *count, 'tests/decoder_graph.c', *objects,
                         'src/zx/context.c', str(args.archive.resolve()),
                         '-lm', '-o', str(output / 'decoder-graph')], cwd=ROOT, check=True)
         subprocess.run([str(output / 'decoder-graph'), str(image), str(rejection)],
-                       cwd=ROOT, check=True)
+                       cwd=ROOT, check=True, timeout=60)
         reader = output / 'decoder-rejection'
         subprocess.run([*flags, 'tests/reader.c', *objects, 'src/zx/context.c',
                         str(args.archive.resolve()), '-lm', '-o', str(reader)],

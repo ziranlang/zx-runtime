@@ -203,6 +203,7 @@ void zx_decode_function(ZxRuntime *r, uint32_t index) {
 void zx_image_release(ZxProgram *p) {
   if (p->reader) {
     ZxImageReader *reader = p->reader;
+    free_scratch01(&reader->scratch);
     free(reader->binding_bits);
     for (uint32_t i = 0; i < reader->sig_count; i++) {
       free(reader->sig[i].parameters);

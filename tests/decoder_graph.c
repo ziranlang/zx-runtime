@@ -6,6 +6,73 @@
 #include <assert.h>
 #include <stdlib.h>
 
+#ifdef COUNT_DECODE_ALLOCATIONS
+#include <pthread.h>
+
+/* Count real allocator calls only during the first decode of each function. */
+static _Thread_local unsigned allocations;
+static _Thread_local pthread_barrier_t *begin_decode;
+void *__real_calloc(size_t, size_t);
+void *__real_malloc(size_t);
+void *__real_realloc(void *, size_t);
+void *__wrap_calloc(size_t n, size_t width) {
+  allocations++;
+  return __real_calloc(n, width);
+}
+void *__wrap_malloc(size_t size) {
+  allocations++;
+  return __real_malloc(size);
+}
+void *__wrap_realloc(void *p, size_t size) {
+  allocations++;
+  if (begin_decode) {
+    /* Both readers must reach code allocation before either can finish. */
+    pthread_barrier_t *barrier = begin_decode;
+    begin_decode = NULL;
+    int status = pthread_barrier_wait(barrier);
+    assert(!status || status == PTHREAD_BARRIER_SERIAL_THREAD);
+  }
+  return __real_realloc(p, size);
+}
+
+typedef struct {
+  ZxRuntime *r;
+  pthread_barrier_t *barrier;
+  uint32_t first;
+} Decoder;
+
+static void *decode_parallel(void *data) {
+  Decoder *d = data;
+  begin_decode = d->barrier;
+  for (uint32_t i = d->first; i < 2048; i += 2) {
+    zx_ready_function(d->r, i);
+    const ZxFunction *f = &d->r->program.functions[i];
+    assert(f->decoded && f->types && f->length == 2);
+    assert(f->code[0].op == ZX_OP_DIRECT && f->code[0].args[1] == i + 1);
+  }
+  assert(!begin_decode);
+  return NULL;
+}
+
+static void check_parallel(const unsigned char *bytes, size_t size) {
+  ZxRuntime r = {0};
+  zx_load_resident(&r, bytes, size, NULL);
+  pthread_barrier_t barrier;
+  pthread_t threads[2];
+  Decoder readers[] = {{&r, &barrier, 1}, {&r, &barrier, 2}};
+  assert(!pthread_barrier_init(&barrier, NULL, 2));
+  for (unsigned i = 0; i < 2; ++i) {
+    assert(!pthread_create(&threads[i], NULL, decode_parallel, &readers[i]));
+  }
+  for (unsigned i = 0; i < 2; ++i) {
+    assert(!pthread_join(threads[i], NULL));
+  }
+  assert(!pthread_barrier_destroy(&barrier));
+  zx_dispose(&r);
+  puts("PASS concurrent first calls on the same image");
+}
+#endif
+
 static void check_rejection(const char *path) {
   FILE *file = fopen(path, "rb");
   assert(file && !fseek(file, 0, SEEK_END));
@@ -37,6 +104,9 @@ int main(int argc, char **argv) {
   assert(size > 0 && !fseek(file, 0, SEEK_SET));
   unsigned char *bytes = malloc((size_t)size);
   assert(bytes && fread(bytes, 1, (size_t)size, file) == (size_t)size && !fclose(file));
+#ifdef COUNT_DECODE_ALLOCATIONS
+  check_parallel(bytes, (size_t)size);
+#endif
   for (int mode = 0; mode < 8; mode++) {
     ZxRuntime r = {0};
     if (mode & 1) {
@@ -50,7 +120,20 @@ int main(int argc, char **argv) {
         assert(!r.program.functions[i].decoded);
         zx_steps_replace(&r, i, zx_interpret);
         assert(r.program.functions[i].body && !r.program.functions[i].decoded);
+#ifdef COUNT_DECODE_ALLOCATIONS
+        allocations = 0;
+#endif
         zx_ready_function(&r, i);
+#ifdef COUNT_DECODE_ALLOCATIONS
+        /* The first call warms the scratch buffers. Each identical body then
+           needs only its code, packed instructions and scalar signature. */
+        if (i > 1 && i < 2048) {
+          if (i == 2 && mode == 1) {
+            fprintf(stderr, "allocator calls per forward body: %u\n", allocations);
+          }
+          assert(allocations <= 3);
+        }
+#endif
         assert(r.program.functions[i].decoded &&
                r.program.functions[i].native == zx_interpret);
       }

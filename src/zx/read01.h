@@ -49,19 +49,6 @@ typedef struct {
   size_t offset;
 } Blob01;
 
-/* What a resident image keeps for lazy per-function decoding: the wire
-   signature table, the retained import bindings and byte blobs, and where
-   the two string pools split. Owned by the program, freed at disposal. */
-typedef struct ZxImageReader {
-  const unsigned char *image;
-  size_t size;
-  Signature01 *sig;
-  Binding01 *imports;
-  Blob01 *blobs;
-  uint32_t sig_count, import_count, blob_count, text;
-  unsigned char *binding_bits; /* owned during a possibly throwing visit */
-} ZxImageReader;
-
 static int equal01(ZxValue text, const char *ascii) {
   if (text.heap->length != strlen(ascii)) {
     return 0;
@@ -118,6 +105,31 @@ typedef struct {
   uint32_t *readers, reader_capacity;
 } Graph01;
 
+/* Only storage crosses function boundaries. Each value and emitted type is
+   written before use, including forward declarations. */
+typedef struct {
+  Graph01 graph;
+  Words01 operands;
+  Value01 *values;
+  unsigned char *result_types;
+  uint32_t capacity, result_capacity;
+} Scratch01;
+
+/* What a resident image keeps for lazy per-function decoding: the wire
+   signature table, the retained import bindings and byte blobs, and where
+   the two string pools split. Owned by the program, freed at disposal. */
+typedef struct ZxImageReader {
+  const unsigned char *image;
+  size_t size;
+  Signature01 *sig;
+  Binding01 *imports;
+  Blob01 *blobs;
+  uint32_t sig_count, import_count, blob_count, text;
+  unsigned char *binding_bits; /* owned during a possibly throwing visit */
+  Scratch01 scratch;
+  uint32_t scratch_busy;
+} ZxImageReader;
+
 typedef struct {
   Graph01 *graph;
   Words01 *operands;
@@ -155,6 +167,43 @@ typedef struct {
    * else 2 and the block whose scope exit freed it. */
   uint32_t **homes, home_count;
 } Decode01;
+
+static void borrow_scratch01(Decode01 *d, Scratch01 *s) {
+  d->graph = &s->graph;
+  d->operands = &s->operands;
+  d->values = s->values;
+  d->capacity = s->capacity;
+  d->result_types = s->result_types;
+  d->result_capacity = s->result_capacity;
+}
+
+static void return_scratch01(Scratch01 *s, const Decode01 *d) {
+  s->values = d->values;
+  s->capacity = d->capacity;
+  s->result_types = d->result_types;
+  s->result_capacity = d->result_capacity;
+}
+
+static void free_scratch01(Scratch01 *s) {
+  free(s->values);
+  free(s->result_types);
+  free(s->operands.words);
+  free(s->graph.blocks);
+  free(s->graph.work);
+  free(s->graph.readers);
+  *s = (Scratch01){0};
+}
+
+/* Do not let a large function pin its peak working set for the image's
+   lifetime. The parallel-copy scheduler stores three vectors per reader. */
+static int retain_scratch01(const Scratch01 *s) {
+  const Graph01 *g = &s->graph;
+  uint64_t bytes = (uint64_t)g->capacity * (sizeof *g->blocks + sizeof *g->work) +
+                   (uint64_t)g->reader_capacity * 3 * sizeof *g->readers +
+                   (uint64_t)s->capacity * sizeof *s->values + s->result_capacity +
+                   (uint64_t)s->operands.capacity * sizeof *s->operands.words;
+  return bytes <= 128 * 1024;
+}
 
 static uint32_t vector01(Reader *in, uint32_t width) {
   uint32_t n = word(in);
@@ -1810,6 +1859,8 @@ static void body01(Decode01 *d) {
   if (d->blocks > graph->capacity) {
     free(graph->blocks);
     free(graph->work);
+    graph->blocks = NULL;
+    graph->work = NULL;
     graph->blocks = alloc(d->blocks, sizeof *graph->blocks);
     graph->work = alloc(d->blocks, sizeof *graph->work);
     graph->capacity = d->blocks;
@@ -1962,6 +2013,27 @@ static void resolve_call01(Reader *in, ZxProgram *p, ZxInstruction *op,
   }
 }
 
+/* Fills the room behind the instructions with the type of each result. The repeated
+   form of a function needs them to hold its values without tags. */
+static void keep_results01(const Decode01 *d) {
+  ZxFunction *f = d->fn;
+  if (d->environment || f->captures || d->signature.pack || d->signature.async ||
+      !f->length) {
+    return;
+  }
+  memcpy(f->code + f->length, d->result_types, f->length);
+  f->decoded = ZX_DECODED_TYPES;
+  Signature01 s = d->signature;
+  if (!d->nonscalar && !d->initializer && (!s.result || zx01_scalar(s.result))) {
+    f->types = alloc((size_t)f->arity + 1 + f->length, 1);
+    for (uint32_t k = 0; k < f->arity; k++) {
+      f->types[k] = (unsigned char)zx_image_word(s.types + 4 * k);
+    }
+    f->types[f->arity] = (unsigned char)s.result;
+    memcpy(f->types + f->arity + 1, d->result_types, f->length);
+  }
+}
+
 /* Decodes one resident-image function on its first call. The eager header
    pass already filled module, name, captures, arity, parameters, signature
    and result; only the body still reads the wire. Runs under the decode
@@ -1975,6 +2047,7 @@ static void decode_body01(void *state) {
     Reader image = {d->in->data, d->program->reader->size, d->in->at};
     lines01(&image, d->fn, d->fn->lines);
   }
+  keep_results01(d);
 }
 
 /* The function an arithmetic operation names runs like a direct callee. */
@@ -1987,31 +2060,19 @@ static void check_operand01(Reader *in, const ZxProgram *p, const ZxInstruction 
   }
 }
 
-/* Fills the room behind the instructions with the type of each result. The repeated
-   form of a function needs them to hold its values without tags. */
-static void keep_results01(const Decode01 *d) {
-  ZxFunction *f = d->fn;
-  if (d->environment || f->captures || d->signature.pack || d->signature.async ||
-      !f->length) {
-    return;
-  }
-  memcpy(f->code + f->length, d->result_types, f->length);
-  f->decoded = ZX_DECODED_TYPES;
-}
-
 static void decode_function01(ZxRuntime *r, uint32_t index) {
   ZxProgram *p = &r->program;
   ZxImageReader *reader = p->reader;
   ZxFunction *f = &p->functions[index];
   Reader in = resident_body01(reader->image, reader->size, f->body);
-  Words01 operands = {0};
-  Graph01 graph = {0};
-  int initializer = p->modules[f->module].init == index;
+  /* First calls for different functions can run concurrently. Borrow the
+     image's buffers without waiting, or decode with private storage. */
+  Scratch01 local = {0};
+  int borrowed = !__atomic_exchange_n(&reader->scratch_busy, 1, __ATOMIC_ACQUIRE);
+  Scratch01 *scratch = borrowed ? &reader->scratch : &local;
   Signature01 s = reader->sig[f->wire_signature];
-  Decode01 d = {.graph = &graph,
-                .in = &in,
-                .operands = &operands,
-                .initializer = initializer,
+  Decode01 d = {.in = &in,
+                .initializer = p->modules[f->module].init == index,
                 .lines = f->lines != 0,
                 .runtime = r,
                 .imports = reader->imports,
@@ -2021,22 +2082,30 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
                 .fn = f,
                 .signature = s,
                 .text = reader->text};
+  borrow_scratch01(&d, scratch);
   int decoded = zx_protected_image_decode(r, decode_body01, &d);
+  return_scratch01(scratch, &d);
   free(d.pending_operands);
   free(d.dom);
   free(d.ends);
   free(d.uses);
-  for (uint32_t i = 1; graph.blocks && i < d.blocks; i++) {
-    free(graph.blocks[i].slots);
-    free(graph.blocks[i].types);
-  }
-  free(operands.words);
-  free(graph.blocks);
-  free(graph.work);
-  free(graph.readers);
   if (!decoded) {
-    free(d.result_types);
-    free(d.values);
+    for (uint32_t i = 1; d.cfg && i < d.blocks; i++) {
+      free(d.cfg[i].slots);
+      free(d.cfg[i].types);
+    }
+    for (uint32_t i = 0; i < d.home_count; i++) {
+      free(d.homes[i]);
+    }
+    free(d.homes);
+  }
+  if (!borrowed || !decoded || !retain_scratch01(scratch)) {
+    free_scratch01(scratch);
+  }
+  if (borrowed) {
+    __atomic_store_n(&reader->scratch_busy, 0, __ATOMIC_RELEASE);
+  }
+  if (!decoded) {
     free(f->code);
     f->code = NULL;
     free(f->code_lines);
@@ -2045,18 +2114,6 @@ static void decode_function01(ZxRuntime *r, uint32_t index) {
     f->locals = f->arity;
     zx_reraise();
   }
-  keep_results01(&d);
-  if (!d.nonscalar && !d.environment && !f->captures && !s.pack && !s.async &&
-      !initializer && (!s.result || zx01_scalar(s.result))) {
-    f->types = alloc((size_t)f->arity + 1 + f->length, 1);
-    for (uint32_t k = 0; k < f->arity; k++) {
-      f->types[k] = (unsigned char)zx_image_word(s.types + 4 * k);
-    }
-    f->types[f->arity] = (unsigned char)s.result;
-    memcpy(f->types + f->arity + 1, d.result_types, f->length);
-  }
-  free(d.result_types);
-  free(d.values);
   if (d.environment) {
     f->captures = 1;
     f->result = ZX_RESULT_PACK;
@@ -2380,16 +2437,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   }
   p->function_count = vector01(in, 28);
   p->functions = alloc(p->function_count, sizeof *p->functions);
-  Words01 operands = {0};
-  Graph01 graph = {0};
-  /* Only the scratch storage crosses function boundaries. Every SSA record
-     is assigned in full before use, including forward declarations. */
-  Value01 *values = NULL;
-  uint32_t capacity = 0;
-  /* Result-type scratch, like SSA values and operands, can serve every
-   * function. Every emitted instruction writes its type before it is read. */
-  unsigned char *result_types = NULL;
-  uint32_t result_capacity = 0;
+  Scratch01 scratch = {0};
   /* Resolve forward references in function order after reading all headers.
      Leaf bodies need no second instruction walk. Intrinsics can carry an
      arithmetic callee, so keep those bodies in the work list as well. */
@@ -2460,13 +2508,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
       in->length = image_length;
       continue;
     }
-    Decode01 d = {.graph = &graph,
-                  .in = in,
-                  .operands = &operands,
-                  .result_types = result_types,
-                  .result_capacity = result_capacity,
-                  .values = values,
-                  .capacity = capacity,
+    Decode01 d = {.in = in,
                   .initializer = initializer,
                   .lines = (features & ZX01_FEATURE_LINES) != 0,
                   .runtime = r,
@@ -2477,6 +2519,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
                   .fn = f,
                   .signature = s,
                   .text = text};
+    borrow_scratch01(&d, &scratch);
     body01(&d);
     function_end01(in);
     if (d.references) {
@@ -2486,20 +2529,8 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
       pending[pending_count++] = i;
     }
     in->length = image_length;
-    values = d.values;
-    capacity = d.capacity;
     keep_results01(&d);
-    if (!d.nonscalar && !d.environment && !f->captures && !s.pack && !s.async &&
-        !initializer && (!s.result || zx01_scalar(s.result))) {
-      f->types = alloc((size_t)f->arity + 1 + f->length, 1);
-      for (uint32_t k = 0; k < f->arity; k++) {
-        f->types[k] = (unsigned char)zx_image_word(s.types + 4 * k);
-      }
-      f->types[f->arity] = (unsigned char)s.result;
-      memcpy(f->types + f->arity + 1, d.result_types, f->length);
-    }
-    result_types = d.result_types;
-    result_capacity = d.result_capacity;
+    return_scratch01(&scratch, &d);
     if (d.environment) {
       f->captures = 1;
       f->result = ZX_RESULT_PACK;
@@ -2509,12 +2540,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
       layout->values += d.count;
     }
   }
-  free(values);
-  free(result_types);
-  free(operands.words);
-  free(graph.blocks);
-  free(graph.work);
-  free(graph.readers);
+  free_scratch01(&scratch);
   for (uint32_t i = 0; i < p->module_count; i++) {
     uint32_t id = p->modules[i].init;
     require01(in, id < p->function_count, "invalid initializer");
@@ -2550,8 +2576,15 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   if (lazy) {
     /* Keep the decode tables for first-call decoding. */
     ZxImageReader *reader = alloc(1, sizeof *reader);
-    *reader = (ZxImageReader){in->data, in->length,   sig,        imports, blobs,
-                              ns,       import_count, blob_count, text,    NULL};
+    *reader = (ZxImageReader){.image = in->data,
+                              .size = in->length,
+                              .sig = sig,
+                              .imports = imports,
+                              .blobs = blobs,
+                              .sig_count = ns,
+                              .import_count = import_count,
+                              .blob_count = blob_count,
+                              .text = text};
     p->reader = reader;
   }
   if (layout) {
