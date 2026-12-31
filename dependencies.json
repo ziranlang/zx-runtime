@@ -1,28 +1,28 @@
 {
   "bytes": {
-    "commit": "088119b7cfea01cd8d94c22e28276c6c62181f70",
+    "commit": "53b19cf7122cda334845e3905585fac5a3cb2de4",
     "files": {
-      "ieee754.h": "a188a24a730dad58bf1147a89aa2ae85dfd8513216a940e1fdc63b47d7e3b13c"
+      "ieee754.h": "5307acaae94536f601c02b2f10cdf804c8ffb699215b79ce2bcb2dbb2842ac2e"
     }
   },
   "crypto": {
-    "commit": "c434f24a69c7367d21681fc9241e748db29a639f",
+    "commit": "8b48ea4c36992e940f7ca9a1680242990fa87008",
     "files": {
-      "sha256.h": "f84782e1770d216e25da582631658804ae43ed07ec242d9fa82fca614a241a2a"
+      "sha256.h": "036e865c7cad8ef28af0692a8e6af6f41826e70658e303fc21b217a618b407e6"
     }
   },
   "json": {
-    "commit": "49983f0e0b4e1269c8f1939cbacc6f9d3b9d1463",
+    "commit": "35c64018132ec450a2301f9f6e45c5d8b4f98bc1",
     "files": {
       "lex.h": "57bc71a1a80f1d93467f2a5fce77d0b2c0c4725043aea5b33c45188dcfb9aca4",
       "host.h": "6b60eae6b3671b35d8625cdf96a36349b6077c2abdb2077bb1bafd677d179710",
-      "host.c": "9d768e2d3beb62baae1088bc7c1988fcc66f73ffa9a4b70e2e363ea2b6914102"
+      "host.c": "e877507d4b4ddbfca52485d3e6d4a40fda621023d72c50ca4c6060e7dcca7e9f"
     }
   },
   "math": {
-    "commit": "9ab36370161d511d4400cc8d3ff391f614d20730",
+    "commit": "fba162ecd0707995c06c8222fba235f1b01bcfc9",
     "files": {
-      "bigint.h": "5b315e1ff30989243e31a64034cfb983f1a6f67bf7d22a93f87f5e4d09885330",
+      "bigint.h": "b50d69d3cc454931ad05f32bd242f18c444a11edf1fb506d1466c5f69fde0017",
       "decimal.h": "b15393631e4c44ebb9a1ce4e7542e26a64a84c4a4d67d92cb036c7ec066e9011",
       "digits.h": "b093039f17f962cf08a684516102f47304be8c9f20abedf0b04c7cc301d2f0f7",
       "libm.h": "dba95d7aed2009b7ec366f1e268aacef07d572905ef9616ac2645c57756f59e5",
@@ -31,7 +31,7 @@
     }
   },
   "pcre2": {
-    "commit": "135eeb6e4d15cec22b99a967c9e24e4cfcfba3b1",
+    "commit": "a509e648d9aee8e7403d56b2b090d4c129fb7642",
     "files": {
       "src/config.h.generic": "f26e11da773d88965b848536680f1452e0b29c53a5f2959f5715a9a565dcab24",
       "src/pcre2.h.generic": "19756397bb6c402d43f74ba827c55acd26c21d078eead9ed5d49f582e4c506d8",
@@ -74,13 +74,13 @@
       "src/pcre2_util.h": "ae763c7cc12f8b770aeb632de7ed0e8ec77163baf9316f6493be599121ec58c9",
       "src/pcre2_valid_utf.c": "fc7271e737bc7828b27bf52ade1feb0e1d29e40a9ef737d102ddb0a8091ccc3f",
       "src/pcre2_xclass.c": "1e8cfe268ec0a322bd6c2dc1e66fdbf515d742760b17584c43eaa7efdcb490b6",
-      "ziran/config.h": "389df64daa83f14d2a1a735ed4e5bab1c5726d4cf53cc46b5acbfe1dc6d7c51e",
+      "ziran/config.h": "97aa18697eac5b914d550f954c41ca14082a0b8aaeeae354c1ad6120604c0def",
       "ziran/pcre2.c": "e648bcf6baf54b6833e652f122e56ff5c8cae394335595cbd7c2a0a371398c2c",
       "ziran/pcre2.h": "f6e7526aec9dda85124dec7f7847465217910ab4d810b489037a61b0ab1e9000"
     }
   },
   "text": {
-    "commit": "d07db29b134316318f6d9aa3f6715bc9a2b42dae",
+    "commit": "b4b18e681b5e3b39352627aade4daae32b15e997",
     "files": {
       "case.h": "82307ea2b50408ae970b752ceb90abc66d80f779e3ca088256ba1870e7c50112",
       "unicode_lower.h": "c559fcd910ba8e15e82d78655501173ae68d448ff9111557db535cbc2831f894",
@@ -88,17 +88,17 @@
     }
   },
   "time": {
-    "commit": "e62d0bf31d833fb2c38124b0c1f28206ce1b39a9",
+    "commit": "877bc07a7693659942214881b757e405d991dcf8",
     "files": {
-      "gregorian.h": "e9974a38eb4911a01623ccae0e69c82f1f5ec10f4049d6e534d90289daf88532",
-      "zone.h": "0eaf3f22cf2f9abeba77a9a6e72251a3d381c0e7c43ba0116499694c41014546"
+      "gregorian.h": "ca9069ad3cfdd1a4cd058df9a35392fbada923d82bfce4581ccc2cb4f7c2d93b",
+      "zone.h": "8f0485e7499838af709316ac54acce4098a73c228ee0b2670885ba46c6cfc478"
     }
   },
   "zx-spec": {
-    "commit": "1fd65bc2b835635420c0a7cb9ef80e2828b0b6f2",
+    "commit": "c13445b22b0d01f67e3fd987f0f93c51780218f1",
     "files": {
       "LICENSE": "65f6a112e0ae20e040ec94b1a578c0cffb9aadb4c4b7aad2ceb9c14f3143cab7",
-      "Makefile": "cd7a6e51ab2379e89df2c73e4bb30696f04a53a055baedc327c91054213b1c57",
+      "Makefile": "bf57f04c0c45a8ed15032e24777724f79e749fd690483684651307b19916751a",
       "docs/image.md": "0b49513a2d9f0c7e9d7ddeb5f2891c80700b1ef9554f88c2513dcc7182a9ae2d",
       "src/builtin_ids.h": "b1ad5f5dd75909268f27271156368bf0c936cfcc16c8f9560617500a77468017",
       "src/capabilities.h": "6881e56032e2a4ebd8eebdbfa4788efe40b0130d094b7a2e8c8a50f2e0e3cd73",
