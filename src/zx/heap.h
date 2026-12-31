@@ -244,7 +244,7 @@ static inline ZxValue zx_read_value(const ZxValue *value) {
   return copy;
 }
 
-/* Four slots at a time keep each clear a fixed size the compiler can inline. */
+/* Clear every byte, including the payload of each void slot. */
 static inline void zx_clear_values(ZxValue *values, size_t count) {
 #if defined(__OPTIMIZE_SIZE__) && defined(__GNUC__) && !defined(__clang__) &&          \
     defined(__SSE2__) && (defined(__i386__) || defined(__x86_64__))
@@ -261,6 +261,13 @@ static inline void zx_clear_values(ZxValue *values, size_t count) {
     }
     return;
   }
+#endif
+#if defined(__clang__) && defined(__x86_64__) && !defined(__OPTIMIZE_SIZE__)
+  /* Clang lowers the block and tail loops to separate memset calls. */
+  if (count) {
+    memset(values, 0, count * sizeof *values);
+  }
+  return;
 #endif
 #if defined(__ANDROID__) && defined(__ARM_NEON)
   _Static_assert(sizeof(ZxValue) == 16 && ZX_VOID == 0, "zeroed register layout");
@@ -391,8 +398,7 @@ static inline void zx_enter_untyped(ZxRuntime *r, ZxFrame *frame, ZxValue closur
 #ifdef ZX_RESUMABLE
   zx_frame_begin(r, frame, args, argc);
 #endif
-  /* Locals follow the registers. Frames are small, so copy and clear them
-     in place instead of calling the C library on every entry. */
+  /* Locals follow the registers. Clear only the slots outside the arguments. */
   if (arity) {
     for (uint32_t i = 0; i < arity; i++) {
       frame->locals[i] = zx_read_value(args + i);
