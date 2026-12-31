@@ -24,7 +24,7 @@ typedef struct {
   /* The plan, its code and the fixes follow, each at a multiple of eight. */
 } WordRecord;
 
-static const char word_kept_magic[8] = "ZXCODE2";
+static const char word_kept_magic[8] = "ZXCODE3";
 
 enum { WORD_REFUSED = 1 };
 
@@ -50,8 +50,147 @@ static const WordRecord *word_record(const WordKept *kept, uint32_t function) {
   if (!kept || function >= kept->functions || kept->at[function] <= WORD_REFUSED) {
     return NULL;
   }
-  return (const WordRecord *)(const void *)((const char *)kept +
-                                            (size_t)kept->at[function] * 8);
+  size_t offset = (size_t)kept->at[function] * 8;
+  if (offset > kept->size - sizeof(WordRecord)) {
+    return NULL;
+  }
+  const WordRecord *record =
+      (const WordRecord *)(const void *)((const char *)kept + offset);
+  if (record->function != function || record->bytes < sizeof *record ||
+      record->bytes % 8 || record->bytes > kept->size - offset) {
+    return NULL;
+  }
+  return record;
+}
+
+/* A function that cannot run as machine code can still reuse its checked
+   instructions. Keep only complete first-call decodes, never pointers, live
+   values, or a partially checked body. Debug scopes have separate ownership. */
+typedef struct {
+  WordRecord record; /* code == 0 */
+  uint32_t length, registers, locals, captures, result, decoded, lines, types;
+} WordBody;
+
+static size_t word_body_bytes(const ZxFunction *f) {
+  if (f->decode_gate != 2 || !f->packed_operands || !f->length || f->debug_info ||
+      f->debug_scope || f->native) {
+    return 0;
+  }
+  size_t bytes = sizeof(WordBody) + (size_t)f->length * (f->code_lines ? 12 : 8);
+  for (uint32_t i = 0; i < f->length; i++) {
+    bytes += (size_t)f->code[i].count * 4;
+  }
+  if (f->decoded == ZX_DECODED_TYPES) {
+    bytes += f->length;
+  }
+  if (f->types) {
+    bytes += (size_t)f->arity + 1 + f->length;
+  }
+  return word_eights(bytes);
+}
+
+static void word_keep_body(char *to, uint32_t index, const ZxFunction *f,
+                           size_t bytes) {
+  WordBody *body = (WordBody *)(void *)to;
+  *body = (WordBody){.record = {.function = index, .bytes = (uint32_t)bytes},
+                     .length = f->length,
+                     .registers = f->registers,
+                     .locals = f->locals,
+                     .captures = f->captures,
+                     .result = f->result,
+                     .decoded = f->decoded,
+                     .lines = f->code_lines != NULL,
+                     .types = f->types != NULL};
+  uint32_t *out = (uint32_t *)(void *)(body + 1);
+  for (uint32_t i = 0; i < f->length; i++) {
+    const ZxInstruction *op = &f->code[i];
+    *out++ = op->op;
+    *out++ = op->count;
+    memcpy(out, op->args, (size_t)op->count * 4);
+    out += op->count;
+  }
+  if (f->code_lines) {
+    memcpy(out, f->code_lines, (size_t)f->length * 4);
+    out += f->length;
+  }
+  char *tail = (char *)out;
+  if (f->decoded == ZX_DECODED_TYPES) {
+    memcpy(tail, f->code + f->length, f->length);
+    tail += f->length;
+  }
+  if (f->types) {
+    memcpy(tail, f->types, (size_t)f->arity + 1 + f->length);
+  }
+  body->record.check = word_check(&body->record.check, bytes);
+}
+
+/* Called inside the ordinary first-call gate. The host binds the cache to the
+   exact runner and image. Check the record before using any instruction. */
+static int word_restore_body(ZxRuntime *r, uint32_t index) {
+  const WordKept *kept = r->steps->kept;
+  const WordRecord *record = word_record(kept, index);
+  if (!record || record->code || record->bytes < sizeof(WordBody) ||
+      record->check != word_check(&record->check, record->bytes)) {
+    return 0;
+  }
+  const WordBody *body = (const WordBody *)(const void *)record;
+  ZxFunction *f = &r->program.functions[index];
+  size_t n = body->length, typed = body->decoded == ZX_DECODED_TYPES ? n : 0;
+  size_t types = body->types ? (size_t)f->arity + 1 + n : 0;
+  size_t lines = body->lines ? n * 4 : 0;
+  size_t tail = lines + typed + types;
+  if (!n || sizeof *body + 8 * n + tail > record->bytes) {
+    return 0;
+  }
+  size_t room = record->bytes - sizeof *body - 8 * n - tail;
+  ZxInstruction *code = malloc(n * sizeof *code + word_eights(typed) + room);
+  if (!code) {
+    zx_error("out of memory");
+  }
+  uint32_t *args = (uint32_t *)(void *)((char *)(code + n) + word_eights(typed));
+  const uint32_t *in = (const uint32_t *)(const void *)(body + 1);
+  for (size_t i = 0; i < n; i++) {
+    uint32_t op = *in++, count = *in++;
+    if (count > room / 4) {
+      free(code);
+      return 0;
+    }
+    code[i] = (ZxInstruction){op, count, args};
+    memcpy(args, in, (size_t)count * 4);
+    args += count;
+    in += count;
+    room -= (size_t)count * 4;
+  }
+  if (room >= 8) {
+    free(code);
+    return 0;
+  }
+  f->code = code;
+  const char *data = (const char *)in;
+  if (lines) {
+    f->code_lines = malloc(lines);
+    if (!f->code_lines) {
+      zx_error("out of memory");
+    }
+    memcpy(f->code_lines, data, lines);
+    data += lines;
+  }
+  memcpy(code + n, data, typed);
+  if (types) {
+    f->types = malloc(types);
+    if (!f->types) {
+      zx_error("out of memory");
+    }
+    memcpy(f->types, data + typed, types);
+  }
+  f->length = body->length;
+  f->registers = body->registers;
+  f->locals = body->locals;
+  f->captures = body->captures;
+  f->result = body->result;
+  f->decoded = body->decoded;
+  f->packed_operands = 1;
+  return 1;
 }
 
 /* A pointer into the plan's own allocation, moved from or to a distance. */
@@ -61,12 +200,8 @@ static const WordRecord *word_record(const WordKept *kept, uint32_t function) {
 /* Takes the kept code of a function. */
 static ZxWords *word_adopt(ZxRuntime *r, uint32_t function) {
   const WordRecord *record = word_record(r->steps->kept, function);
-  X86Room *room = record ? x86_room(r) : NULL;
-  if (!room ||
-      record->bytes >
-          ((const WordKept *)r->steps->kept)->size -
-              (size_t)((const char *)record - (const char *)r->steps->kept) ||
-      record->check != word_check(&record->check, record->bytes)) {
+  X86Room *room = record && record->code ? x86_room(r) : NULL;
+  if (!room || record->check != word_check(&record->check, record->bytes)) {
     return NULL;
   }
   const char *from = (const char *)(record + 1);

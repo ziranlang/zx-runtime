@@ -109,7 +109,9 @@ static __attribute__((noinline)) void word_step_any(ZxRuntime *r, uint64_t *regs
   const uint32_t *words = (const uint32_t *)(const void *)(box + s->b);
   ZxInstruction copy = {words[0], words[1], (uint32_t *)(uintptr_t)(words + 2)};
   const ZxInstruction *instruction = &copy, *code = &copy;
-  if (copy.op == ZX_OP_TYPED_UNBOX) {
+  if (copy.op == ZX_OP_TYPED_UNBOX &&
+      !zx_unbox_matches(copy.args[1],
+                        *zx_frame_register(&word_frame(regs)->frame, copy.args[2]))) {
     /* Its message names the expression, which it finds in the code before it. Kept code
        runs before anything has decoded the function. */
     zx_ready_function(r, plan->function);

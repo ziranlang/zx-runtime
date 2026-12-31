@@ -194,7 +194,9 @@ void zx_lazy_function(ZxRuntime *r, uint32_t index) {
 
 /* The raw first-call decode, run under the gate by zx_lazy_function. */
 void zx_decode_function(ZxRuntime *r, uint32_t index) {
-  decode_function01(r, index);
+  if (!r->steps || !r->steps->restore_body || !r->steps->restore_body(r, index)) {
+    decode_function01(r, index);
+  }
 }
 
 /* Frees the retained decode tables and releases the resident mapping. */

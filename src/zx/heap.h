@@ -482,6 +482,7 @@ struct ZxStepTable {
   /* Whether the host keeps code between launches, and the code it kept. */
   int keeps;
   const void *kept;
+  int (*restore_body)(ZxRuntime *, uint32_t);
   ZxStepSite sites[];
 };
 

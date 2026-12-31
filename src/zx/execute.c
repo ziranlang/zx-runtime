@@ -1617,6 +1617,7 @@ void zx_code_keep(ZxRuntime *r, const void *bytes, size_t size) {
       kept->functions == r->steps->count && kept->busy == (zx_steps_busy != NULL) &&
       kept->check == word_check(&kept->check, head - offsetof(WordKept, check))) {
     r->steps->kept = kept;
+    r->steps->restore_body = word_restore_body;
   }
 }
 
@@ -1658,6 +1659,17 @@ void *zx_code_kept(ZxRuntime *r, uint32_t least, size_t *size) {
     const WordRecord *record = word_record(old, i);
     bytes += record ? record->bytes : 0;
   }
+  /* Machine code gets priority within the existing cache size limit. */
+  for (uint32_t i = 0; i < count && bytes < X86_ROOM; i++) {
+    if (!fresh[i] && r->steps->sites[i].entries && !(old && old->at[i])) {
+      size_t length = word_body_bytes(&r->program.functions[i]);
+      if (length && length <= X86_ROOM - bytes) {
+        fresh[i] = UINT32_MAX;
+        bytes += length;
+        records++;
+      }
+    }
+  }
   WordKept *kept =
       bytes / 8 <= UINT32_MAX && bytes <= X86_ROOM ? calloc(1, bytes) : NULL;
   if (kept) {
@@ -1678,6 +1690,11 @@ void *zx_code_kept(ZxRuntime *r, uint32_t least, size_t *size) {
       if (record) {
         memcpy(to, record, record->bytes);
         at += record->bytes;
+      } else if (fresh[i] == UINT32_MAX) {
+        const ZxFunction *f = &r->program.functions[i];
+        size_t length = word_body_bytes(f);
+        word_keep_body(to, i, f, length);
+        at += length;
       } else {
         const ZxWords *plan = r->steps->sites[i].words;
         size_t length = word_record_bytes(plan, &room->fresh[fresh[i] - 1]);
