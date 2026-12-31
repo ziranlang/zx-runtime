@@ -192,6 +192,16 @@ static ZxValue function_fields(ZxRuntime *r, ZxValue fn, int create) {
   return h->data ? (ZxValue){ZX_OBJECT, .heap = h->data} : zx_void();
 }
 
+const ZxValue *zx_wrapped_function(ZxRuntime *r, ZxValue fn) {
+  if (!native_function_is(r, fn, call_wrapped_function)) {
+    return NULL;
+  }
+  const ZxValue *saved = fn.heap->items;
+  return saved[0].type == ZX_FUNCTION && saved[0].heap->builtin == ZX_HEAP_CLOSURE
+             ? saved
+             : NULL;
+}
+
 /* A global may have been rebound since compilation, even to another wrapper
    of identical arity. Verify the private body and calling convention before
    running its inlined arithmetic. No call or allocation may occur in a batch. */
@@ -516,7 +526,8 @@ static ZxValue sloppy_caller(ZxRuntime *r, ZxValue fn) {
   if (key.type != ZX_OBJECT || !zx_truth(state_get(r, fn, key))) {
     return zx_void();
   }
-  ZxValue body = native_function_is(r, fn, call_wrapped_function) ? fn.heap->items[0] : fn;
+  ZxValue body =
+      native_function_is(r, fn, call_wrapped_function) ? fn.heap->items[0] : fn;
   for (ZxFrame *frame = r->frame; frame; frame = frame->parent) {
     if (frame->closure.heap == body.heap && frame->parent) {
       ZxValue caller = frame->parent->closure;

@@ -22,7 +22,7 @@
 - Load text literals in blocks and skip copying the text table for images without binary literals.
 - Search integer arrays and reverse numeric arrays in vector blocks on Linux x86-64 and ARM NEON. Search floating-point arrays with AVX or 256-byte AVX-512 batches on Linux x86-64.
 - Preserve large flattened array indices on 32-bit hosts and identify DataView spans explicitly.
-- Repeated functions combine constant-offset word loads and branches on globals into fewer interpreter steps.
+- Repeated functions combine constant-offset word loads and branches on globals into fewer interpreter steps. Calls of functions that use `this`, rest parameters or `arguments` stay in the running loop instead of starting a new one, and constants, captured variables, `!` and comparisons of different kinds take one step.
 - Provider discovery can read verified images without decoding unrelated functions or module initializers.
 - Linux batches unsigned arithmetic, sums periodic branches directly and preserves floating-point addition order.
 - Hosts can forbid synchronous atomic waits per agent, including immediate waits. Isolated heaps support timed waits. Hosts can distinguish fixed private buffers from shared or resizable storage even after detachment.

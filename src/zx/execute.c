@@ -129,6 +129,10 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_CALL)                                                                         \
   X(STEP_METHOD)                                                                       \
   X(STEP_BUILTIN)                                                                      \
+  X(STEP_TAG)                                                                          \
+  X(STEP_LOCAL)                                                                        \
+  X(STEP_CAPTURE)                                                                      \
+  X(STEP_NOT)                                                                          \
   X(STEP_INTRINSIC)                                                                    \
   X(STEP_TYPE)                                                                         \
   X(STEP_LENGTH)                                                                       \
@@ -284,7 +288,7 @@ typedef struct {
  * than running straight code a few times. A loop edge counts for several entries. Tests
  * set the first to 1. */
 #ifndef ZX_STEP_ENTRIES
-#define ZX_STEP_ENTRIES 32
+#define ZX_STEP_ENTRIES 64
 #endif
 #ifndef ZX_STEP_EDGE
 #define ZX_STEP_EDGE 4
@@ -502,6 +506,18 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
     REGISTERS(0, 1)
     zx_step_add(w, STEP_UNDEFINED, a[0], 0, 0, 0);
     return 1;
+  case ZX_OP_NULL:
+  case ZX_OP_BOOLEAN:
+    REGISTERS(0, 1)
+    zx_step_add(w, STEP_TAG, a[0], code->op == ZX_OP_NULL ? ZX_NULL : ZX_BOOLEAN, 0, 0)
+        ->number = code->op == ZX_OP_BOOLEAN && a[1];
+    return 1;
+  case ZX_OP_LOCAL_GET:
+  case ZX_OP_CAPTURE_GET:
+    REGISTERS(0, 1)
+    zx_step_add(w, code->op == ZX_OP_LOCAL_GET ? STEP_LOCAL : STEP_CAPTURE, a[0], a[1],
+                0, 0);
+    return 1;
   case TIDY_NOTHING:
     return 1;
   case ZX_OP_BUILTIN:
@@ -550,6 +566,12 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
         code;
     return 1;
   case ZX_OP_UNARY:
+    if (!a[1]) {
+      REGISTERS(0, 1)
+      REGISTERS(2, 3)
+      zx_step_add(w, STEP_NOT, a[0], a[2], 0, 0);
+      return 1;
+    }
     if (a[1] != 2 || w->plan->code == f->code) {
       break;
     }
@@ -2131,6 +2153,42 @@ static inline void zx_step_arguments(ZxValue *to, const ZxValue *regs,
 #endif
 }
 
+enum { ZX_STEP_WRAPPED = 8 };
+
+/* Puts what the closure of a public function takes in VALUES, as invoke_wrapped does:
+   the receiver, the named arguments and an array of the others. Returns 0 when the
+   ordinary call has to do that. The caller's registers keep every argument alive. */
+static int zx_step_wrapped(ZxRuntime *r, const ZxSteps *callee, const ZxValue *saved,
+                           const ZxValue *receiver, const ZxValue *regs,
+                           const uint32_t *from, uint32_t count, ZxValue *values) {
+  uint32_t arity = callee->arity, first = zx_truth(saved[1]);
+  uint32_t last = arity - zx_truth(saved[2]);
+  if (callee->async || arity > ZX_STEP_WRAPPED || count > ZX_STEP_WRAPPED ||
+      (first && saved[1].number >= 2)) {
+    return 0;
+  }
+  if (first) {
+    values[0] = receiver ? zx_read_value(receiver) : zx_void();
+  }
+  uint32_t fixed = last - first, provided = fixed < count ? fixed : count;
+  zx_step_arguments(values + first, regs, from, 0, provided);
+  zx_clear_values(values + first + provided, fixed - provided);
+  if (last < arity) {
+    ZxValue others[ZX_STEP_WRAPPED];
+    uint32_t skip =
+        saved[2].type == ZX_NUMBER && saved[2].number == ZX_WRAP_REST ? provided : 0;
+    zx_step_arguments(others, regs, from + skip, 0, count - skip);
+    values[last] = zx_array(r, count > skip ? others : NULL, count - skip);
+  }
+  const unsigned char *types = r->program.functions[callee->function].parameters;
+  for (uint32_t i = 0; !callee->untyped && i < arity; i++) {
+    if (types[i] != 255 && types[i] != values[i].type) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 /* Conditions often follow separate tag and payload stores. Read the tag at
    its own width and avoid passing a whole register for primitive tests. */
 static inline int zx_step_condition(const ZxValue *value) {
@@ -2477,6 +2535,7 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       const ZxStepFrame *done = (const ZxStepFrame *)(const void *)frame;
       zx_leave_frame(r, frame);
       frame = done->frame.parent;
+      frame->native = 0; /* A call through a wrapper has set it. */
       regs = frame->registers;
 #ifdef ZX_RESUMABLE
       plan = frame->plan;
@@ -2595,12 +2654,53 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
             }
           }
         }
-        /* Only an ordinary function has no use for its receiver. */
-        if (fn.type != ZX_FUNCTION || fn.heap->builtin != ZX_HEAP_CLOSURE ||
-            regs[s->b].type != ZX_OBJECT) {
-          zx_step_any(LAST(), frame, s->code, plan->code, args, argc);
-          NEXT()
+      }
+      const ZxValue *saved =
+          fn.type == ZX_FUNCTION && !self && fn.heap->builtin == ZX_HEAP_NATIVE &&
+                  (s->op != STEP_METHOD || regs[s->b].type == ZX_OBJECT)
+              ? zx_wrapped_function(r, fn)
+              : NULL;
+      if (saved && saved[0].heap->function < r->steps->count) {
+        ZxSteps *callee = r->steps->sites[saved[0].heap->function].steps;
+        ZxValue values[ZX_STEP_WRAPPED];
+        ZxStepFrame *next;
+        if (callee &&
+            zx_step_wrapped(r, callee, saved, s->op == STEP_METHOD ? regs + s->b : NULL,
+                            regs, from, s->c, values) &&
+            (next = zx_step_enter(r, callee, saved[0],
+                                  callee->own_arguments ? callee->arity : 0, 0))) {
+          uint32_t arity = callee->arity;
+          ZxValue *locals = next->frame.locals, *own = locals + callee->locals;
+          for (uint32_t i = 0; i < arity; i++) {
+            zx_step_copy(locals + i, values + i);
+            if (callee->own_arguments) {
+              zx_step_copy(own + i, values + i);
+            }
+          }
+          for (uint32_t i = 0; i < callee->plain; i++) {
+            zx_step_copy(next->frame.registers + callee->steps[i].code->args[0],
+                         values + i);
+          }
+          zx_step_keep(next, frame, plan, s, args, argc);
+          /* The wrapper is a native on the caller's frame, see invoke_native. */
+          frame->native = 1;
+          frame = &next->frame;
+          regs = frame->registers;
+          plan = callee;
+          zx_steps_turn(r, plan);
+          args = callee->own_arguments ? own : locals;
+          argc = arity;
+          zx_step_begin(frame, plan, args, argc);
+          s = plan->steps + plan->plain;
+          continue;
         }
+      }
+      /* Only an ordinary function has no use for its receiver. */
+      if (s->op == STEP_METHOD &&
+          (fn.type != ZX_FUNCTION || fn.heap->builtin != ZX_HEAP_CLOSURE ||
+           regs[s->b].type != ZX_OBJECT)) {
+        zx_step_any(LAST(), frame, s->code, plan->code, args, argc);
+        NEXT()
       }
       uint32_t count = s->c + self;
       ZxSteps *callee = NULL;
@@ -2721,6 +2821,23 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       regs[s->a] = zx_eval_binary(r, s->c, regs[s->b], regs[s->d]);
     }
     NEXT()
+    ZX_STEP_CASE(STEP_TAG)
+    regs[s->a].number = s->number;
+    regs[s->a].type = (int)s->b;
+    NEXT()
+    ZX_STEP_CASE(STEP_LOCAL)
+    regs[s->a] = *zx_frame_local(frame, s->b);
+    NEXT()
+    ZX_STEP_CASE(STEP_CAPTURE)
+    regs[s->a] = *zx_frame_capture(frame, s->b);
+    NEXT()
+    ZX_STEP_CASE(STEP_NOT) {
+      const ZxValue *value = regs + s->b;
+      int truth = value->type == ZX_BOOLEAN ? value->number != 0 : zx_truth(*value);
+      regs[s->a].number = !truth;
+      regs[s->a].type = ZX_BOOLEAN;
+      NEXT()
+    }
     ZX_STEP_CASE(STEP_NUMERIC)
     SEEN()
     if (regs[s->b].type == ZX_NUMBER) {

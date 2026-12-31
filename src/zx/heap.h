@@ -137,6 +137,11 @@ static inline ZxValue zx_eval_binary(ZxRuntime *r, unsigned op, ZxValue a, ZxVal
       return (ZxValue){ZX_BOOLEAN, .number = x >= y};
     }
   }
+  /* Values with different tags, and nothing at all, compare without their contents. */
+  if ((op == 6 || op == 7) &&
+      (a.type != b.type || a.type == ZX_VOID || a.type == ZX_NULL)) {
+    return (ZxValue){ZX_BOOLEAN, .number = (a.type == b.type) == (op == 6)};
+  }
   return zx_binary_plain(r, op, a, b);
 }
 
@@ -201,6 +206,9 @@ ZxValue zx_native_call(ZxRuntime *, ZxValue function, const ZxValue *args,
 ZxValue zx_native_method_call(ZxRuntime *, ZxValue function, const ZxValue *args,
                               size_t count);
 int zx_native_has_receiver(void);
+/* What a public function wrapper holds, or NULL for other functions: its closure, how
+   that takes the receiver, and how it takes the arguments after the named ones. */
+const ZxValue *zx_wrapped_function(ZxRuntime *, ZxValue function);
 void zx_native_set_receiver(int);
 ZxValue zx_userdata_get(ZxRuntime *, ZxValue userdata, ZxValue key);
 void zx_natives_mark(ZxRuntime *, void (*mark)(ZxValue));
