@@ -457,6 +457,8 @@ typedef struct ZxWords ZxWords;
 extern void (*zx_steps_busy)(ZxRuntime *);
 /* How much a function has done in its repeated form. */
 double zx_steps_work(const ZxRuntime *, uint32_t function);
+/* Whether this run has entered the function, other than in a compiled form. */
+int zx_steps_entered(const ZxRuntime *, uint32_t function);
 /* Later calls of the function enter COMPILED. Active calls finish as they are. */
 void zx_steps_replace(ZxRuntime *, uint32_t function,
                       ZxValue (*compiled)(ZxRuntime *, ZxValue, const ZxValue *,

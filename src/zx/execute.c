@@ -17,6 +17,7 @@
 int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
                     const uint8_t *map, ZxValue *const *locals) {
   const ZxFunction *f = &r->program.functions[frame->closure.heap->function];
+  zx_ready_function(r, frame->closure.heap->function);
   if (!f->code || tail >= f->length || top >= tail || f->registers > ZX_TRACE_REGS ||
       frame->nregisters > f->registers) {
     return 0;
@@ -1553,6 +1554,14 @@ double zx_steps_work(const ZxRuntime *r, uint32_t function) {
   }
 #endif
   return site->steps ? (double)site->steps->turns * site->steps->count : 0;
+}
+
+int zx_steps_entered(const ZxRuntime *r, uint32_t function) {
+  if (!r->steps || function >= r->steps->count) {
+    return 0;
+  }
+  const ZxStepSite *site = &r->steps->sites[function];
+  return site->entries || site->steps || site->words;
 }
 
 static int zx_steps_table(ZxRuntime *r) {

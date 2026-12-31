@@ -4210,6 +4210,8 @@ ZxFrame zx_frame(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t n) {
 ZxFrame zx_native_frame(ZxRuntime *r, ZxValue closure, const ZxValue *args, size_t n,
                         uint32_t registers) {
   ZxFunction *f = &r->program.functions[closure.heap->function];
+  /* A compiled body enters without decoding, but here its locals are counted. */
+  zx_ready_function(r, closure.heap->function);
   if (n < f->arity) {
     zx_error("function argument count mismatch");
   }
@@ -4347,10 +4349,16 @@ static ZxValue run_closure(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t
     return result;
   }
 #endif
-  zx_ready_function(r, fn.heap->function);
+  /* A compiled body knows its frame size or decodes the function itself. */
+#ifndef ZX_NO_INTERPRETER
+  if (f->native == zx_interpret) {
+    zx_ready_function(r, fn.heap->function);
+  }
+#endif
   if (f->native) {
     return f->native(r, fn, args, n);
   }
+  zx_ready_function(r, fn.heap->function);
 #ifdef ZX_NO_INTERPRETER
   /* A compiler works with program data and native value services. Loading a
    * library for linking must never execute a function from that library. */

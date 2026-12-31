@@ -799,28 +799,28 @@ int main(void) {
   assert(r.steps->sites[SIGNED_INDEX].steps);
   zx_memory_set_word(&r.memory, base, 0x12345678);
   zx_memory_set_word(&r.memory, base + 2, 0xabcdef01);
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     globals[0] = zx_boolean(i & 1);
     globals[1] = zx_boolean(i & 2);
     result = call(&r, OFFSET, zx_number(base), none, 1);
     assert(result.number == zx_memory_word(&r.memory, base + (i % 4 ? 2 : 0)));
   }
   assert(r.steps->sites[OFFSET].steps);
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     uint32_t address = base + (i & 1);
     result = call(&r, WRAPPED_LOAD, zx_number(address + 1), none, 1);
     assert(result.number == zx_memory_word(&r.memory, address));
     result = call(&r, LIVE_ADDRESS, zx_number(base), zx_boolean(i & 1), 2);
     assert(result.number == (i & 1 ? base + 2 : zx_memory_word(&r.memory, base + 2)));
   }
-  for (unsigned i = 0; i < 36; i++) {
+  for (unsigned i = 0; i < 72; i++) {
     uint32_t value = i % 3 == 0 ? UINT32_MAX : i % 3;
     zx_memory_set_word(&r.memory, base, value);
     result = call(&r, WORD_TEST, zx_number(base), none, 1);
     assert(result.type == ZX_NUMBER && result.number == (i % 3 ? i % 3 : 9));
   }
   assert(r.steps->sites[WORD_TEST].tidied);
-  for (unsigned i = 0; i < 36; i++) {
+  for (unsigned i = 0; i < 72; i++) {
     uint32_t limit = i % 3 == 0 ? UINT32_MAX : i % 3 == 1 ? base : 0;
     zx_memory_set_word(&r.memory, base, limit);
     result = call(&r, BOUND_TEST, zx_number(base), none, 1);
@@ -839,7 +839,7 @@ int main(void) {
     assert(result.type == ZX_NUMBER && result.number == sum);
   }
   assert(r.steps->sites[ADD_BOUNDS].tidied);
-  for (unsigned i = 1; i <= 36; i++) {
+  for (unsigned i = 1; i <= 72; i++) {
     uint64_t k = UINT64_C(0x8000000100000003);
     result = call(&r, WIDE, zx_number(i), none, 1);
     assert(result.type == ZX_NUMBER && result.number == (((i * k) ^ k) >> 32) / 3);
@@ -848,7 +848,7 @@ int main(void) {
   assert(caught(&r, WIDE, zx_number(0), none, 1, &result));
   failed_at(&r, result, "main:89:");
   assert(r.steps->sites[WRAPPED_LOAD].tidied && r.steps->sites[LIVE_ADDRESS].tidied);
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     uint32_t index = (i & 1) | ((i & 2) ? UINT32_C(0x80000000) : 0);
     uint32_t address = base + index * 2;
     uint32_t word = zx_memory_word(&r.memory, address);
@@ -861,7 +861,7 @@ int main(void) {
     assert(result.heap->items[2].number == zx_memory_word(&r.memory, address));
   }
   assert(r.steps->sites[INDEXED].steps && r.steps->sites[INDEXED].tidied);
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     memset(r.memory.base + base, 0xff, 16);
     result = call(&r, STORE_OFFSET, zx_number(base), none, 1);
     assert(result.number == base + 9);
@@ -871,7 +871,7 @@ int main(void) {
     assert(r.memory.base[base] == 0xff && r.memory.base[base + 13] == 0xff);
   }
   assert(r.steps->sites[STORE_OFFSET].steps);
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     memset(r.memory.base + base, 0xff, 16);
     result = call(&r, STORE_FIELDS, zx_number(base), zx_number(UINT32_MAX - i), 2);
     assert(result.number == UINT32_MAX - i);
@@ -881,13 +881,13 @@ int main(void) {
     assert(r.memory.base[base] == 0xff && r.memory.base[base + 13] == 0xff);
   }
   assert(r.steps->sites[STORE_FIELDS].tidied);
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     result = call(&r, FILL, zx_number(base), zx_number(i), 2);
     assert(result.type == ZX_NUMBER && result.number == i * 257);
   }
   assert(r.steps->sites[FILL].tidied);
   /* Overlapping byte and reference copies before and after planning. */
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     uint32_t from = base + (i & 1), to = base + 1 - (i & 1);
     memset(r.memory.base + base, 0, 16);
     r.memory.base[from + 8] = (unsigned char)i;
@@ -900,7 +900,7 @@ int main(void) {
   }
   assert(r.steps->sites[COPY_BYTES].steps);
   uint32_t top = zx_memory_stack_enter(&r.memory, 0);
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     uint32_t size = i % 2 ? 17 : 8;
     uint32_t address = top - (i % 2 ? 32 : 16);
     zx_memory_set_word(&r.memory, address, 123);
@@ -910,7 +910,7 @@ int main(void) {
     assert(r.memory.stack == top && !zx_memory_word(&r.memory, address));
   }
   assert(r.steps->sites[SHADOW].steps);
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     memset(r.memory.base + top - 16, 0xa5, 16);
     result = call(&r, FIXED_FRAME, none, none, 0);
     assert(result.heap->items[0].number == 9 &&
@@ -922,14 +922,14 @@ int main(void) {
   }
   assert(r.steps->sites[FIXED_FRAME].steps && r.steps->sites[FRAME_TARGET].steps);
 
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     ZxValue input = i & 1 ? name : zx_number(i);
     result = call(&r, MOVES, input, none, 1);
     assert(result.type == input.type && result.word == input.word);
   }
   assert(r.steps->sites[MOVES].steps);
 
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     result = call(&r, TRANSFER, name, zx_boolean(i & 1), 2);
     assert(result.type == ZX_ARRAY && result.heap->length == 6);
     ZxValue *slots = result.heap->items;
@@ -938,7 +938,7 @@ int main(void) {
     assert(slots[3].type == ZX_BOOLEAN && slots[3].number == (i & 1));
     assert(i & 1 ? slots[5].heap == name.heap : slots[5].type == ZX_VOID);
   }
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     result = call(&r, ADD_TARGET, zx_number(UINT32_MAX), zx_boolean(i & 1), 2);
     assert(result.type == ZX_ARRAY && result.heap->length == 3);
     assert(result.heap->items[0].number == (i & 1 ? 3 : UINT32_MAX));
@@ -952,7 +952,7 @@ int main(void) {
   assert(r.steps->sites[MOVE_TARGET].steps);
   assert(r.steps->sites[TRANSFER].steps);
 
-  for (unsigned i = 0; i < 36; i++) {
+  for (unsigned i = 0; i < 72; i++) {
     result = call(&r, PREDICATES, zx_number(2), zx_number(i % 3 + 1), 2);
     assert(result.type == ZX_NUMBER && result.number == (i % 3 == 2 ? 1
                                                          : i % 3    ? 9
@@ -1002,7 +1002,7 @@ int main(void) {
   ZxValue saved = globals[0];
   globals[0] = zx_closure(&r, ORDERED, NULL, 0);
   ZxValue ordered_args[] = {zx_number(1), zx_number(2), zx_number(3)};
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     result = zx_call_values(&r, globals[0], ordered_args, 3);
     assert(result.heap->items[0].number == 3);
   }
@@ -1011,7 +1011,7 @@ int main(void) {
   globals[0] = saved;
   zx_collect(&r);
 
-  for (unsigned i = 0; i < 32; i++) {
+  for (unsigned i = 0; i < 64; i++) {
     if (i == 16) {
       ZxHeap *direct = zx_direct_closure(&r, ORDERED).heap;
       for (unsigned j = 0; j < FUNCTIONS * 2; j++) {
@@ -1043,7 +1043,7 @@ int main(void) {
   }
   assert(r.steps->sites[CONSTANT_CALL].steps && r.steps->sites[CONSTANT_FRAME].steps);
 
-  for (unsigned i = 0; i < 20; i++) {
+  for (unsigned i = 0; i < 40; i++) {
     assert(call(&r, FORWARD, zx_boolean(1), zx_direct_closure(&r, FIB), 2).number == 1);
     assert(caught(&r, FORWARD, zx_boolean(0), zx_direct_closure(&r, FIB), 2, &result));
     failed_at(&r, result, "main:71:");
@@ -1058,7 +1058,7 @@ int main(void) {
 
   /* An error leaves every nested frame, and the next call starts clean. */
   ZxValue thrower = zx_direct_closure(&r, FAIL), text = zx_boolean(1);
-  for (int i = 0; i < 20; i++) {
+  for (int i = 0; i < 40; i++) {
     assert(call(&r, OUTER, thrower, zx_number(0), 2).number == 0);
     assert(caught(&r, OUTER, thrower, text, 2, &result));
     assert(result.type == ZX_BOOLEAN && result.number == 1);
@@ -1110,7 +1110,7 @@ int main(void) {
                                 .functions = &loads[test],
                                 .function_count = 1};
     base = zx_memory_alloc(&check.memory, test == 8 ? 16 : 8);
-    for (unsigned i = 0; i < 32; i++) {
+    for (unsigned i = 0; i < 64; i++) {
       if (test == 7) {
         check.memory.base[base] = i & 1 ? 9 : 255;
         result = call(&check, 0, zx_number(base + 1), zx_number(UINT32_MAX), 2);
