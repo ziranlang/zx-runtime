@@ -63,6 +63,7 @@ enum {
   SUM_BYTES,
   SUM_WORDS,
   LINEAR_BITS,
+  BINARY_ALIAS,
   FUNCTIONS
 };
 
@@ -619,6 +620,13 @@ static ZxInstruction choose[] = {
     I(ZX_OP_NUMBER, 3, 0, NINE), I(ZX_OP_RETURN, 3),
 };
 
+/* Neither argument has a fixed type. Write the sum over the right operand,
+   then the comparison over the left. Both values must survive the array. */
+static ZxInstruction binary_alias[] = {
+    I(ZX_OP_ARGUMENT, 0, 0),    I(ZX_OP_ARGUMENT, 1, 1), I(ZX_OP_ARITH, 1, 0, 0, 1),
+    I(ZX_OP_ARITH, 0, 6, 0, 1), I(ZX_OP_ARRAY, 2, 0, 1), I(ZX_OP_RETURN, 2),
+};
+
 static ZxValue call(ZxRuntime *r, uint32_t id, ZxValue a, ZxValue b, size_t n) {
   ZxValue args[] = {a, b};
   return zx_call_values(r, zx_direct_closure(r, id), args, n);
@@ -679,6 +687,7 @@ int main(void) {
       [SUM_BYTES] = FUNCTION(sum_bytes, 2, any),
       [SUM_WORDS] = FUNCTION(sum_words, 2, any),
       [LINEAR_BITS] = FUNCTION(linear_bits, 1, number),
+      [BINARY_ALIAS] = FUNCTION(binary_alias, 2, any),
       [FIB] = FUNCTION(fib, 1, number),
       [LOOP] = FUNCTION(loop, 1, number),
       [FAIL] = FUNCTION(fail, 1, any),
@@ -970,6 +979,24 @@ int main(void) {
            result.number == (select && !zx_truth(condition) ? 9 : 1));
   }
   assert(r.steps->sites[CHOOSE].steps && r.steps->sites[CHOOSE].tidied);
+
+  for (unsigned i = 0; i < 64; ++i) {
+    if (i % 3 == 0) {
+      result = call(&r, BINARY_ALIAS, name, name, 2);
+      assert(result.heap->items[0].type == ZX_BOOLEAN && !result.heap->items[0].number);
+      assert(result.heap->items[1].type == ZX_STRING);
+      char *joined = zx_to_utf8(&r, result.heap->items[1]);
+      assert(!strcmp(joined, "mainmain"));
+      free(joined);
+    } else {
+      result = call(&r, BINARY_ALIAS, zx_number(17), zx_number(i % 2), 2);
+      assert(result.heap->items[0].type == ZX_BOOLEAN &&
+             result.heap->items[0].number == !(i % 2));
+      assert(result.heap->items[1].type == ZX_NUMBER &&
+             result.heap->items[1].number == 17 + i % 2);
+    }
+  }
+  assert(r.steps->sites[BINARY_ALIAS].steps && r.steps->sites[BINARY_ALIAS].tidied);
 
   /* Earn the plan indirectly before any direct closure exists. */
   ZxValue saved = globals[0];
