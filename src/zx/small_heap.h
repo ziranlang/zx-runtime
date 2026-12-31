@@ -21,7 +21,7 @@ enum {
   /* Slots are at least this far apart. */
   ZX_SLOT_GRAIN = sizeof(void *) == 8 ? 64 : 32,
   ZX_PAGE_WORDS = ZX_PAGE_BYTES / ZX_SLOT_GRAIN / 32,
-  /* A run of free slots is about this long. */
+  /* A full run of free slots is about this long. */
   ZX_RUN_BYTES = 4096,
   /* Empty pages that stay for the next values: as much as any program may
      allocate between two collections. */
@@ -57,6 +57,7 @@ struct ZxHeapPool {
   ZxHeapPage *available[ZX_SIZE_CLASSES];
   ZxHeapPage *pages, *spare;
   unsigned spares;
+  unsigned short reserved[ZX_SIZE_CLASSES];
 };
 
 static inline void zx_page_add(ZxHeapPool *pool, ZxHeapPage *page) {
@@ -220,8 +221,17 @@ static __attribute__((noinline, unused)) void zx_run_fill(ZxRuntime *r,
   if (!page) {
     page = zx_page_new(r, bucket);
   }
-  unsigned first = page->free, end = first + 1,
-           limit = first + 1 + ZX_RUN_BYTES / page->stride;
+  /* Reserve one slot on first use. Grow with demand across page boundaries,
+     keeping runs small until this class has consumed two pages of slots
+     since collection. Busy classes then use full runs. */
+  ZxRun *run = &r->texts.runs[bucket];
+  unsigned prior = run->page ? r->heap_pool->reserved[bucket] : 0;
+  int busy = prior * page->stride >= 2 * ZX_PAGE_BYTES;
+  unsigned extra = (busy ? ZX_RUN_BYTES : ZX_RUN_BYTES / 4) / page->stride;
+  if (!busy && extra > prior / 8) {
+    extra = prior / 8;
+  }
+  unsigned first = page->free, end = first + 1, limit = end + extra;
   if (limit > page->count) {
     limit = page->count;
   }
@@ -234,6 +244,9 @@ static __attribute__((noinline, unused)) void zx_run_fill(ZxRuntime *r,
     end = limit;
     page->used = end;
   }
+  if (!busy) {
+    r->heap_pool->reserved[bucket] = prior + end - first;
+  }
   page->live += end - first;
   page->free = zx_page_free(page, end);
   if (page->free == page->count) {
@@ -243,7 +256,7 @@ static __attribute__((noinline, unused)) void zx_run_fill(ZxRuntime *r,
   r->heap_count += end - first;
   r->allocation_bytes += bytes;
   char *start = (char *)zx_page_slot(page, first) - sizeof(ZxSlotHeader);
-  r->texts.runs[bucket] = (ZxRun){start, start + bytes, page, page->stride};
+  *run = (ZxRun){start, start + bytes, page, page->stride};
 }
 
 /* Gives the unused slots back, before something looks at the pages. */

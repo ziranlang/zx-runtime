@@ -79,7 +79,38 @@ static void check_instructions(void) {
   zx_dispose(&r);
 }
 
+/* Sparse array sizes should not reserve a full run each. Repeated sizes
+   should still batch allocations, including after crossing a page. */
+static void check_array_runs(void) {
+  ZxRuntime r = {0};
+  ZxValue items[8] = {0};
+  for (int round = 0; round < 2; round++) {
+    for (int n = 1; n <= 8; n++) {
+      r.root = zx_array(&r, items, n);
+      assert(!zx_runs_unused(&r));
+    }
+    assert(r.allocation_bytes < 8 * 256);
+    size_t before = r.heap_count;
+    int batched = 0;
+    for (int i = 0; i < 1024; i++) {
+      items[0] = zx_number(i);
+      ZxValue array = zx_array(&r, items, 8);
+      assert(array.heap->items[0].number == i);
+      size_t unused = zx_runs_unused(&r);
+      assert(r.heap_count - unused == before + i + 1);
+      if (unused > 8) {
+        batched = 1;
+      }
+    }
+    assert(batched);
+    zx_collect(&r);
+    assert(r.heap_count == 1 && r.root.heap->length == 8);
+  }
+  zx_dispose(&r);
+}
+
 int main(void) {
+  check_array_runs();
   check_guard();
   check_instructions();
   puts("PASS ordinary array slots, register aliases, holes and property keys");
