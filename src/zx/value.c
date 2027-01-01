@@ -4977,6 +4977,31 @@ static size_t sweep_page(ZxRuntime *r, ZxHeapPage *page) {
   return looked;
 }
 
+/* Mark immutable image text in small slices between sweeps. No mutable
+   value can move behind the cursor. All other roots and weak edges are
+   traced together as before. A forced collection takes the remaining suffix. */
+enum { LITERAL_STEP = 1024, LITERAL_MIN = 4096 };
+
+static void schedule_literals(ZxRuntime *r) {
+  size_t limit = r->literals.limit;
+  if (r->literals.count >= LITERAL_MIN && r->literals.marked < r->literals.count &&
+      r->heap_count < limit && limit - r->heap_count > LITERAL_STEP) {
+    limit = r->heap_count + LITERAL_STEP;
+  }
+  r->next_collection = limit;
+}
+
+static void mark_literals(ZxRuntime *r) {
+  uint32_t at = r->literals.marked, left = r->literals.count - at;
+  uint32_t count = left < LITERAL_STEP ? left : LITERAL_STEP;
+  Tracer tracer = {0};
+  collection_stage(r, 0);
+  mark_values(&tracer, r->program.strings + at, count);
+  r->literals.marked += count;
+  schedule_literals(r);
+  collection_stage(r, 1);
+}
+
 /* The limits that make the next safepoint call the collector. */
 static void collection_limits(ZxRuntime *r) {
   if (r->collection_paused) {
@@ -4997,8 +5022,9 @@ static void collection_limits(ZxRuntime *r) {
       zx_collection_budget(live_bytes, r->allocation_bytes, SIZE_MAX);
   uint64_t widened_count =
       (uint64_t)r->heap_count * 4 + 4096 + allowance / sizeof(ZxHeap);
-  r->next_collection =
+  r->literals.limit =
       widened_count > (uint64_t)SIZE_MAX ? SIZE_MAX : (size_t)widened_count;
+  schedule_literals(r);
 }
 
 /* Frees values without a mark until it has looked at PLACES. Each value leaves the
@@ -5053,7 +5079,11 @@ static void collect(ZxRuntime *r, size_t places) {
 #endif
   r->names_round++;
   r->texts.round++;
-  trace_shared(r, t, r->program.strings, r->program.string_count);
+  uint32_t first = r->literals.marked;
+  r->literals.marked = 0;
+  if (first < r->program.string_count) {
+    trace_shared(r, t, r->program.strings + first, r->program.string_count - first);
+  }
   for (uint32_t i = 0; i < r->program.resource_count; i++) {
     mark(r->program.resources[i].value);
   }
@@ -5157,6 +5187,11 @@ void zx_collect_step(ZxRuntime *r) {
   /* A limit of 0 asks for a new collection. */
   if (r->sweep.active && r->next_collection) {
     sweep(r, SWEEP_STEP);
+  } else if (r->next_collection && r->heap_count > r->next_collection &&
+             r->heap_count <= r->literals.limit &&
+             r->literals.marked < r->literals.count &&
+             r->allocation_bytes < r->next_collection_bytes) {
+    mark_literals(r);
   } else {
     collect(r, SWEEP_FIRST);
   }

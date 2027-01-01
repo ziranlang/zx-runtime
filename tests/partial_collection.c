@@ -90,8 +90,70 @@ static void collection_budget(void) {
 #endif
 }
 
+/* A loader-owned text prefix, followed by a late value. The latter and
+   ordinary roots may change between two slices, including on a forced GC. */
+static void literal_steps(void) {
+  ZxRuntime r = {0};
+  zx_initialize(&r);
+
+  enum { N = 8201 };
+
+  r.program.strings = calloc(N + 1, sizeof(ZxValue));
+  assert(r.program.strings);
+  for (int i = 0; i < N; ++i) {
+    char text[32];
+    snprintf(text, sizeof text, "fixed %d", i);
+    r.program.strings[i] = zx_utf8(&r, text);
+    r.program.string_count++;
+  }
+  r.literals.count = N;
+  zx_collect(&r);
+  size_t limit = r.literals.limit, bytes = r.next_collection_bytes;
+  ZxValue live = zx_array(&r, NULL, 0);
+  ZxRoots roots = {r.roots, &live, 1};
+  r.roots = &roots;
+  for (int pass = 0; pass < 2; pass++) {
+    unsigned steps = 0;
+    while (r.literals.marked < N) {
+      uint32_t before = r.literals.marked;
+      while (r.heap_count <= r.next_collection) {
+        zx_array(&r, NULL, 0);
+      }
+      zx_safepoint(&r);
+      assert(!r.sweep.active && r.literals.marked > before);
+      assert(r.literals.marked - before <= 1024 && r.next_collection_bytes == bytes);
+      assert(zx_heap_marked(r.program.strings[before].heap));
+      if (++steps == 2 && !pass) {
+        break;
+      }
+    }
+    assert(!pass || (steps == 9 && r.next_collection == limit));
+    r.program.strings[N] = zx_utf8(&r, "appended");
+    r.program.string_count = N + 1;
+    zx_set(&r, live, zx_number(0), zx_utf8(&r, "moved"));
+    if (pass) {
+      r.next_collection_bytes = r.allocation_bytes;
+      zx_safepoint(&r);
+      zx_collect_rest(&r);
+    } else {
+      zx_collect(&r);
+    }
+    assert(!r.literals.marked && live.heap->items[0].heap->length == 5);
+    assert(r.program.strings[N].heap->length == 8);
+    for (int i = 0; i < N; i++) {
+      ZxHeap *h = r.program.strings[i].heap;
+      assert(h->type == ZX_STRING && h->text[0] == 'f' && !zx_heap_marked(h));
+    }
+    bytes = r.next_collection_bytes;
+    limit = r.literals.limit;
+  }
+  r.roots = roots.parent;
+  zx_dispose(&r);
+}
+
 int main(void) {
   collection_budget();
+  literal_steps();
   ZxRuntime r = {0};
   zx_initialize(&r);
   ZxValue live[8] = {0}, keys[FIELDS];

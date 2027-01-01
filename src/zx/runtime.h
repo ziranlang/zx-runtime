@@ -754,6 +754,13 @@ struct ZxRuntime {
   /* Set by a host that times collections: called with 0 before one marks, with 1
      after that, and with 0 and 2 around each step that frees. */
   void (*collecting)(ZxRuntime *, int stage);
+
+  /* The image's text prefix is immutable. Blobs decoded on demand and
+     strings appended by the host are outside this prefix. */
+  struct {
+    uint32_t count, marked;
+    size_t limit;
+  } literals;
 };
 
 /* Ends the process. A host with threads of its own sets zx_before_exit to stop

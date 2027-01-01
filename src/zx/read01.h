@@ -2673,6 +2673,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   if (layout) {
     layout->end = in->at;
   }
+  r->literals.count = text;
   if (bindings) {
     visit_bindings01(r, bindings, imports, import_count, NULL, NULL);
   }
