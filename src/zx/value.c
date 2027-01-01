@@ -4989,20 +4989,12 @@ static void collection_limits(ZxRuntime *r) {
     r->next_collection_bytes = r->allocation_bytes + SWEEP_BYTES;
     return;
   }
-  /* Keep the allocation budget proportional to live storage. Count each
-   * backing buffer once, independently of how many views share its bytes.
-   * A fixed ceiling bounds the extra space between collections.
-   * Widen the next interval to about four live-heap sizes (plus a fixed
-     megabyte floor): pauses stay short because live data dominates the mark
-     walk, while the fixed fraction of each interval that is garbage drops,
-     cutting both pause count and total pause time. The byte math widens in
-     64 bits and clamps before narrowing, so the factor cannot overflow a
-     32-bit size_t, and the count term caps at a quarter of the address
-     range the same way. */
+  /* Count each backing buffer once, independently of how many views share it.
+     Keep the count threshold proportional even when bytes are the tighter limit. */
   size_t allowance = r->sweep.allowance;
-  uint64_t live_bytes = (uint64_t)r->heap_count * sizeof(ZxHeap) + (uint64_t)allowance;
-  uint64_t widened = 1024 * 1024 + 4 * live_bytes;
-  r->next_collection_bytes = widened > (uint64_t)SIZE_MAX ? SIZE_MAX : (size_t)widened;
+  uint64_t live_bytes = (uint64_t)r->heap_count * sizeof(ZxHeap) + allowance;
+  r->next_collection_bytes =
+      zx_collection_budget(live_bytes, r->allocation_bytes, SIZE_MAX);
   uint64_t widened_count =
       (uint64_t)r->heap_count * 4 + 4096 + allowance / sizeof(ZxHeap);
   r->next_collection =

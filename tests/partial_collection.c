@@ -78,7 +78,20 @@ static void finish(ZxRuntime *r) {
   }
 }
 
+static void collection_budget(void) {
+  const size_t mb = 1024 * 1024;
+  assert(zx_collection_budget(0, 0, UINT32_MAX) == mb);
+  assert(zx_collection_budget(2 * mb, mb, UINT32_MAX) == 9 * mb);
+  assert(zx_collection_budget(24 * mb, 0, UINT32_MAX) == 32 * mb);
+  assert(zx_collection_budget(24 * mb, 3 * mb, UINT32_MAX) == 35 * mb);
+  assert(zx_collection_budget(UINT32_MAX, UINT32_MAX - mb, UINT32_MAX) == UINT32_MAX);
+#if SIZE_MAX > UINT32_MAX
+  assert(zx_collection_budget(24 * mb, 3 * mb, SIZE_MAX) == 97 * mb);
+#endif
+}
+
 int main(void) {
+  collection_budget();
   ZxRuntime r = {0};
   zx_initialize(&r);
   ZxValue live[8] = {0}, keys[FIELDS];

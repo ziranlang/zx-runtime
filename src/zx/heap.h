@@ -145,6 +145,22 @@ static inline ZxValue zx_eval_binary(ZxRuntime *r, unsigned op, ZxValue a, ZxVal
   return zx_binary_plain(r, op, a, b);
 }
 
+/* Large live graphs can otherwise allow several more copies of their size
+   in temporary values. On 32-bit hosts allow at most 32 MiB of fresh growth
+   after sweeping. Bytes allocated during the sweep are already on the clock.
+   Keep the arithmetic wide until the limit fits the host counter. */
+static inline size_t zx_collection_budget(uint64_t live, size_t during_sweep,
+                                          size_t maximum) {
+  uint64_t budget = 1024 * 1024 + 4 * live;
+  if (maximum <= UINT32_MAX) {
+    uint64_t ceiling = (uint64_t)during_sweep + 32 * 1024 * 1024;
+    if (budget > ceiling) {
+      budget = ceiling;
+    }
+  }
+  return budget > maximum ? maximum : (size_t)budget;
+}
+
 /* Generated code checks the same two heap limits at every allocation site.
  * Keep a single copy of that check in compact native builds. */
 #ifdef ZIRAN_COMPACT_NATIVE
