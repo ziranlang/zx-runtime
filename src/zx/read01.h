@@ -2226,10 +2226,10 @@ static void visit_bindings01(ZxRuntime *r, const ZxImageBindings *bindings,
   }
   for (uint32_t i = 0; i < p->function_count; i++) {
     ZxFunction *f = &p->functions[i];
+    unsigned char mask = (unsigned char)(1u << (i % 8));
     if (f->body) {
       /* Undecoded bodies: the header walk yields the full operand count,
          so scanning the wire finds every intrinsic without decoding. */
-      unsigned char mask = (unsigned char)(1u << (i % 8));
       if (!known || (known[i / 8] & mask)) {
         Reader scan = resident_body01(p->reader->image, p->reader->size, f->body);
         if (scan_bindings01(scan, r, bindings) && record) {
@@ -2241,6 +2241,9 @@ static void visit_bindings01(ZxRuntime *r, const ZxImageBindings *bindings,
     for (uint32_t j = 0; j < f->length; j++) {
       if (f->code[j].op == ZX_OP_BUILTIN) {
         bindings->visit(bindings->host, r, f->code[j].op, f->code[j].args[1]);
+        if (record) { /* The next launch does not decode it here. */
+          record[i / 8] |= mask;
+        }
       }
     }
   }
