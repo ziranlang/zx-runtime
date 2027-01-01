@@ -10,7 +10,7 @@
 - Delegating objects can have the hidden state and class name that ordinary objects can have. `Function` converts its arguments to text before it refuses unknown source.
 - `toString` with another base gives the same digits on every processor, and the runtime can be compiled by `ziran cc`: it uses no `long double`, no arrays of variable length and no assembler there.
 - Optimized x86-64 Clang builds clear registers faster and inline call frame setup in AOT code with fewer stack accesses. Resident images reuse up to 128 KiB of decoding buffers, share parameter types and copy byte data in blocks. Loading a function with Lua debug tables and shared registers no longer leaks a copy of the tables.
-- Zeroed C blocks of 1 MB and more take empty pages, freed blocks of 16 MB and more leave the process at once, and `malloc_trim` also returns the host's own free memory.
+- On 32-bit Linux and Android, growing C memory leaves unused pages empty. Linux and Android also return freed blocks from 16 MiB and clear reused blocks from 1 MiB in pages.
 - Garbage collection pauses programs for less time. It frees memory in small steps while the program runs, and on Linux and Android up to three more threads look through a large heap.
 - Small programs reserve fewer unused heap slots. Collections clear only the flags of stored values instead of 1/64 of the C memory, which took milliseconds in programs with a large heap. Memory handed to a window or a file is copied once instead of twice.
 - Compiled C and Go functions open stack frames without a call into the runtime. Freeing and copying memory looks at 64 bytes instead of a page for each stored value. Zeroed allocations no longer clear memory that was never used. The memory operation `sha256` hashes whole blocks, with the SHA instructions of x86-64 processors that have them. `roots` finds addresses that running functions hold, on native Unix hosts. `fiber`, `resume` and `yield` switch fibers by number, without a value that crosses.
@@ -52,12 +52,8 @@
 - `FUNCTION_WRAP` passes the receiver, constructor and arguments list to the JavaScript adapter.
 - Code that only some programs need is marked (`parts.h`), so a web build can leave out what its program never reaches. Everywhere else the marks are nothing.
 - Built with `ZX_RESUMABLE`, a call that waits keeps its frames beside the C stack and needs no stack of its own (`waiting.h`). Other builds are unchanged.
-- An error that is caught and thrown again is reported with the place where it was thrown first. Hosts can take the trace of an error as a text (`zx_trace_of`, `zx_trace_text`).
-- JavaScript owns object enumeration, descriptor and integrity methods. Templates and short joins avoid extra copies.
-- Hosts can translate functions, replace code, handle locales and supply per-runtime callbacks. Source lines, async errors and traces improve diagnostics.
-- Object shapes, numeric slots, typed arrays, maps, sets and string joins use less time or memory.
-- Shared modules provide JavaScript prototypes, collections, promises, dates and patterns, Python dictionaries and Lua support.
-- Frontends can use typed operations, hidden state, result types, iteration, captures, disposal and fibers.
-- Async hosts can detect stalled work and settle pending results across calls. Programs can reread stdin after EOF.
-- The ZX01 loader checks lazy functions and rejects invalid encodings and obsolete features.
-- Linear memory traps invalid access. Impossible allocations return zero. Exceptions in finally blocks and native errors release live values.
+- Rethrown errors keep their original location. Hosts can translate or replace code, set locales and callbacks, and read traces with `zx_trace_of` and `zx_trace_text`.
+- JavaScript modules own prototypes, descriptors, enumeration, collections, promises, dates and patterns. Modules also support Python dictionaries and Lua.
+- Object shapes, numeric slots, typed arrays, maps, sets, templates and string joins use less time or memory.
+- Frontends support typed operations, hidden state, result types, iteration, captures, disposal and fibers. Async hosts can detect stalled work and settle results across calls. Programs can reread stdin after EOF.
+- The ZX01 loader checks lazy functions and rejects obsolete features and invalid encodings. Linear memory traps invalid access and impossible allocations return zero. Exceptions release live values.

@@ -310,21 +310,20 @@ static void *context_make(void *stack, size_t size, void (*entry)(void)) {
 #if defined(__ARM_FP) && __ARM_FP
 #define ZX_ARM_SAVE_FP "  vpush {d8-d15}\n"
 #define ZX_ARM_LOAD_FP "  vpop {d8-d15}\n"
+
 enum { ARM_CONTEXT_WORDS = 10 + 16 };
 #else
 #define ZX_ARM_SAVE_FP ""
 #define ZX_ARM_LOAD_FP ""
+
 enum { ARM_CONTEXT_WORDS = 10 };
 #endif
 
 __asm__(".text\n"
         ".syntax unified\n"
-        ".arm\n" ZX_SWITCH_BEGIN "  push {r4-r12, lr}\n"
-        ZX_ARM_SAVE_FP
+        ".arm\n" ZX_SWITCH_BEGIN "  push {r4-r12, lr}\n" ZX_ARM_SAVE_FP
         "  str sp, [r0]\n"
-        "  mov sp, r1\n"
-        ZX_ARM_LOAD_FP
-        "  pop {r4-r12, lr}\n"
+        "  mov sp, r1\n" ZX_ARM_LOAD_FP "  pop {r4-r12, lr}\n"
         "  bx lr\n" ZX_SWITCH_END);
 
 static void *context_make(void *stack, size_t size, void (*entry)(void)) {
@@ -601,9 +600,11 @@ int zx_memory_commit(ZxMemory *m, uint32_t size) {
   return zx_memory_reserve(m) && span_commit(m->base, m->size, size);
 }
 
+#endif
+
+#ifdef ZX_MEMORY_DISCARD
 /* Linux drops the pages at once and reads zeros there later. */
 int zx_memory_discard(ZxMemory *m, uint32_t address, uint32_t bytes) {
-#ifdef __linux__
   unsigned char *block = m->base + address;
   long page = sysconf(_SC_PAGESIZE);
   if (page <= 0 || (page & (page - 1)) || bytes < 2 * (uint64_t)page) {
@@ -617,14 +618,10 @@ int zx_memory_discard(ZxMemory *m, uint32_t address, uint32_t bytes) {
   memset(block, 0, head);
   memset(block + head + whole, 0, bytes - head - whole);
   return 1;
-#else
-  (void)m;
-  (void)address;
-  (void)bytes;
-  return 0;
-#endif
 }
+#endif
 
+#ifdef ZX_MEMORY_GUARDED
 /* Keep both header words mapped. In a free block the high bits of the
    class word count discarded bytes ending at the last page boundary.
    Allocation resets this word, so a second trim only releases new pages. */

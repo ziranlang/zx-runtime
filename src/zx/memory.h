@@ -56,6 +56,11 @@ int zx_memory_reserve(ZxMemory *);
 int zx_memory_commit(ZxMemory *, uint32_t size);
 void zx_memory_release(ZxMemory *);
 int zx_memory_trim(ZxMemory *, uint32_t pad);
+#endif
+
+/* Linux can also discard whole pages inside a movable allocation. */
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+#define ZX_MEMORY_DISCARD 1
 /* Gives the pages of a block back to the host and clears the block. 0 when this host
    cannot; the block is then unchanged. */
 int zx_memory_discard(ZxMemory *, uint32_t address, uint32_t bytes);
@@ -73,6 +78,17 @@ static inline void zx_memory_check(const ZxMemory *m, uint32_t address,
 
 static inline uint32_t zx_memory_marker(uint32_t address) {
   return address ^ UINT32_C(0x9e3779b9);
+}
+
+/* A large zero-filled range need only occupy the pages the program uses.
+   During growth the backing allocation already covers the new range. */
+static inline void zx_memory_clear_range(ZxMemory *m, uint32_t start, uint32_t bytes) {
+#ifdef ZX_MEMORY_DISCARD
+  if (bytes >= ZX_MEMORY_EMPTY && zx_memory_discard(m, start, bytes)) {
+    return;
+  }
+#endif
+  memset(m->base + start, 0, bytes);
 }
 
 /* 0 when the host has no room; the memory is then unchanged. */
@@ -107,13 +123,14 @@ static inline int zx_memory_grow(ZxMemory *m, uint64_t needed) {
   if (!base) {
     return 0;
   }
-  if (!fresh) {
-    memset(base + m->size, 0, (size_t)(size - m->size));
-  } else if (m->base) {
+  if (fresh && m->base) {
     memcpy(base, m->base, m->size);
     free(m->base);
   }
   m->base = base;
+  if (!fresh) {
+    zx_memory_clear_range(m, m->size, (uint32_t)(size - m->size));
+  }
 #endif
   memset(grains + m->size / ZX_MEMORY_GRAIN, 0,
          (size_t)((size - m->size) / ZX_MEMORY_GRAIN));
@@ -184,7 +201,7 @@ static inline void zx_memory_free(ZxMemory *m, uint32_t address) {
   zx_memory_drop_refs(m, address, address + (UINT32_C(1) << c));
   zx_memory_set_word(m, address - 4, m->bins[c]);
   m->bins[c] = address;
-#ifdef ZX_MEMORY_GUARDED
+#ifdef ZX_MEMORY_DISCARD
   if (c < 32 && UINT32_C(1) << c >= ZX_MEMORY_RETURNED) {
     zx_memory_discard(m, address, UINT32_C(1) << c);
   }
@@ -220,13 +237,7 @@ static inline uint32_t zx_memory_zeroed(ZxMemory *m, uint32_t count, uint32_t si
   uint32_t address = zx_memory_alloc(m, (uint32_t)bytes);
   if (address && used) {
     zx_memory_check(m, address, bytes);
-#ifdef ZX_MEMORY_GUARDED
-    /* Large tables are often sparse. Pages that stay unused cost nothing. */
-    if (bytes >= ZX_MEMORY_EMPTY && zx_memory_discard(m, address, (uint32_t)bytes)) {
-      return address;
-    }
-#endif
-    memset(m->base + address, 0, (size_t)bytes);
+    zx_memory_clear_range(m, address, (uint32_t)bytes);
   }
   return address;
 }

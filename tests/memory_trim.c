@@ -16,7 +16,26 @@ static unsigned resident(unsigned char *base, size_t bytes) {
   return count;
 }
 
+/* A movable heap can start between pages. Its old bytes and the allocator's
+   adjacent storage must survive clearing the new range, even at both edges. */
+static void movable_growth(void) {
+  unsigned page = sysconf(_SC_PAGESIZE), n = 4 << 20;
+  unsigned char *storage = malloc(n + 2 * page);
+  assert(storage);
+  memset(storage, 7, n + 2 * page);
+  ZxMemory m = {.base = storage + 13, .size = page};
+  unsigned char *aligned = storage + (page - (uintptr_t)storage % page);
+  unsigned before = resident(aligned, n);
+  zx_memory_clear_range(&m, m.size, n);
+  assert(before - resident(aligned, n) >= n / page - 3);
+  for (unsigned i = 0; i < n + 2 * page; i++) {
+    assert(storage[i] == (i >= page + 13 && i < page + 13 + n ? 0 : 7));
+  }
+  free(storage);
+}
+
 int main(void) {
+  movable_growth();
   ZxMemory m = {0};
   unsigned n = 8 << 20, page = sysconf(_SC_PAGESIZE);
   uint32_t hole = zx_memory_alloc(&m, n);
