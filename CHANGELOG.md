@@ -1,8 +1,8 @@
 # Changelog
 ## [Unreleased]
+- The POSIX runner reads small images without mapping them. Single-threaded glibc programs spend less time reading standard input.
 - Functions that call native code of a module, or that pass function pointers and ZX values to each other, run as machine code. Native code is found faster by its name, and a program starts with a larger value stack.
-- Apps compiled ahead of time no longer plan a loop batch again in every call of a small function.
-- Compiled functions run without decoding their ZX bodies, unless a loop batch, a debugger or an error needs them. A debugger reads the locals of such a function.
+- Apps compiled ahead of time no longer plan a loop batch again in every call of a small function. Compiled functions run without decoding their ZX bodies, unless a loop batch, a debugger or an error needs them. A debugger reads the locals of such a function.
 - C programs can return negative exit codes even when ZX stores the result as an unsigned 32-bit value.
 - The realm of a proxy that constructs is the realm of its target, and a revoked one throws.
 - Built-in constructors own their `prototype`, which cannot be deleted. `new AggregateError` reads the message before the errors. The Base64 and hexadecimal methods check the buffer again after they have read their options.

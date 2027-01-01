@@ -23,6 +23,12 @@ _Thread_local ZxHeapProfile *zx_heap_profile;
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#if defined(__GLIBC__) && defined(__USE_MISC)
+#if __GLIBC_PREREQ(2, 32)
+#include <sys/single_threaded.h>
+#define ZX_SINGLE_THREADED_STDIO
+#endif
+#endif
 
 void (*zx_before_exit)(int status);
 
@@ -1182,11 +1188,12 @@ static long local_offset(double seconds, const struct tm *local) {
 }
 
 ZxValue(zx_builtin)(ZxRuntime *r, unsigned id) {
+  /* Only validated IDs populate the cache. Check the bounds on every lookup. */
+  if (id < ZX_BUILTIN_COUNT && r->builtins[id].type == ZX_FUNCTION) {
+    return r->builtins[id];
+  }
   if (!zx_wire_builtin_valid(id)) {
     zx_error("invalid builtin");
-  }
-  if (r->builtins[id].type == ZX_FUNCTION) {
-    return r->builtins[id];
   }
   ZxValue v = heap(r, ZX_FUNCTION, 0);
   v.heap->builtin = (int)id;
@@ -2969,6 +2976,13 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     if (stream == 0) {
       /* The guest's stream keeps its own end-of-file state. Read again after
          an earlier end, which a terminal or a page can follow with more. */
+#ifdef ZX_SINGLE_THREADED_STDIO
+      /* Ask libc on each call since a host can start threads during execution. */
+      if (__libc_single_threaded) {
+        clearerr_unlocked(stdin);
+        return zx_number(getchar_unlocked());
+      }
+#endif
       clearerr(stdin);
       return zx_number(getchar());
     }
