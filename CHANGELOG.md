@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- Functions that call native code of a module, or that pass function pointers and ZX values to each other, run as machine code. Native code is found faster by its name, and a program starts with a larger value stack.
 - Compiled functions run without decoding their ZX bodies, unless a loop batch, a debugger or an error needs them. A debugger reads the locals of such a function.
 - C programs can return negative exit codes even when ZX stores the result as an unsigned 32-bit value.
 - The realm of a proxy that constructs is the realm of its target, and a revoked one throws.

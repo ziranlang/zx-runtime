@@ -41,6 +41,18 @@ static NativeSlot *native_slots(ZxRuntime *r) {
   return (NativeSlot *)(r->natives + r->native_capacity);
 }
 
+/* The texts of the program that named a function lately, behind both tables. */
+typedef struct {
+  const ZxHeap *text;
+  ptrdiff_t entry;
+} NativeRecent;
+
+enum { NATIVE_RECENT = 64 };
+
+static NativeRecent *native_recent(ZxRuntime *r) {
+  return (NativeRecent *)(void *)(native_slots(r) + r->native_capacity * 2);
+}
+
 static uint32_t *function_slot(ZxRuntime *r, ZxNative function) {
   NativeSlot *slots = native_slots(r);
   size_t mask = r->native_capacity * 2 - 1;
@@ -120,17 +132,19 @@ static ZxNativeEntry *add_entry(ZxRuntime *r, const char *name, ZxNative functio
       width += 2 * sizeof(NativeSlot);
     }
     if (capacity <= r->native_capacity || capacity > UINT32_MAX ||
-        capacity > SIZE_MAX / width) {
+        capacity > SIZE_MAX / 2 / width) {
       zx_error("native registry too large");
     }
-    ZxNativeEntry *grown = realloc(r->natives, capacity * width);
+    size_t recent =
+        capacity > NATIVE_SCAN_LIMIT ? NATIVE_RECENT * sizeof(NativeRecent) : 0;
+    ZxNativeEntry *grown = realloc(r->natives, capacity * width + recent);
     if (!grown) {
       zx_error("out of memory");
     }
     r->natives = grown;
     r->native_capacity = capacity;
     if (capacity > NATIVE_SCAN_LIMIT) {
-      memset(native_slots(r), 0, capacity * 2 * sizeof(NativeSlot));
+      memset(native_slots(r), 0, capacity * 2 * sizeof(NativeSlot) + recent);
       for (size_t i = 0; i < r->native_count; i++) {
         index_entry(r, i);
       }
@@ -410,7 +424,7 @@ int zx_link_guest_grant(ZxRuntime *child, ZxRuntime *parent, const char *grant) 
   return 1;
 }
 
-ZxValue zx_native(ZxRuntime *r, ZxValue name) {
+static ZxNativeEntry *named_entry(ZxRuntime *r, ZxValue name) {
   ZxNativeEntry *entry = entry_for_value(r, name);
   if (!entry) {
     char *text = zx_to_utf8(r, name);
@@ -432,10 +446,33 @@ ZxValue zx_native(ZxRuntime *r, ZxValue name) {
              "native %s)",
              display, package, missing);
   }
+  return entry;
+}
+
+static ZxValue entry_value(ZxRuntime *r, ZxNativeEntry *entry) {
   if (entry->value.type != ZX_FUNCTION) {
     entry->value = function_value(r, (size_t)(entry - r->natives), NULL, 0);
   }
   return entry->value;
+}
+
+ZxValue zx_native(ZxRuntime *r, ZxValue name) {
+  return entry_value(r, named_entry(r, name));
+}
+
+ZxValue zx_native_named(ZxRuntime *r, uint32_t name) {
+  if (name >= r->program.string_count) {
+    zx_error("bad string reference");
+  }
+  ZxValue text = r->program.strings[name];
+  if (r->native_capacity <= NATIVE_SCAN_LIMIT) {
+    return zx_native(r, text);
+  }
+  NativeRecent *recent = native_recent(r) + name % NATIVE_RECENT;
+  if (recent->text != text.heap) {
+    *recent = (NativeRecent){text.heap, named_entry(r, text) - r->natives};
+  }
+  return entry_value(r, &r->natives[recent->entry]);
 }
 
 ZxValue zx_native_closure(ZxRuntime *r, ZxNative function, const ZxValue *captures,

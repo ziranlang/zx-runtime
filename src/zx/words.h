@@ -74,6 +74,17 @@ static __attribute__((noinline)) void word_link(ZxRuntime *r, uint64_t *regs,
   r->stack->used = (size_t)(end - r->stack->values);
 }
 
+/* Copies the arguments of dynamic types to the frame of CALLEE at NEXT. */
+static inline void word_pass_values(uint64_t *regs, uint64_t *next,
+                                    const ZxWords *callee, const uint16_t *from) {
+  const ZxValue *tagged = word_values(regs, word_frame(regs)->plan);
+  for (uint32_t i = 0; i < callee->arity; i++) {
+    if (callee->parameters[i] >= WORD_DYNAMIC) {
+      word_values(next, callee)[i] = tagged[from[i]];
+    }
+  }
+}
+
 /* A call that the loop cannot continue in: the callee has no such form yet, runs
    compiled code, or needs a new part of the stack. */
 static __attribute__((noinline)) void word_call_out(ZxRuntime *r, uint64_t *regs,
@@ -82,9 +93,12 @@ static __attribute__((noinline)) void word_call_out(ZxRuntime *r, uint64_t *regs
       (uint32_t)(((size_t)s->t - sizeof(struct ZxStepTable)) / sizeof(ZxStepSite));
   const uint16_t *from = ((const ZxWordMore *)(const void *)(s + 1))->registers;
   const ZxFunction *f = &r->program.functions[id];
+  const ZxValue *tagged = word_values(regs, word_frame(regs)->plan);
   ZxValue values[32];
   for (uint32_t i = 0; i < f->arity; i++) {
-    values[i] = word_tagged(word_type_of_parameter(f, i), regs[from[i]]);
+    uint32_t type = word_type_of_parameter(f, i);
+    values[i] =
+        type >= WORD_DYNAMIC ? tagged[from[i]] : word_tagged(type, regs[from[i]]);
   }
   uint32_t result = word_type_of_result(f), arity = f->arity;
   word_link(r, regs, s);
@@ -653,10 +667,11 @@ op_ANY:
     frame->plan = callee;                                                              \
     frame->linked = 0;                                                                 \
     r->depth++;                                                                        \
-    regs = next;                                                                       \
     if (callee->boxed) {                                                               \
-      zx_clear_values(word_values(regs, callee), callee->boxed);                       \
+      zx_clear_values(word_values(next, callee), callee->boxed);                       \
+      word_pass_values(regs, next, callee, from);                                      \
     }                                                                                  \
+    regs = next;                                                                       \
     s = callee->steps;                                                                 \
     GO();                                                                              \
   }

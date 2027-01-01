@@ -755,7 +755,11 @@ static void x86_enter_call(X86 *x, uint32_t i) {
   x86_rr(x, 0, 1, 0x3b, R11, R14);
   x86_rare(x, CC_A, i);
   for (uint32_t j = 0; j < f->arity; j++) {
-    if (x86_slot(from[j]) != next + x86_slot(j)) {
+    if (word_type_of_parameter(f, j) >= WORD_DYNAMIC) {
+      /* The callee copies it from there, once its own values are clear. */
+      x86_rm(x, 0, 1, 0x8d, R11, RBX, X86_NONE, 1, x86_tagged(x, from[j]));
+      x86_store(x, 1, R11, RBX, next + x86_slot(j));
+    } else if (x86_slot(from[j]) != next + x86_slot(j)) {
       x86_store(x, 1, x86_use(x, from[j]), RBX, next + x86_slot(j));
       x86_unlock(x);
     }
@@ -1473,6 +1477,13 @@ static int x86_compile(ZxRuntime *r, X86Room *room, ZxWords *plan) {
   x86_with(&x, 1, 5, RSP, 8);
   if (plan->boxed) {
     x86_clear_values(&x, RBX, x86_tagged(&x, 0), plan->boxed);
+    const ZxFunction *f = &x.p->functions[plan->function];
+    for (uint32_t j = 0; j < f->arity; j++) {
+      if (word_type_of_parameter(f, j) >= WORD_DYNAMIC) {
+        x86_load(&x, 1, RAX, RBX, x86_slot(j));
+        x86_copy_value(&x, RBX, x86_tagged(&x, j), RAX, 0);
+      }
+    }
   }
   int complete = 1;
   for (uint32_t i = 0; complete && i < count; i++) {

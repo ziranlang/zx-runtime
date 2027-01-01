@@ -883,8 +883,8 @@ static void word_call(WordWriter *w, const WordInstruction *in) {
   int plain = n == callee->arity && callee->result != ZX_RESULT_ASYNC &&
               callee->result != ZX_RESULT_PACK && n <= 32 && result == in->type;
   for (uint32_t i = 0; plain && i < n; i++) {
-    plain = word_type_of_parameter(callee, i) < WORD_DYNAMIC &&
-            w->types[a[i + 2]] < WORD_DYNAMIC;
+    plain = (word_type_of_parameter(callee, i) < WORD_DYNAMIC) ==
+            (w->types[a[i + 2]] < WORD_DYNAMIC);
   }
   if (!plain) {
     word_any(w, in);
@@ -897,6 +897,9 @@ static void word_call(WordWriter *w, const WordInstruction *in) {
   for (uint32_t i = 0; i < n; i++) {
     uint64_t bits;
     WordPending *v = &w->pending[a[i + 2]];
+    if (w->types[a[i + 2]] >= WORD_DYNAMIC) {
+      continue;
+    }
     if (!word_constant(w, a[i + 2], &bits) && v->kind == WORD_TEST) {
       word_need(w, a[i + 2]);
     }
@@ -906,6 +909,11 @@ static void word_call(WordWriter *w, const WordInstruction *in) {
   w->plan->boxed |= result >= WORD_DYNAMIC;
   /* The distance is known once every register is, so mark such operands. */
   for (uint32_t i = 0; i < n; i++) {
+    if (w->types[a[i + 2]] >= WORD_DYNAMIC) {
+      /* The call copies it from the tagged area. */
+      from[i] = (uint16_t)a[i + 2];
+      continue;
+    }
     WordPending v = word_copy_of(w, a[i + 2]);
     if (v.kind == WORD_ADDRESS && word_is_copy(&v)) {
       from[i] = (uint16_t)v.base;
@@ -1104,8 +1112,8 @@ static void word_instruction(WordWriter *w, const WordInstruction *in) {
   uint32_t type = in->type, x, y;
   uint64_t bits;
   /* A value of a scalar type can still be in its tagged form, when the image
-     only proved what a dynamic value holds. */
-  if (w->mixed && in->shape.known) {
+     only proved what a dynamic value holds. A call passes both forms. */
+  if (w->mixed && in->shape.known && code->op != ZX_OP_DIRECT) {
     for (uint32_t j = in->shape.first; j < in->shape.end; j++) {
       if (j != in->shape.skip && w->types[a[j]] >= WORD_DYNAMIC) {
         if (code->op == ZX_OP_MOVE && type >= WORD_DYNAMIC) {
@@ -1308,6 +1316,9 @@ static void word_instruction(WordWriter *w, const WordInstruction *in) {
     word_call(w, in);
     return;
   case ZX_OP_STRING:
+  case ZX_OP_SERVICE:
+  case ZX_OP_NATIVE:
+  case ZX_OP_VALUE_SERVICE:
   case ZX_OP_CLOSURE:
   case ZX_OP_NULL:
   case ZX_OP_BUILTIN:
@@ -1633,6 +1644,9 @@ static uint32_t word_blocks(const ZxProgram *p, const ZxFunction *f, uint32_t *b
       return 0;
     case ZX_OP_CLOSURE:
     case ZX_OP_STRING:
+    case ZX_OP_SERVICE:
+    case ZX_OP_NATIVE:
+    case ZX_OP_VALUE_SERVICE:
     case ZX_OP_NULL:
     case ZX_OP_BUILTIN:
     case ZX_OP_CALL:
@@ -1646,7 +1660,8 @@ static uint32_t word_blocks(const ZxProgram *p, const ZxFunction *f, uint32_t *b
   }
   /* An initializer runs once. Its code pays off by saving the next launch the work of
      decoding it, whatever it does. */
-  if (dynamic > f->length / 8 && p->modules[f->module].init != f - p->functions) {
+  if (dynamic > 1 && dynamic > f->length / 8 &&
+      p->modules[f->module].init != f - p->functions) {
     return 0;
   }
   block_of[0] = 1;

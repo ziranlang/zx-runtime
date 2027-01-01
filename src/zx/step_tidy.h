@@ -87,6 +87,9 @@ static TidyShape tidy_shape(const ZxInstruction *code) {
     }
     WRITES(0, 0, 0);
   case ZX_OP_STRING:
+  case ZX_OP_SERVICE:
+  case ZX_OP_NATIVE:
+  case ZX_OP_VALUE_SERVICE:
   case ZX_OP_ARGUMENT:
   case ZX_OP_GLOBAL_GET:
   case ZX_OP_LOCAL_GET:

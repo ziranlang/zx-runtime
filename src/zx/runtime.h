@@ -892,6 +892,8 @@ int zx_guest_grants_compatible(ZxRuntime *, char *const *grants, size_t count);
    guest already links one of its names. */
 int zx_link_guest_grant(ZxRuntime *child, ZxRuntime *parent, const char *grant);
 ZxValue zx_native(ZxRuntime *, ZxValue name);
+/* The same for text number NAME of the program, which usually finds it at once. */
+ZxValue zx_native_named(ZxRuntime *, uint32_t name);
 ZxValue zx_native_closure(ZxRuntime *, ZxNative function, const ZxValue *captures,
                           size_t count);
 

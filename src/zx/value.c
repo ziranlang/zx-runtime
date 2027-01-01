@@ -4128,8 +4128,8 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   zx_error("unknown host function %d", id);
 }
 
-static ZxStackChunk *stack_chunk(size_t count) {
-  size_t capacity = count > 128 ? count : 128;
+static ZxStackChunk *stack_chunk(size_t count, size_t least) {
+  size_t capacity = count > least ? count : least;
   if (capacity > (SIZE_MAX - sizeof(ZxStackChunk)) / sizeof(ZxValue)) {
     zx_error("out of memory");
   }
@@ -4148,7 +4148,7 @@ static ZxValue *stack_room(ZxRuntime *r, size_t count) {
   if (chunk->capacity - chunk->used < count) {
     if (!chunk->next || chunk->next->capacity < count) {
       size_t growth = chunk->capacity < 2048 ? chunk->capacity * 2 : 4096;
-      ZxStackChunk *fresh = stack_chunk(count > growth ? count : growth);
+      ZxStackChunk *fresh = stack_chunk(count, growth);
       /* Later chunks are inactive. Replace an undersized spare so a series
          of gradually larger calls does not retain every earlier buffer. */
       if (chunk->next) {
@@ -4192,7 +4192,9 @@ void zx_stack_dispose(ZxStackChunk *chunk) {
 static void ensure_stack(ZxRuntime *r, size_t count) {
   if (!r->stack) {
     if (!r->stack_base) {
-      r->stack_base = stack_chunk(count);
+      /* A loop whose frame ends a chunk takes the next one at every call, so give the
+         program itself more than each of its fibers. */
+      r->stack_base = stack_chunk(count, r->fibers ? 128 : 1024);
     }
     r->stack = r->stack_base;
     r->stack->used = 0;
