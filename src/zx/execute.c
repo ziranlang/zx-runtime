@@ -10,6 +10,33 @@
 #include "guest.h"
 #endif
 
+/* Compiled loops that no trace could run. Planning one costs more than a short loop,
+   and a small function can begin its loop anew in every call, so wait longer after each
+   failure. */
+typedef struct {
+  const ZxInstruction *code;
+  unsigned tail;
+  uint8_t wait, step;
+} DeclinedLoop;
+
+static _Thread_local DeclinedLoop declined_compiled[64];
+
+static int zx_compiled_batch(ZxRuntime *r, ZxFrame *frame, const ZxFunction *f,
+                             unsigned top, unsigned tail) {
+  DeclinedLoop *loop =
+      &declined_compiled[(((uintptr_t)f->code >> 4) + tail) %
+                         (sizeof declined_compiled / sizeof *declined_compiled)];
+  int known = loop->code == f->code && loop->tail == tail;
+  if (known && loop->wait) {
+    loop->wait--;
+    return 0;
+  }
+  int batch = zx_trace_batch(r, frame, top, tail);
+  uint8_t step = batch ? 0 : known ? loop->step * 2 + 1 : 1;
+  *loop = (DeclinedLoop){f->code, tail, step, step};
+  return batch;
+}
+
 /* A compiled loop may see a different callable from the one predicted at
    build time. Reconstruct its logical register order only on a sampled miss.
    The trace cannot allocate VM objects, collect or call user code, so the
@@ -23,7 +50,7 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
     return 0;
   }
   if (!map) {
-    return zx_trace_batch(r, frame, top, tail);
+    return zx_compiled_batch(r, frame, f, top, tail);
   }
   ZxValue values[ZX_TRACE_REGS];
   ZxFrame view = *frame;
@@ -34,7 +61,7 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
     values[i] = slot < frame->nregisters ? frame->registers[slot]
                                          : *locals[slot - frame->nregisters];
   }
-  if (!zx_trace_batch(r, &view, top, tail)) {
+  if (!zx_compiled_batch(r, &view, f, top, tail)) {
     return 0;
   }
   for (unsigned i = 0; i < view.nregisters; ++i) {

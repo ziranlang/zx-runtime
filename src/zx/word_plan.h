@@ -1645,13 +1645,15 @@ static uint32_t word_blocks(const ZxProgram *p, const ZxFunction *f, uint32_t *b
     case ZX_OP_CLOSURE:
     case ZX_OP_STRING:
     case ZX_OP_SERVICE:
-    case ZX_OP_NATIVE:
     case ZX_OP_VALUE_SERVICE:
     case ZX_OP_NULL:
     case ZX_OP_BUILTIN:
     case ZX_OP_CALL:
     case ZX_OP_TYPED_UNBOX:
       dynamic++;
+      *mixed = 1;
+      break;
+    case ZX_OP_NATIVE: /* Part of the call that follows. */
       *mixed = 1;
       break;
     default:
