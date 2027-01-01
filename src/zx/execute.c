@@ -1546,10 +1546,21 @@ static void zx_step_any(ZxRuntime *, ZxFrame *, const ZxInstruction *,
 static inline int zx_step_condition(const ZxValue *);
 #include "words.h"
 
-/* Loops that run as a whole and remembered results do better than single steps. */
-static int zx_steps_batched(const ZxSteps *plan) {
-  for (uint32_t i = 0; i < plan->count; i++) {
-    if (plan->steps[i].op == STEP_LOOP && plan->steps[i].a) {
+/* Keep batches, memoized recursion and calls within the same interpreter. */
+static int zx_keep_steps(const ZxRuntime *r, const ZxSteps *plan) {
+  /* A word loop would leave its execution engine on every call to a tagged
+     function. Keep such loops together with the callee's existing steps. */
+  uint32_t top = plan->count;
+  for (uint32_t i = plan->count; i-- > 0;) {
+    const ZxStep *s = plan->steps + i;
+    if (s->op == STEP_REPEAT && s->a < top) {
+      top = s->a;
+    }
+    if (i >= top && s->op == STEP_DIRECT && s->b != plan->function &&
+        s->b < r->steps->count && r->steps->sites[s->b].steps) {
+      return 1;
+    }
+    if (s->op == STEP_LOOP && s->a) {
       return 1;
     }
   }
@@ -1618,6 +1629,13 @@ static ZxSteps *zx_steps_earned(ZxRuntime *r, uint32_t index, uint32_t entries) 
     return NULL;
   }
 #endif
+#ifdef ZX_UNTAGGED
+  /* A short function called once per trip should have a plan by the time
+     its caller chooses a loop representation. */
+  if (entries == 1 && site->entries && r->program.functions[index].length <= 32) {
+    entries = ZX_STEP_EDGE + 1;
+  }
+#endif
   site->entries += entries;
   if (site->entries < ZX_STEP_ENTRIES) {
     return NULL;
@@ -1636,7 +1654,7 @@ static ZxSteps *zx_steps_earned(ZxRuntime *r, uint32_t index, uint32_t entries) 
     site->entries = ZX_STEP_COLD;
   }
 #ifdef ZX_UNTAGGED
-  if (!direct && !(site->steps && zx_steps_batched(site->steps))) {
+  if (!direct && !(site->steps && zx_keep_steps(r, site->steps))) {
     site->words = zx_words_build(r, index);
     if (site->words) {
       free(site->steps);
@@ -1944,8 +1962,12 @@ static inline ZxStepFrame *zx_step_enter(ZxRuntime *r, const ZxSteps *plan,
   zx_frame_begin(r, frame, NULL, 0);
   frame->entered = ZX_ENTERED_STEP;
 #endif
-  zx_clear_values(values + initialized, plan->registers - initialized);
-  zx_clear_values(frame->locals + plan->arity, plan->locals - plan->arity);
+  if (!plan->arity) {
+    zx_clear_values(values, slots);
+  } else {
+    zx_clear_values(values + initialized, plan->registers - initialized);
+    zx_clear_values(frame->locals + plan->arity, plan->locals - plan->arity);
+  }
   return next;
 }
 
@@ -2807,8 +2829,12 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       const uint32_t *from = s->code->args + 2;
       ZxValue values[8];
       zx_step_arguments(values, regs, from, 0, s->c);
-      ZxValue builtin = (zx_builtin)(r, s->b);
-      regs[s->a] = zx_call_values(LAST(), builtin, values, s->c);
+      /* Preserve first-use allocation and validation. Subsequent calls already
+         know the builtin ID and need no dynamic function dispatch. */
+      if (s->b >= ZX_BUILTIN_COUNT || r->builtins[s->b].type != ZX_FUNCTION) {
+        (zx_builtin)(r, s->b);
+      }
+      regs[s->a] = zx_call_builtin(LAST(), s->b, values, s->c);
       NEXT()
     }
     ZX_STEP_CASE(STEP_TYPE)

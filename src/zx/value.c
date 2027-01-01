@@ -2979,7 +2979,9 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
 #ifdef ZX_SINGLE_THREADED_STDIO
       /* Ask libc on each call since a host can start threads during execution. */
       if (__libc_single_threaded) {
-        clearerr_unlocked(stdin);
+        if (feof_unlocked(stdin) || ferror_unlocked(stdin)) {
+          clearerr_unlocked(stdin);
+        }
         return zx_number(getchar_unlocked());
       }
 #endif
@@ -4147,8 +4149,13 @@ static ZxStackChunk *stack_chunk(size_t count, size_t least) {
   if (capacity > (SIZE_MAX - sizeof(ZxStackChunk)) / sizeof(ZxValue)) {
     zx_error("out of memory");
   }
-  ZxStackChunk *chunk = allocate(sizeof(ZxStackChunk) + capacity * sizeof(ZxValue));
-  chunk->capacity = capacity;
+  /* Each frame initializes its own live values, including on chunk reuse.
+     Leave unused capacity untouched for programs with shallow stacks. */
+  ZxStackChunk *chunk = malloc(sizeof *chunk + capacity * sizeof(ZxValue));
+  if (!chunk) {
+    zx_error("out of memory");
+  }
+  *chunk = (ZxStackChunk){.capacity = capacity};
   return chunk;
 }
 
@@ -4348,6 +4355,11 @@ static int passes_on(int builtin) {
   }
 }
 
+ZxValue zx_call_builtin(ZxRuntime *r, unsigned id, const ZxValue *args, size_t n) {
+  int last = zx_was_last(r);
+  return builtin_call(zx_pass_last(r, last && passes_on(id)), id, args, n);
+}
+
 ZxValue zx_call_direct(ZxRuntime *r, uint32_t id, const ZxValue *args, size_t n) {
   int last = zx_was_last(r);
   zx_heap_safepoint(r);
@@ -4439,18 +4451,17 @@ ZxValue zx_closure_body_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size
 }
 
 ZxValue zx_call_values(ZxRuntime *r, ZxValue fn, const ZxValue *args, size_t n) {
+  /* Service handles follow the builtin range. Closures and native functions
+     have negative IDs. */
+  if (fn.type == ZX_FUNCTION && (unsigned)fn.heap->builtin < ZX_BUILTIN_COUNT) {
+    return zx_call_builtin(r, fn.heap->builtin, args, n);
+  }
   int last = zx_was_last(r);
   if (fn.type != ZX_FUNCTION) {
     if (fn.type == ZX_USERDATA && fn.heap->userdata_class->call) {
       return fn.heap->userdata_class->call(r, fn, args, n);
     }
     property_error(r, "value is not callable");
-  }
-  /* Intrinsics have a dense ID range. Service handles follow that range,
-     while closures and native functions have negative IDs. */
-  int builtin = fn.heap->builtin;
-  if ((unsigned)builtin < ZX_BUILTIN_COUNT) {
-    return builtin_call(zx_pass_last(r, last && passes_on(builtin)), builtin, args, n);
   }
 #ifndef ZX_NO_ASYNC
   /* A direct async call runs until its first await before returning. */

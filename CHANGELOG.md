@@ -1,6 +1,6 @@
 # Changelog
 ## [Unreleased]
-- The POSIX runner reads small images without mapping them. Single-threaded glibc programs spend less time reading standard input.
+- The POSIX runner reads small images without mapping them. The runtime leaves unused stack space untouched and speeds up loops that read input or call small functions.
 - Functions that call native code of a module, or that pass function pointers and ZX values to each other, run as machine code. Native code is found faster by its name, and a program starts with a larger value stack.
 - Apps compiled ahead of time no longer plan a loop batch again in every call of a small function. Compiled functions run without decoding their ZX bodies, unless a loop batch, a debugger or an error needs them. A debugger reads the locals of such a function.
 - C programs can return negative exit codes even when ZX stores the result as an unsigned 32-bit value.

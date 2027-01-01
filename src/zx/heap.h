@@ -232,6 +232,8 @@ void zx_natives_dispose(ZxRuntime *);
 int zx_native_name(const uint16_t *text, size_t length);
 void zx_raise_message(const char *message);
 void zx_raise_runtime(ZxRuntime *);
+/* The caller has validated the builtin ID and materialized its function. */
+ZxValue zx_call_builtin(ZxRuntime *, unsigned, const ZxValue *, size_t);
 
 /* In ZxTexts.methods, from this bit on one for each kind of numeric array: its length
    comes from the runner's own getter. */
