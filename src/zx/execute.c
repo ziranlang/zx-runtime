@@ -2829,12 +2829,13 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       const uint32_t *from = s->code->args + 2;
       ZxValue values[8];
       zx_step_arguments(values, regs, from, 0, s->c);
-      /* Preserve first-use allocation and validation. Subsequent calls already
-         know the builtin ID and need no dynamic function dispatch. */
-      if (s->b >= ZX_BUILTIN_COUNT || r->builtins[s->b].type != ZX_FUNCTION) {
-        (zx_builtin)(r, s->b);
+      /* Preserve first-use allocation and validation. A host can have put its own
+         function in the place of a builtin, so only the value tells what to call. */
+      ZxValue builtin = s->b < ZX_BUILTIN_COUNT ? r->builtins[s->b] : zx_void();
+      if (builtin.type != ZX_FUNCTION) {
+        builtin = (zx_builtin)(r, s->b);
       }
-      regs[s->a] = zx_call_builtin(LAST(), s->b, values, s->c);
+      regs[s->a] = zx_call_values(LAST(), builtin, values, s->c);
       NEXT()
     }
     ZX_STEP_CASE(STEP_TYPE)
