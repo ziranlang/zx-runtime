@@ -354,19 +354,51 @@ static int is_constructor(ZxRuntime *, ZxValue);
 
 /* RECEIVER_FUNCTION: a function that cannot be constructed and passes its
  * call's receiver to callback(context, [receiver, ...arguments]). Its name and
- * length become properties once something looks at them. */
+ * length become properties once something looks at them.
+ *
+ * Without a length it is a method that all objects of a class share, and runs
+ * callback([receiver, ...context], arguments), or callback(receiver, arguments) when
+ * it has no context. */
+static int shared_function(ZxValue fn) {
+  return fn.heap->items[3].type == ZX_VOID;
+}
+
+/* What the callback of the shared method FN gets first for RECEIVER. */
+static ZxValue shared_binding(ZxRuntime *, ZxValue fn, const ZxValue *receiver);
+
+/* A new list of FIRST and the N items after it. */
+static ZxValue list_after(ZxRuntime *r, const ZxValue *first, const ZxValue *items,
+                          size_t n) {
+  ZxValue list = heap(r, ZX_ARRAY, n + 1);
+  list.heap->items[0] = *first;
+  for (size_t i = 0; i < n; i++) {
+    list.heap->items[i + 1] = items[i];
+  }
+  return list;
+}
+
+static ZxValue shared_binding(ZxRuntime *r, ZxValue fn, const ZxValue *receiver) {
+  ZxValue context = fn.heap->items[1];
+  return context.type == ZX_VOID
+             ? *receiver
+             : list_after(r, receiver, context.heap->items, context.heap->length);
+}
+
 static ZxValue receiver_invoke(ZxRuntime *r, ZxValue fn, ZxValue receiver,
                                const ZxValue *args, size_t n) {
-  ZxValue live[] = {fn, receiver, zx_void()};
-  ZxRoots roots = {r->roots, live, 3};
+  int last = zx_was_last(r);
+  ZxValue live[] = {fn, receiver, zx_void(), zx_void()};
+  ZxRoots roots = {r->roots, live, 4};
   r->roots = &roots;
-  live[2] = heap(r, ZX_ARRAY, n + 1);
-  live[2].heap->items[0] = live[1];
-  for (size_t i = 0; i < n; i++) {
-    live[2].heap->items[i + 1] = args[i];
+  const ZxValue *saved = fn.heap->items;
+  if (shared_function(fn)) {
+    live[3] = zx_array(r, args, n);
+    live[2] = shared_binding(r, fn, &live[1]);
+  } else {
+    live[3] = list_after(r, &live[1], args, n);
+    live[2] = saved[1];
   }
-  ZxValue call[] = {live[0].heap->items[1], live[2]};
-  ZxValue result = zx_call(r, live[0].heap->items[0], call, 2);
+  ZxValue result = zx_call(zx_pass_last(r, last), saved[0], live + 2, 2);
   r->roots = roots.parent;
   return result;
 }
@@ -375,10 +407,42 @@ static ZxValue receiver_call(ZxRuntime *r, ZxValue fn, const ZxValue *args, size
   return receiver_invoke(r, fn, zx_void(), args, n);
 }
 
+static ZxValue own_method_call(ZxRuntime *r, ZxValue fn, const ZxValue *args,
+                               size_t n) {
+  int last = zx_was_last(r);
+  ZxValue live[] = {fn.heap->items[1], zx_void()};
+  ZxRoots roots = {r->roots, live, 2};
+  r->roots = &roots;
+  live[1] = zx_array(r, args, n);
+  ZxValue result = zx_call(zx_pass_last(r, last), fn.heap->items[0], live, 2);
+  r->roots = roots.parent;
+  return result;
+}
+
+/* What a program gets when it reads the function FN of a parent from OBJECT. A shared
+ * method then belongs to the object, so that it can be called without a receiver, as
+ * Lua and callbacks do. */
+static ZxValue own_method(ZxRuntime *r, ZxValue fn, ZxValue object) {
+  if (!native_function_is(r, fn, receiver_call) || !shared_function(fn)) {
+    return fn;
+  }
+  const ZxValue *saved = fn.heap->items;
+  ZxValue captures[] = {saved[0], zx_void(), saved[2], zx_number(0)};
+  ZxValue live[] = {fn, object, zx_void()};
+  ZxRoots roots = {r->roots, live, 3};
+  r->roots = &roots;
+  live[2] = captures[1] = shared_binding(r, fn, &live[1]);
+  ZxValue result = zx_native_closure(r, own_method_call, captures, 4);
+  r->roots = roots.parent;
+  return result;
+}
+
 static ZxValue receiver_function(ZxRuntime *r, const ZxValue *args, size_t n) {
+  int shared = n == 4 && args[3].type == ZX_VOID &&
+               (args[1].type == ZX_ARRAY || args[1].type == ZX_VOID);
   if (n != 4 || args[0].type != ZX_FUNCTION || args[2].type != ZX_STRING ||
-      args[3].type != ZX_NUMBER || !(args[3].number >= 0) ||
-      trunc(args[3].number) != args[3].number) {
+      (!shared && (args[3].type != ZX_NUMBER || !(args[3].number >= 0) ||
+                   trunc(args[3].number) != args[3].number))) {
     zx_error("a receiver function requires a function, a context, a name and a length");
   }
   return zx_native_closure(r, receiver_call, args, 4);
@@ -397,7 +461,7 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   if (new_target.type != ZX_VOID && fn.heap->builtin >= ZX_BUILTIN_MAP &&
       fn.heap->builtin <= ZX_BUILTIN_FINALIZATION_REGISTRY) {
     ZX_ONLY_BUILTINS(ZX_BUILTIN_MAP, ZX_BUILTIN_FINALIZATION_REGISTRY);
-    return collection_create(r, fn.heap->builtin, parent_record(receiver), args, n);
+    return collection_create(r, fn.heap->builtin, parent_record(r, receiver), args, n);
   }
   if (native_function_is(r, fn, shadow_constructor) && new_target.type != ZX_VOID) {
     return shadow_construct(r, receiver);
@@ -459,7 +523,8 @@ static ZxValue invoke_with_context(ZxRuntime *r, ZxValue fn, ZxValue receiver,
   }
   if (positional_receiver && fn.type == ZX_FUNCTION &&
       fn.heap->builtin == ZX_HEAP_NATIVE &&
-      !native_function_is(r, fn, call_bound_function)) {
+      !native_function_is(r, fn, call_bound_function) &&
+      !native_function_is(r, fn, own_method_call)) {
     /* Provider callbacks receive self in the first positional slot. Resolve
      * wrappers and separate-receiver methods above before selecting this ABI. */
     ZxScratch scratch;
@@ -554,8 +619,11 @@ static ZxValue function_member(ZxRuntime *r, ZxValue fn, ZxValue key) {
     if (fn.heap->data) {
       return zx_void();
     }
-    if (native_function_is(r, fn, receiver_call)) {
-      return fn.heap->items[named(key, "name") ? 2 : 3];
+    if (native_function_is(r, fn, receiver_call) ||
+        native_function_is(r, fn, own_method_call)) {
+      return named(key, "name")    ? fn.heap->items[2]
+             : shared_function(fn) ? zx_number(0)
+                                   : fn.heap->items[3];
     }
     if (native_function_is(r, fn, species_getter)) {
       return named(key, "name") ? zx_utf8(r, "get [Symbol.species]") : zx_number(0);

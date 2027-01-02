@@ -1494,6 +1494,9 @@ typedef struct {
   ZxHeap *iterator_state;
   short iterator_kind;
   short shared; /* The parent of a kind that the image names; see parents.h. */
+  short kind,
+      children;    /* The kind of a parent that the program chose; see parents.h. */
+  ZxHeap *numbers; /* Which numbers fields of its objects hold, or NULL. */
   int fixed;
   size_t slots[];
 } ObjectIndex;
@@ -1920,7 +1923,7 @@ static int key_is_free(ZxRuntime *r, ZxValue record, ZxValue key) {
     if (!info || !info->shared || own_field(r, parent, key)) {
       return 0;
     }
-    parent = info->prototype;
+    parent = record_parent(r, parent, key);
   }
   if (parent.type != ZX_NULL && parent.type != ZX_VOID) {
     return 0;
@@ -2026,6 +2029,9 @@ void zx_set(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue value) {
       property_error(r, "property assignment requires an object");
     }
     ObjectIndex *info = v.heap->data;
+    if (v.heap->builtin >= ZX_NUMBER_KINDS) {
+      value = held_value(r, v, key, value);
+    }
     if (!named(key, "__proto__")) {
       if (!info && r->prototypes.type == ZX_VOID && !r->program.parent_count) {
         put_field(r, v, key, value);
@@ -2405,9 +2411,9 @@ static ZX_RARE int kind_of(ZxRuntime *r, ZxValue value) {
 static ZxValue own_parent(ZxRuntime *r, ZxValue value) {
   if (value.type == ZX_OBJECT) {
     return value.heap->builtin == ZX_NULL_PROTOTYPE &&
-                   parent_record(value).type == ZX_VOID
+                   parent_record(r, value).type == ZX_VOID
                ? zx_null()
-               : parent_record(value);
+               : parent_record(r, value);
   }
   if (value.type == ZX_USERDATA && value.heap->items[1].type != ZX_VOID) {
     return value.heap->items[1];
@@ -4708,7 +4714,7 @@ static int shared_method(ZxRuntime *r, ZxValue parent, ZxValue name) {
     if (object_key(r, parent.heap, name, NULL) < parent.heap->length) {
       return !(property_state(r, parent, name).flags & PROP_ACCESSOR);
     }
-    parent = info->prototype;
+    parent = parent_record(r, parent);
   }
   return 0;
 }
@@ -4718,7 +4724,7 @@ ZxValue zx_kind_method(ZxRuntime *r, ZxValue record, ZxValue name) {
   /* A record with data can have a parent of its own. */
   if (!kind || record.heap->data || name.type != ZX_STRING ||
       object_key(r, record.heap, name, NULL) < record.heap->length) {
-    return zx_get(r, record, name);
+    return read_member(r, record, property_key(r, name), record, 1);
   }
   size_t slots = sizeof r->kind_methods / sizeof *r->kind_methods;
   size_t at = ((size_t)kind ^ (uintptr_t)name.heap >> 5) % slots;
@@ -4727,7 +4733,7 @@ ZxValue zx_kind_method(ZxRuntime *r, ZxValue record, ZxValue name) {
       known->changes == r->parent_changes && known->parents == r->prototypes.heap) {
     return known->method;
   }
-  ZxValue method = zx_get(r, record, name);
+  ZxValue method = read_member(r, record, name, record, 1);
   if (r->prototypes.type == ZX_ARRAY && shared_method(r, *parent_slot(r, kind), name)) {
     *known = (struct ZxKindMethod){r->prototypes.heap, name.heap, r->parent_changes,
                                    method, kind};
@@ -5151,6 +5157,7 @@ static void collect(ZxRuntime *r, size_t places) {
   mark(r->retained);
   mark(r->styles);
   mark(r->prototypes);
+  mark(r->chosen_parents);
   memset(r->kind_methods, 0, sizeof r->kind_methods);
   memset(r->free_keys, 0, sizeof r->free_keys);
   memset(r->free_layouts, 0, sizeof r->free_layouts);
@@ -5311,7 +5318,8 @@ static void drop_pages(ZxHeapPage *page) {
   }
 }
 
-void zx_dispose(ZxRuntime *r) {
+/* Ends what runs outside the values of the program. */
+static void close_hosts(ZxRuntime *r) {
 #ifndef ZX_NO_ASYNC
   zx_async_dispose(r);
 #endif
@@ -5329,6 +5337,10 @@ void zx_dispose(ZxRuntime *r) {
   if (r->close_locale) {
     r->close_locale(r);
   }
+}
+
+void zx_dispose(ZxRuntime *r) {
+  close_hosts(r);
   zx_clear_trace_sites(r);
   for (uint32_t i = 0; i < r->program.function_count; i++) {
     zx_dispose_function(&r->program.functions[i]);
@@ -5381,6 +5393,46 @@ void zx_dispose(ZxRuntime *r) {
   zx_stack_dispose(r->stack_base);
   zx_steps_dispose(r);
   memset(r, 0, sizeof *r);
+}
+
+#if defined(__SANITIZE_ADDRESS__) || defined(__has_feature)
+#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
+#define ZX_CHECKS_LEAKS
+#endif
+#endif
+
+#ifndef ZX_CHECKS_LEAKS
+/* Closes the host's object that H can hold, and leaves the rest as it is. */
+static void finish_value(ZxHeap *h) {
+  if (h->type == ZX_USERDATA && h->userdata_class->finalize && h->data) {
+    h->userdata_class->finalize(h->data);
+  }
+}
+
+static void finish_pages(ZxHeapPage *page) {
+  for (; page; page = page->next_page) {
+    for (unsigned i = 0; page->owns && i < page->used; i++) {
+      finish_value(zx_page_slot(page, i));
+    }
+  }
+}
+#endif
+
+void zx_finish(ZxRuntime *r) {
+#ifdef ZX_CHECKS_LEAKS
+  zx_dispose(r);
+#else
+  close_hosts(r);
+  for (ZxHeap *h = r->heap; h; h = h->next) {
+    finish_value(h);
+  }
+  for (ZxHeap *h = r->sweep.blocks; h; h = h->next) {
+    finish_value(h);
+  }
+  zx_runs_end(r); /* The blocks that no value has taken yet get their empty heads. */
+  finish_pages(r->heap_pool ? r->heap_pool->pages : NULL);
+  finish_pages(r->sweep.pages);
+#endif
 }
 
 /* Protocol arrays carry [tag, value, mark]; 5 means a caught value. */

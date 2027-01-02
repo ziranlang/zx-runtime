@@ -115,6 +115,14 @@ typedef struct {
   uint32_t capacity, result_capacity;
 } Scratch01;
 
+/* The builtins that an image refers to, each once in the order of the first reference.
+ * SEEN has a bit for each of the first ids, which include all that exist. */
+typedef struct {
+  uint32_t *ids;
+  uint32_t count, capacity;
+  uint64_t seen[16];
+} Builtins01;
+
 /* What a resident image keeps for lazy per-function decoding: the wire
    signature table, the retained import bindings and byte blobs, and where
    the two string pools split. Owned by the program, freed at disposal. */
@@ -125,7 +133,7 @@ typedef struct ZxImageReader {
   Binding01 *imports;
   Blob01 *blobs;
   uint32_t sig_count, import_count, blob_count, text;
-  unsigned char *binding_bits; /* owned during a possibly throwing visit */
+  Builtins01 builtins;
   Scratch01 scratch;
   uint32_t scratch_busy;
 } ZxImageReader;
@@ -2181,10 +2189,27 @@ static void parents01(Reader *in, ZxProgram *p, const Signature01 *sig, uint32_t
   }
 }
 
-/* A visitor needs all builtins. Provider discovery only needs to know if
-   this function contains a host reference, then reads its decoded code. */
-static int scan_bindings01(Reader scan, ZxRuntime *r, const ZxImageBindings *bindings) {
-  int found = 0;
+static void visit_builtin01(ZxRuntime *r, const ZxImageBindings *bindings,
+                            Builtins01 *known, uint32_t id) {
+  size_t word = id / 64, words = sizeof known->seen / sizeof *known->seen;
+  uint64_t bit = UINT64_C(1) << (id % 64);
+  if (word < words && (known->seen[word] & bit)) {
+    return;
+  }
+  if (known->count == known->capacity) {
+    known->ids = grow01(known->ids, &known->capacity, sizeof *known->ids);
+  }
+  if (word < words) {
+    known->seen[word] |= bit;
+  }
+  known->ids[known->count++] = id;
+  bindings->visit(bindings->host, r, ZX_OP_BUILTIN, id);
+}
+
+/* Visits the builtins of a body that is not decoded. Without BINDINGS it only says
+ * whether the body refers to the host, so that discovery decodes it. */
+static int scan_bindings01(Reader scan, ZxRuntime *r, const ZxImageBindings *bindings,
+                           Builtins01 *known) {
   uint32_t blocks = vector01(&scan, 4);
   for (uint32_t b = 0; b < blocks; b++) {
     Zx01Block block = block01(&scan);
@@ -2199,21 +2224,20 @@ static int scan_bindings01(Reader scan, ZxRuntime *r, const ZxImageBindings *bin
         if (!bindings) {
           return 1;
         }
-        found = 1;
-        bindings->visit(bindings->host, r, ZX_OP_BUILTIN, zx01_operand(&item, 1, 0));
+        visit_builtin01(r, bindings, known, zx01_operand(&item, 1, 0));
       }
     }
     pad01(&scan);
   }
   function_end01(&scan);
-  return found;
+  return 0;
 }
 
-/* Only deferred bodies need a wire scan. An index bit says to scan the
- * original bytes again, preserving every visit and its position in order. */
+/* Visits each import and each builtin of the image once. IDS are the COUNT builtins
+ * that an earlier launch of the same image found, or NULL. */
 static void visit_bindings01(ZxRuntime *r, const ZxImageBindings *bindings,
                              const Binding01 *imports, uint32_t import_count,
-                             const unsigned char *known, unsigned char *record) {
+                             const uint32_t *ids, size_t count) {
   ZxProgram *p = &r->program;
   /* Bind declarations once, including imports that occur only on cold paths. */
   for (uint32_t i = 0; i < import_count; i++) {
@@ -2224,29 +2248,24 @@ static void visit_bindings01(ZxRuntime *r, const ZxImageBindings *bindings,
 #endif
     bindings->visit(bindings->host, r, imports[i].op, imports[i].name);
   }
-  for (uint32_t i = 0; i < p->function_count; i++) {
+  for (size_t i = 0; ids && i < count; i++) {
+    bindings->visit(bindings->host, r, ZX_OP_BUILTIN, ids[i]);
+  }
+  Builtins01 own = {0}, *known = p->reader ? &p->reader->builtins : &own;
+  for (uint32_t i = 0; !ids && i < p->function_count; i++) {
     ZxFunction *f = &p->functions[i];
-    unsigned char mask = (unsigned char)(1u << (i % 8));
     if (f->body) {
-      /* Undecoded bodies: the header walk yields the full operand count,
-         so scanning the wire finds every intrinsic without decoding. */
-      if (!known || (known[i / 8] & mask)) {
-        Reader scan = resident_body01(p->reader->image, p->reader->size, f->body);
-        if (scan_bindings01(scan, r, bindings) && record) {
-          record[i / 8] |= mask;
-        }
-      }
+      Reader scan = resident_body01(p->reader->image, p->reader->size, f->body);
+      scan_bindings01(scan, r, bindings, known);
       continue;
     }
     for (uint32_t j = 0; j < f->length; j++) {
       if (f->code[j].op == ZX_OP_BUILTIN) {
-        bindings->visit(bindings->host, r, f->code[j].op, f->code[j].args[1]);
-        if (record) { /* The next launch does not decode it here. */
-          record[i / 8] |= mask;
-        }
+        visit_builtin01(r, bindings, known, f->code[j].args[1]);
       }
     }
   }
+  free(own.ids);
 }
 
 enum { DECODE_ALL01, DECODE_INITIALIZERS01, DECODE_PROVIDERS01, DECODE_INDEXED01 };
@@ -2502,7 +2521,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
     }
     if (lazy == DECODE_INDEXED01 ||
         (lazy && !initializer &&
-         (lazy != DECODE_PROVIDERS01 || !scan_bindings01(*in, r, NULL)))) {
+         (lazy != DECODE_PROVIDERS01 || !scan_bindings01(*in, r, NULL, NULL)))) {
       /* Decode on first call: jump straight to the next length-prefixed record.
          Only indexed discovery can defer initializers. Library probes read
          their code directly during an ordinary resident launch. */
@@ -2675,7 +2694,7 @@ static void load01(ZxRuntime *r, Reader *in, ZxImageLayout *layout,
   }
   r->literals.count = text;
   if (bindings) {
-    visit_bindings01(r, bindings, imports, import_count, NULL, NULL);
+    visit_bindings01(r, bindings, imports, import_count, NULL, 0);
   }
   if (!lazy) {
     free(imports);

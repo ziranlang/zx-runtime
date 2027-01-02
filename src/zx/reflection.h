@@ -124,7 +124,7 @@ static int set_parent(ZxRuntime *r, ZxValue obj, ZxValue parent) {
   } else if (obj.type == ZX_ARRAY) {
     object_info(r, array_fields(r, obj, 1))->prototype = parent;
   } else {
-    object_info(r, obj)->prototype = parent;
+    link_parent(r, obj, parent);
   }
   return 1;
 }
@@ -299,9 +299,11 @@ static int apply_descriptor(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue s
       return typed_array_valid_index(target, numeric) && !accessor &&
              !zx_truth(read_field(r, spec, "configurable")) &&
              !zx_truth(read_field(r, spec, "writable")) &&
-             (!has_field(r, spec, "enumerable") || zx_truth(read_field(r, spec, "enumerable"))) &&
+             (!has_field(r, spec, "enumerable") ||
+              zx_truth(read_field(r, spec, "enumerable"))) &&
              (!has_field(r, spec, "value") ||
-              same_value(view_read(view, (size_t)numeric), read_field(r, spec, "value")));
+              same_value(view_read(view, (size_t)numeric),
+                         read_field(r, spec, "value")));
     }
     if (!isfinite(numeric) || numeric < 0 || signbit(numeric) ||
         trunc(numeric) != numeric || numeric >= view->length || accessor ||
@@ -515,7 +517,7 @@ int zx_copy_state(ZxRuntime *r, ZxValue source, ZxValue copy) {
   ZxValue fresh = zx_array(r, state, STATE_LENGTH);
   ObjectIndex *info = object_info(r, copy);
   info->state = fresh;
-  info->prototype = parent_record(source);
+  info->prototype = parent_record(r, source);
   return 1;
 }
 
@@ -1120,7 +1122,7 @@ static ZxValue object_operation(ZxRuntime *r, int id, const ZxValue *args, size_
       }
     }
     if (proxy_object(prototype)) {
-      object_info(r, receiver)->prototype = prototype;
+      link_parent(r, receiver, prototype);
     } else if (native_function_is(r, realm, empty_function)) {
       /* GetPrototypeFromConstructor uses the constructor's realm. */
       object_info(r, receiver)->prototype = realm.heap->items[0];

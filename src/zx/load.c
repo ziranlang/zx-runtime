@@ -204,7 +204,7 @@ void zx_image_release(ZxProgram *p) {
   if (p->reader) {
     ZxImageReader *reader = p->reader;
     free_scratch01(&reader->scratch);
-    free(reader->binding_bits);
+    free(reader->builtins.ids);
     for (uint32_t i = 0; i < reader->sig_count; i++) {
       free(reader->sig[i].parameters);
       free(reader->sig[i].signature);

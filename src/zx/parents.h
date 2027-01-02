@@ -3,6 +3,8 @@
  * the parent itself is asked for. */
 enum {
   PARENT_CLASSES = 128,
+  CHOSEN_KINDS = 0x6000, /* See link_parent. */
+  CHOSEN_LIMIT = ZX_NUMBER_KINDS - CHOSEN_KINDS,
   PARENT_TYPE_ERROR = PARENT_ERRORS + ZX_BUILTIN_TYPE_ERROR - ZX_BUILTIN_ERROR
 };
 
@@ -18,6 +20,9 @@ static ZxImageParent *image_parent(ZxRuntime *r, int kind) {
 
 /* Kinds shared by all programs have their number as their place; classes follow. */
 static ZxValue *parent_slot(ZxRuntime *r, int kind) {
+  if (kind >= CHOSEN_KINDS) {
+    return r->chosen_parents.heap->items + (kind - CHOSEN_KINDS) % CHOSEN_LIMIT;
+  }
   if (r->prototypes.type == ZX_VOID) {
     r->prototypes = heap(r, ZX_ARRAY, PARENT_COUNT + r->program.parent_count);
   }
@@ -90,6 +95,101 @@ static void parent_link(ZxRuntime *r, ZxValue object, ZxValue parent) {
   ObjectIndex *info = object_info(r, fields);
   info->prototype = parent;
   info->shared = 1;
+}
+
+/* A parent can say which numbers some fields of its objects hold: its own record
+ * "[[Numbers]]" gives one of these for the name of a field. A store then converts the
+ * value as an assignment to such a variable does in C and Java. */
+enum { HOLDS_F32, HOLDS_I32, HOLDS_I16, HOLDS_I8, HOLDS_BOOLEAN };
+
+/* The record that says it for the objects of PARENT, or NULL. */
+static ZxHeap *parent_numbers(ZxRuntime *r, ZxValue parent) {
+  for (; parent.type == ZX_OBJECT && !is_exotic(parent);
+       parent = object_prototype(r, parent)) {
+    const ZxHeap *fields = parent.heap;
+    for (size_t i = 0; i < fields->length; i++) {
+      if (named(fields->keys[i], "[[Numbers]]")) {
+        return fields->items[i].type == ZX_OBJECT ? fields->items[i].heap : NULL;
+      }
+    }
+  }
+  return NULL;
+}
+
+/* What the field KEY of OBJECT, which has one of ZX_NUMBER_KINDS, holds after a store
+ * of VALUE. */
+static ZxValue held_value(ZxRuntime *r, ZxValue object, ZxValue key, ZxValue value) {
+  const ObjectIndex *info = parent_slot(r, object.heap->builtin)->heap->data;
+  size_t at = object_key(r, info->numbers, key, NULL);
+  if (at >= info->numbers->length) {
+    return value;
+  }
+  int holds = (int)info->numbers->items[at].number;
+  if (holds == HOLDS_BOOLEAN) {
+    return zx_boolean(zx_truth(value));
+  }
+  double number = value.type == ZX_NUMBER    ? value.number
+                  : value.type == ZX_BOOLEAN ? zx_truth(value)
+                                             : 0;
+  return zx_number(holds == HOLDS_F32   ? (float)number
+                   : holds == HOLDS_I32 ? (int32_t)zx_to_uint32(number)
+                   : holds == HOLDS_I16 ? (int16_t)zx_to_uint32(number)
+                                        : (int8_t)zx_to_uint32(number));
+}
+
+/* The kind of PARENT, a parent that the program chose itself for more than one object,
+ * or 0 for the first and for a parent without one. It is kept as long as the program
+ * runs, so the kinds are limited. */
+static int chosen_kind(ZxRuntime *r, ZxValue parent) {
+  if (parent.type != ZX_OBJECT || is_exotic(parent)) {
+    return 0;
+  }
+  ObjectIndex *info = object_info(r, parent);
+  if (info->kind) {
+    return info->kind;
+  }
+  ZxHeap *numbers = parent_numbers(r, parent);
+  if (!info->children && !numbers) {
+    info->children = 1;
+    return 0;
+  }
+  if (r->chosen_parents.type == ZX_VOID) {
+    r->chosen_parents = heap(r, ZX_ARRAY, 0);
+    parent_slot(r, PARENT_RECORD);
+  }
+  ZxHeap *known = r->chosen_parents.heap;
+  if (known->length >= CHOSEN_LIMIT || r->program.parent_limit > CHOSEN_KINDS) {
+    if (numbers) {
+      zx_error("too many classes with numeric fields");
+    }
+    return 0;
+  }
+  zx_reserve_values(r, known, known->length + 1);
+  known->items[known->length] = parent;
+  info->numbers = numbers;
+  info->kind =
+      (short)((numbers ? ZX_NUMBER_KINDS : CHOSEN_KINDS) + (int)known->length++);
+  /* Found methods are kept until one of these objects changes. */
+  for (ZxValue v = parent; v.type == ZX_OBJECT && !is_exotic(v);
+       v = object_prototype(r, v)) {
+    object_info(r, v)->shared = 1;
+  }
+  return info->kind;
+}
+
+/* Gives OBJECT, which has no parent that the image names, the PARENT. The objects after
+ * the first get the number of the parent in their head instead of a table, as instances
+ * of a class that the image names have. */
+static void link_parent(ZxRuntime *r, ZxValue object, ZxValue parent) {
+  ZxHeap *heap = object.heap;
+  int own = !heap->builtin || heap->builtin >= CHOSEN_KINDS;
+  int kind = own ? chosen_kind(r, parent) : 0;
+  if (kind && (!heap->data || kind >= ZX_NUMBER_KINDS)) {
+    heap->builtin = (int16_t)kind;
+  }
+  if (heap->data || !kind) {
+    object_info(r, object)->prototype = parent;
+  }
 }
 
 /* Any search can lead here, and its caller keeps no root for the name or the value. So

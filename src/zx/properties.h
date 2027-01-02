@@ -115,6 +115,14 @@ static ZxValue raw_field(ZxRuntime *r, ZxValue obj, ZxValue key) {
    Reject descriptors, inherited values and prototype assignment. A linear
    probe avoids building an index or allocating while resolving guards. */
 ZxValue *zx_plain_field(ZxValue obj, ZxValue key) {
+  if (obj.type == ZX_OBJECT && obj.heap->builtin >= ZX_NUMBER_KINDS) {
+    return NULL;
+  }
+  return zx_read_field(obj, key);
+}
+
+/* The same for code that only reads the field. */
+ZxValue *zx_read_field(ZxValue obj, ZxValue key) {
   if (obj.type != ZX_OBJECT || key.type != ZX_STRING || named(key, "__proto__")) {
     return NULL;
   }
@@ -198,14 +206,16 @@ static void save_state(ZxRuntime *r, ZxValue obj, ZxValue key, PropertyState sta
 
 #include "parents.h"
 
-static ZxValue parent_record(ZxValue value) {
-  ObjectIndex *info = value.heap->data;
-  return info ? info->prototype : zx_void();
+static ZxValue parent_record(ZxRuntime *r, ZxValue value) {
+  const ObjectIndex *info = value.heap->data;
+  return info && info->prototype.type != ZX_VOID ? info->prototype
+         : value.heap->builtin >= CHOSEN_KINDS   ? *parent_slot(r, value.heap->builtin)
+                                                 : zx_void();
 }
 
 /* Where a search for KEY goes on after OBJ. */
 static ZxValue record_parent(ZxRuntime *r, ZxValue obj, ZxValue key) {
-  ZxValue parent = parent_record(obj);
+  ZxValue parent = parent_record(r, obj);
   if (parent.type != ZX_VOID || obj.heap->builtin == ZX_NULL_PROTOTYPE) {
     return parent;
   }
@@ -316,7 +326,12 @@ static int record_write(ZxRuntime *r, ZxValue target, ZxValue key, ZxValue value
   return 1;
 }
 
-static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue receiver) {
+static ZxValue own_method(ZxRuntime *, ZxValue, ZxValue);
+
+/* Reads KEY for RECEIVER from V or its parents. A call wants the METHOD itself and not
+ * the function that it is for RECEIVER. Code without a receiver gets the same. */
+static ZxValue read_member(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue receiver,
+                           int method) {
   for (;;) {
     size_t index = object_key(r, v.heap, key, NULL);
     if (index < v.heap->length) {
@@ -329,7 +344,11 @@ static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rece
                      : invoke_with_receiver(r, state.get, receiver, NULL, 0);
         }
       }
-      return v.heap->items[index];
+      ZxValue value = v.heap->items[index];
+      return method || value.type != ZX_FUNCTION || receiver.type == ZX_VOID ||
+                     v.heap == receiver.heap
+                 ? value
+                 : own_method(r, value, receiver);
     }
     ZxValue parent = record_parent(r, v, key);
     if (is_exotic(parent)) {
@@ -354,6 +373,10 @@ static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue rece
     }
     v = parent;
   }
+}
+
+static ZxValue read_record_as(ZxRuntime *r, ZxValue v, ZxValue key, ZxValue receiver) {
+  return read_member(r, v, key, receiver, 0);
 }
 
 static ZxValue read_record(ZxRuntime *r, ZxValue obj, ZxValue key) {
@@ -497,8 +520,8 @@ static int array_own_index(ZxRuntime *r, ZxValue array, size_t index) {
 static ZxValue explicit_parent(ZxRuntime *r, ZxValue value) {
   ZxValue fields =
       value.type == ZX_ARRAY ? array_fields(r, value, 0) : function_fields(r, value, 0);
-  if (fields.type == ZX_OBJECT && parent_record(fields).type != ZX_VOID) {
-    return parent_record(fields);
+  if (fields.type == ZX_OBJECT && parent_record(r, fields).type != ZX_VOID) {
+    return parent_record(r, fields);
   }
   if (value.type == ZX_ARRAY && value.heap->array_prototype) {
     return (ZxValue){ZX_OBJECT, .heap = value.heap->array_prototype};

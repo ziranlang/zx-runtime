@@ -34,8 +34,8 @@ static ZxValue slice_buffer(ZxRuntime *r, ZxValue value, size_t first, size_t le
   }
   r->roots = roots.parent;
   NumericBuffer *dest = as_buffer(result);
-  if (!dest || dest->immutable || dest->shareable != source->shareable || dest->detached ||
-      dest->size < length || dest == source || source->detached ||
+  if (!dest || dest->immutable || dest->shareable != source->shareable ||
+      dest->detached || dest->size < length || dest == source || source->detached ||
       (dest->shared && dest->shared == source->shared)) {
     property_error(r, "invalid ArrayBuffer slice result");
   }
@@ -1329,7 +1329,7 @@ static int plain_array_chain(ZxRuntime *r) {
   if (!no_index_properties(object)) {
     return 0;
   }
-  ZxValue parent = parent_record(object);
+  ZxValue parent = parent_record(r, object);
   return parent.type == ZX_VOID || parent.type == ZX_NULL;
 }
 

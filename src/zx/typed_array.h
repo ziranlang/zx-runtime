@@ -673,7 +673,7 @@ static int view_length_fixed(ZxRuntime *r, ZxValue value, ZxValue key) {
   ZxValue shared = known_prototype(r, PARENT_VIEW);
   if (parent.type == ZX_OBJECT && !equal(parent, shared) &&
       !own_field(r, parent, key)) {
-    parent = parent_record(parent);
+    parent = parent_record(r, parent);
   }
   if (shared.type != ZX_OBJECT || !equal(parent, shared) ||
       !own_field(r, shared, key)) {

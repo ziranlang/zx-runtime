@@ -190,6 +190,7 @@ ZX_TRACE_INLINE int zx_trace_read_byte(const ZxTraceBytes *bytes, double index,
 }
 
 ZxValue *zx_plain_field(ZxValue, ZxValue);
+ZxValue *zx_read_field(ZxValue, ZxValue);
 
 /* A full size_t count of signed 53-bit terms fits in these two limbs.
    Use unsigned arithmetic for both the carry and sign extension. */

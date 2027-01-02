@@ -29,8 +29,9 @@ int zx_image_is_library(const struct ZxRuntime *);
 void zx_code_keep(struct ZxRuntime *, const void *bytes, size_t size);
 void *zx_code_kept(struct ZxRuntime *, uint32_t least, size_t *size);
 
-/* Called for native, service and builtin references during validation. The
- * host may record requirements here and bind them after loading succeeds. */
+/* Called for each native and service import, and once for each builtin that the image
+ * refers to, during validation. The host may record requirements here and bind them
+ * after loading succeeds. */
 typedef struct {
   void *host;
   void (*visit)(void *, const struct ZxRuntime *, uint32_t opcode, uint32_t id);

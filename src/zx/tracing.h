@@ -287,6 +287,9 @@ static void trace_heap(ZxRuntime *r, Tracer *t, ZxHeap *heap) {
       mark_into(t, info->prototype);
       mark_into(t, info->boxed);
       mark_into(t, info->state);
+      if (info->numbers) {
+        mark_into(t, (ZxValue){ZX_OBJECT, .heap = info->numbers});
+      }
       if (info->iterator_state) {
         mark_into(t, (ZxValue){ZX_FUNCTION, .heap = info->iterator_state});
       }

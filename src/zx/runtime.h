@@ -240,6 +240,10 @@ typedef struct {
   size_t start, end, capacity;
 } ZxTextRoom;
 
+/* A record whose `builtin` is one of these or more has fields that hold one kind of
+   number only. Reading them is nothing special, but a store goes through zx_set. */
+enum { ZX_NUMBER_KINDS = 0x7000 };
+
 struct ZxHeap {
   ZxHeap *next;
   uint16_t type;
@@ -575,7 +579,7 @@ struct ZxRuntime {
   ZxRoots *roots;
   size_t heap_count, next_collection, allocation_bytes, next_collection_bytes;
   ZxValue root, retained, styles, builtins[ZX_BUILTIN_COUNT];
-  ZxValue prototypes, symbol_registry, well_known_symbols;
+  ZxValue prototypes, chosen_parents, symbol_registry, well_known_symbols;
   /* The methods of plain values that this image has registered. */
   ZxMethodEntry *methods;
   /* The names under which images registered the operations that add to a table, by
@@ -1119,6 +1123,9 @@ void zx_clear_trace_sites(ZxRuntime *);
 int zx_native_trace(ZxRuntime *, ZxFrame *, unsigned, unsigned, const uint8_t *,
                     ZxValue *const *);
 void zx_dispose(ZxRuntime *);
+/* The same for a process that ends right after it: closes everything, and leaves the
+ * memory to the system. */
+void zx_finish(ZxRuntime *);
 ZxValue zx_interpret(ZxRuntime *, ZxValue, const ZxValue *, size_t);
 
 _Noreturn void zx_throw(ZxRuntime *, ZxValue error);
