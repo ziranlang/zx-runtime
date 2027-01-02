@@ -24,6 +24,7 @@ enum {
   FIB,
   LOOP,
   FAIL,
+  FINAL_THROW,
   OUTER,
   KEEP,
   REASSIGN,
@@ -627,6 +628,13 @@ static ZxInstruction binary_alias[] = {
     I(ZX_OP_ARITH, 0, 6, 0, 1), I(ZX_OP_ARRAY, 2, 0, 1), I(ZX_OP_RETURN, 2),
 };
 
+static unsigned returned_throws;
+
+static void return_from_throw(ZxRuntime *r, ZxValue value) {
+  assert(r->frame->line == 31 && value.type == ZX_BOOLEAN && value.number == 1);
+  returned_throws++;
+}
+
 static ZxValue call(ZxRuntime *r, uint32_t id, ZxValue a, ZxValue b, size_t n) {
   ZxValue args[] = {a, b};
   return zx_call_values(r, zx_direct_closure(r, id), args, n);
@@ -691,6 +699,7 @@ int main(void) {
       [FIB] = FUNCTION(fib, 1, number),
       [LOOP] = FUNCTION(loop, 1, number),
       [FAIL] = FUNCTION(fail, 1, any),
+      [FINAL_THROW] = FUNCTION(fail, 1, any),
       [OUTER] = FUNCTION(outer, 2, any),
       [KEEP] = FUNCTION(keep, 1, number),
       [REASSIGN] = FUNCTION(reassign, 1, any),
@@ -727,6 +736,8 @@ int main(void) {
       [CONSTANT_CALL] = FUNCTION(constant_call, 2, any),
       [CONSTANT_FRAME] = FUNCTION(constant_frame, 2, any),
   };
+  /* Same body, with the unreachable return after THROW removed. */
+  functions[FINAL_THROW].length--;
   ZxRuntime r = {0};
   ZxValue name = zx_string(&r, u"main", 4);
   ZxValue globals[2] = {0};
@@ -1064,6 +1075,22 @@ int main(void) {
     assert(result.type == ZX_BOOLEAN && result.number == 1);
   }
   assert(r.steps->sites[OUTER].steps && r.steps->sites[FAIL].steps);
+
+  /* A terminal throw must still earn a plan and unwind from it. A frontend
+     hook that returns may continue only when another instruction exists. */
+  for (unsigned i = 0; i < 48; ++i) {
+    assert(call(&r, FINAL_THROW, zx_number(0), none, 1).number == 0);
+    assert(caught(&r, FINAL_THROW, text, none, 1, &result));
+    assert(result.type == ZX_BOOLEAN && result.number == 1);
+  }
+  assert(r.steps->sites[FINAL_THROW].steps);
+  static const ZxFrontend hooks = {.throw_value = return_from_throw};
+  r.frontend = &hooks;
+  assert(call(&r, FAIL, text, none, 1).type == ZX_BOOLEAN);
+  assert(caught(&r, FINAL_THROW, text, none, 1, &result));
+  failed_at(&r, result, "main:31: function has no return");
+  assert(returned_throws == 2);
+  r.frontend = NULL;
 
   /* A closure call still checks argument types and counts. */
   ZxValue typed = zx_direct_closure(&r, FIB);

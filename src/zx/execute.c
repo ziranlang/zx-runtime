@@ -1508,7 +1508,12 @@ static __attribute__((noinline)) ZxSteps *zx_steps_build(ZxRuntime *r, uint32_t 
   }
   /* The ordinary loop reports a body that runs off its end. */
   uint32_t end = plan->count ? plan->steps[plan->count - 1].op : STEP_ANY;
-  valid = valid && (end == STEP_RETURN || end == STEP_JUMP || end == STEP_REPEAT);
+  /* A shared trap block can follow all normal returns. Keep THROW on
+     the ordinary instruction path, including the frontend hook. */
+  int throws = end == STEP_ANY && plan->count &&
+               plan->steps[plan->count - 1].code->op == ZX_OP_THROW;
+  valid = valid && (end == STEP_RETURN || end == STEP_JUMP || end == STEP_REPEAT ||
+                    throws);
   /* Resolve forward jumps from the end so even a chain takes one pass.
      Keep jumps with source events and all loop entry and repeat steps. */
   for (uint32_t i = plan->count; valid && i-- > 0;) {
@@ -3406,6 +3411,10 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     SEEN()
     zx_heap_safepoint(r);
     zx_step_any(LAST(), frame, s->code, plan->code, args, argc);
+    /* A frontend throw hook can return. Match ordinary fallthrough. */
+    if (s == plan->steps + plan->count - 1) {
+      zx_error("function has no return");
+    }
     NEXT()
 
 #ifndef ZX_RELATIVE_DISPATCH
