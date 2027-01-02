@@ -7,7 +7,7 @@
 - The realm of a proxy that constructs is the realm of its target, and a revoked one throws.
 - Built-in constructors own their `prototype`, which cannot be deleted. `new AggregateError` reads the message before the errors. The Base64 and hexadecimal methods check the buffer again after they have read their options.
 - `import()` checks all attribute values before rejecting unsupported keys and shares the entry module namespace with static imports. Iterators read `next` once. Oversized text throws a RangeError.
-- Delegating objects can have the hidden state and class name that ordinary objects can have. `Function` converts its arguments to text before it refuses unknown source.
+- `instanceof` with a class of the program walks the parents of the value in the runtime, without a call of `isPrototypeOf`. Delegating objects can have the hidden state and class name that ordinary objects can have. `Function` converts its arguments to text before it refuses unknown source.
 - `toString` with another base gives the same digits on every processor, and the runtime can be compiled by `ziran cc`: it uses no `long double`, no arrays of variable length and no assembler there.
 - Optimized x86-64 Clang builds clear registers faster and inline call frame setup in AOT code with fewer stack accesses. Resident images reuse up to 128 KiB of decoding buffers, share parameter types and copy byte data in blocks. Loading a function with Lua debug tables and shared registers no longer leaks a copy of the tables.
 - ZX aligns heap blocks and stack frames to 16 bytes. On 32-bit Linux and Android, growing C memory leaves unused pages empty. Linux and Android also return freed blocks from 16 MiB and clear reused blocks from 1 MiB in pages.
