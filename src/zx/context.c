@@ -349,7 +349,9 @@ void zx_context_create(ZxContext *context, size_t size, size_t guard,
                        void (*entry)(void)) {
 #ifdef __EMSCRIPTEN__
   (void)guard;
-  void *stack = malloc(size);
+  /* Compiled code forms addresses in a frame with OR, which needs this alignment;
+     malloc promises only 8 bytes. */
+  void *stack = aligned_alloc(16, size);
   if (!stack) {
     zx_error("cannot allocate a coroutine stack");
   }
