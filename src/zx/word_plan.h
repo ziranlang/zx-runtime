@@ -1211,7 +1211,22 @@ static void word_instruction(WordWriter *w, const WordInstruction *in) {
         word_any(w, in);
       }
     } else if (a[1] >= ZX01_SDIV && a[1] <= ZX01_UREM) {
-      word_pair(w, in, WORD_SDIV + (a[1] - ZX01_SDIV), x, y, 0, 0);
+      uint64_t divisor;
+      if ((a[1] == ZX01_UDIV || a[1] == ZX01_UREM) && word_constant(w, y, &divisor) &&
+          divisor && divisor <= UINT32_MAX && !(divisor & (divisor - 1))) {
+        if (a[1] == ZX01_UREM) {
+          word_single(w, in, WORD_I32_BAND_K, x, (uint32_t)divisor - 1);
+        } else {
+          unsigned shift = 0;
+          while (divisor > 1) {
+            divisor >>= 1;
+            shift++;
+          }
+          word_single(w, in, WORD_I32_LSHR_K, x, shift);
+        }
+      } else {
+        word_pair(w, in, WORD_SDIV + (a[1] - ZX01_SDIV), x, y, 0, 0);
+      }
     } else if (a[1] == ZX01_ASHR || word_binary_op(a[1]) >= 0) {
       word_i32(w, in, a[1], x, y);
     } else {

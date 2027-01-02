@@ -103,9 +103,16 @@ static inline int zx_memory_grow(ZxMemory *m, uint64_t needed) {
   if (size > ZX_MEMORY_LIMIT) {
     size = ZX_MEMORY_LIMIT;
   }
-  unsigned char *grains = realloc(m->ref_grains, (size_t)(size / ZX_MEMORY_GRAIN));
+  /* A large reservation with no live references needs an empty bitmap.
+     Let the host provide zero pages as they are touched. */
+  size_t count = (size_t)(size / ZX_MEMORY_GRAIN);
+  int empty = !m->ref_count && m->size <= size / 4;
+  unsigned char *grains = empty ? calloc(count, 1) : realloc(m->ref_grains, count);
   if (!grains) {
     return 0;
+  }
+  if (empty) {
+    free(m->ref_grains);
   }
   m->ref_grains = grains;
 #ifdef ZX_MEMORY_GUARDED
@@ -132,8 +139,9 @@ static inline int zx_memory_grow(ZxMemory *m, uint64_t needed) {
     zx_memory_clear_range(m, m->size, (uint32_t)(size - m->size));
   }
 #endif
-  memset(grains + m->size / ZX_MEMORY_GRAIN, 0,
-         (size_t)((size - m->size) / ZX_MEMORY_GRAIN));
+  if (!empty) {
+    memset(grains + m->size / ZX_MEMORY_GRAIN, 0, count - m->size / ZX_MEMORY_GRAIN);
+  }
   m->size = (uint32_t)size;
   if (!m->top) {
     m->top = ZX_MEMORY_RESERVED;
@@ -142,11 +150,18 @@ static inline int zx_memory_grow(ZxMemory *m, uint64_t needed) {
 }
 
 static inline uint32_t zx_memory_class(uint32_t bytes) {
+#if defined(__GNUC__) && !defined(__ZIRAN__)
+  if (bytes <= 16) {
+    return 4;
+  }
+  return bytes > (UINT32_C(1) << 31) ? 31 : 32u - (unsigned)__builtin_clz(bytes - 1);
+#else
   uint32_t c = 4;
   while (c < 31 && (UINT32_C(1) << c) < bytes) {
     c++;
   }
   return c;
+#endif
 }
 
 static inline uint32_t zx_memory_word(const ZxMemory *m, uint32_t address) {
