@@ -2795,6 +2795,8 @@ static ZxValue fiber_builtin(ZxRuntime *r, int id, const ZxValue *args, size_t n
     return zx_fiber_value_resume(r, first, n > 1 ? args[1] : zx_void());
   case ZX_BUILTIN_FIBER_YIELD:
     return zx_fiber_value_yield(r, first);
+  case ZX_BUILTIN_FIBER_STACK:
+    return zx_fiber_value_stack(r, first, n == 2 ? args[1] : zx_void());
   case ZX_BUILTIN_FIBER_STATE:
     return zx_number(zx_fiber_value_state(first));
   case ZX_BUILTIN_FIBER_CURRENT:
@@ -3340,6 +3342,9 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
     case ZX_BUILTIN_GC_AUTOMATIC:
       ZX_ONLY_BUILTINS(ZX_BUILTIN_GC_COLLECT, ZX_BUILTIN_GC_AUTOMATIC);
       return collector_builtin(r, id, args, n);
+    case ZX_BUILTIN_FIBER_STACK:
+      ZX_ONLY_BUILTIN(ZX_BUILTIN_FIBER_STACK);
+      return fiber_builtin(r, id, args, n);
     case ZX_BUILTIN_FIBER_NEW:
     case ZX_BUILTIN_FIBER_RESUME:
     case ZX_BUILTIN_FIBER_YIELD:

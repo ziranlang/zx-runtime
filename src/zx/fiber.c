@@ -149,8 +149,10 @@ void zx_call_on_thread_stack(void (*function)(void *), void *argument) {
 void zx_fiber_resume(ZxRuntime *r, ZxFiber *fiber, void (*entry)(void)) {
   if (!fiber->context.saved) {
     zx_context_create(&fiber->context, ZX_FIBER_STACK_BYTES, STACK_GUARD, entry);
-    fiber->memory = &r->memory;
-    fiber->memory_bytes = ZX_MEMORY_FIBER_STACK;
+    if (!fiber->memory) {
+      fiber->memory = &r->memory;
+      fiber->memory_bytes = ZX_MEMORY_FIBER_STACK;
+    }
     fiber->next = r->fibers;
     fiber->link = &r->fibers;
     if (fiber->next) {
@@ -280,7 +282,7 @@ static void value_fiber_release(ValueFiber *f) {
     f->runtime->numbered_free = f->number;
     f->number = 0;
   }
-  if (f->started) {
+  if (f->started || f->fiber.memory_limit) {
     zx_fiber_dispose(&f->fiber);
     f->started = 0;
   }
@@ -309,6 +311,40 @@ static ValueFiber *value_fiber_of(ZxValue value) {
     zx_error("a fiber is required");
   }
   return value.heap->data;
+}
+
+/* Only linear offsets are visible to the image. A newly created fiber can
+   reserve its shadow stack before any code runs on it. */
+ZxValue zx_fiber_value_stack(ZxRuntime *r, ZxValue fiber, ZxValue bytes) {
+  if (bytes.type != ZX_NUMBER || !(bytes.number >= 0 && bytes.number <= UINT32_MAX) ||
+      (uint32_t)bytes.number != bytes.number) {
+    zx_error("invalid stack size");
+  }
+  uint32_t limit, size;
+  if (fiber.type == ZX_VOID && !bytes.number) {
+    zx_memory_stack_start(&r->memory);
+    limit = r->memory.stack_limit;
+    size = r->memory.stack_bytes ? r->memory.stack_bytes : ZX_MEMORY_STACK;
+  } else {
+    ValueFiber *f = value_fiber_of(fiber);
+    ZxFiber *stack = &f->fiber;
+    if (f->state != FIBER_SUSPENDED || f->started || stack->memory || !bytes.number) {
+      zx_error("stack reservation requires a new fiber and a positive size");
+    }
+    uint64_t total = (((uint64_t)bytes.number + 15) & ~UINT64_C(15)) + ZX_MEMORY_RED;
+    uint32_t block = total <= UINT32_MAX ? zx_memory_alloc(&r->memory, total) : 0;
+    if (!block) {
+      ZxValue empty[] = {zx_number(0), zx_number(0), zx_number(0)};
+      return zx_array(r, empty, 3);
+    }
+    stack->memory = &r->memory;
+    stack->memory_bytes = size = (uint32_t)total;
+    stack->memory_limit = limit = block + ZX_MEMORY_RED;
+    stack->memory_stack = block + size;
+  }
+  ZxValue bounds[] = {zx_number(limit), zx_number(size - ZX_MEMORY_RED),
+                      zx_number(ZX_MEMORY_RED)};
+  return zx_array(r, bounds, 3);
 }
 
 ZxValue zx_fiber_value_new(ZxRuntime *r, ZxValue function) {

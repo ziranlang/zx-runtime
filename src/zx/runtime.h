@@ -42,7 +42,7 @@ static inline unsigned zx_builtin_arity(unsigned id) {
     if (id == ZX_BUILTIN_FIBER_RESUME || id == ZX_BUILTIN_HANDLE_CALL ||
         id == ZX_BUILTIN_JOB_ENQUEUE || id == ZX_BUILTIN_DIGITS ||
         id == ZX_BUILTIN_PATTERN_COMPILE || id == ZX_BUILTIN_LOCALE ||
-        id == ZX_BUILTIN_INSTANCE) {
+        id == ZX_BUILTIN_INSTANCE || id == ZX_BUILTIN_FIBER_STACK) {
       return 2;
     }
     if (id == ZX_BUILTIN_AWAITABLE_SETTLE) {
@@ -1092,6 +1092,7 @@ ZxValue zx_fiber_value_resume(ZxRuntime *, ZxValue fiber, ZxValue value);
 ZxValue zx_fiber_value_yield(ZxRuntime *, ZxValue value);
 double zx_fiber_value_state(ZxValue fiber);
 ZxValue zx_fiber_value_current(void);
+ZxValue zx_fiber_value_stack(ZxRuntime *, ZxValue fiber, ZxValue bytes);
 /* The frames of FIBER, or NULL for one not started or finished. */
 ZxFrame *zx_fiber_value_frames(ZxRuntime *, ZxValue fiber);
 /* Marks the running fibers, which hold their resumers' executions. */
