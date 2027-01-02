@@ -28,7 +28,8 @@ int main(int argc, char **argv) {
     } else {
       zx_load_image(&r, bytes, (size_t)size, NULL, &bindings);
     }
-    assert(bindings_seen == 32);
+    /* All 32 dynamic functions request the same builtin. */
+    assert(bindings_seen == 1);
     assert(r.program.function_count == 65);
     static const uint16_t units[][4] = {
         {109},    {0},      {0, 65, 127},           {128, 255, 256, 65535},
