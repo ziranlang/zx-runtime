@@ -2974,26 +2974,6 @@ static ZxValue protected_pair(ZxRuntime *r, ZxValue fn, const ZxValue *args, siz
   return zx_rest_end(r, &rest, ok, value);
 }
 
-static int has_parents(ZxValue v) {
-  return v.type == ZX_OBJECT || v.type == ZX_ARRAY || v.type == ZX_FUNCTION ||
-         v.type == ZX_USERDATA || v.type == ZX_PROMISE;
-}
-
-/* Whether PROTOTYPE is a parent of VALUE, or the parent of one. */
-static int has_parent(ZxRuntime *r, ZxValue value, ZxValue prototype) {
-  ZxValue live[] = {value, prototype};
-  ZxRoots roots = {r->roots, live, 2};
-  r->roots = &roots;
-  int found = 0;
-  while (!found && has_parents(live[0])) {
-    live[0] = is_exotic(live[0]) ? exotic_operation(r, ZX_OPERATION_PARENT, live, 1)
-                                 : object_prototype(r, live[0]);
-    found = has_parents(live[0]) && live[0].heap == prototype.heap;
-  }
-  r->roots = roots.parent;
-  return found;
-}
-
 static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n) {
   if (id == ZX_BUILTIN_C_STREAM) {
     ZX_ONLY_BUILTIN(ZX_BUILTIN_C_STREAM);
@@ -3549,7 +3529,7 @@ static ZxValue builtin_call(ZxRuntime *r, int id, const ZxValue *args, size_t n)
   }
   if (id == ZX_BUILTIN_PROTOTYPE && n == 3 && named(args[0], "Instance")) {
     ZX_ONLY_BUILTIN(ZX_BUILTIN_PROTOTYPE);
-    return zx_boolean(has_parent(r, args[1], args[2]));
+    return zx_boolean(has_parent(r, args[1], args[2], 0));
   }
   if (id == ZX_BUILTIN_PROTOTYPE && n == 2 && named(args[0], "ClassPrototype")) {
     ZX_ONLY_BUILTIN(ZX_BUILTIN_PROTOTYPE);

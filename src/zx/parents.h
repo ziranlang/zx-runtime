@@ -102,16 +102,30 @@ static void parent_link(ZxRuntime *r, ZxValue object, ZxValue parent) {
  * value as an assignment to such a variable does in C and Java. */
 enum { HOLDS_F32, HOLDS_I32, HOLDS_I16, HOLDS_I8, HOLDS_BOOLEAN };
 
+static int kind_of(ZxRuntime *, ZxValue);
+static ZxValue parent_record(ZxRuntime *, ZxValue);
+static ZxValue parent_search(ZxRuntime *, int, ZxValue);
+
 /* The record that says it for the objects of PARENT, or NULL. */
 static ZxHeap *parent_numbers(ZxRuntime *r, ZxValue parent) {
-  for (; parent.type == ZX_OBJECT && !is_exotic(parent);
-       parent = object_prototype(r, parent)) {
+  while (parent.type == ZX_OBJECT && !is_exotic(parent)) {
     const ZxHeap *fields = parent.heap;
     for (size_t i = 0; i < fields->length; i++) {
       if (named(fields->keys[i], "[[Numbers]]")) {
         return fields->items[i].type == ZX_OBJECT ? fields->items[i].heap : NULL;
       }
     }
+    /* Search a lazy image parent only if it can supply this field. Inspecting
+     * class metadata must not run unrelated initializers. */
+    ZxValue next = own_parent(r, parent);
+    if (next.type == ZX_VOID) {
+      int kind = kind_of(r, parent);
+      if (!image_parent(r, kind)) {
+        break;
+      }
+      next = parent_search(r, kind, zx_utf8(r, "[[Numbers]]"));
+    }
+    parent = next;
   }
   return NULL;
 }
@@ -169,9 +183,9 @@ static int chosen_kind(ZxRuntime *r, ZxValue parent) {
   info->numbers = numbers;
   info->kind =
       (short)((numbers ? ZX_NUMBER_KINDS : CHOSEN_KINDS) + (int)known->length++);
-  /* Found methods are kept until one of these objects changes. */
+  /* Mark exactly the stored links that shared_method can cache. */
   for (ZxValue v = parent; v.type == ZX_OBJECT && !is_exotic(v);
-       v = object_prototype(r, v)) {
+       v = parent_record(r, v)) {
     object_info(r, v)->shared = 1;
   }
   return info->kind;
@@ -288,8 +302,6 @@ static const char *bare_error(ZxRuntime *r, ZxValue error) {
 static int instance_kind(ZxValue record) {
   return record.heap->builtin >= PARENT_CLASSES ? record.heap->builtin : 0;
 }
-
-static int kind_of(ZxRuntime *, ZxValue);
 
 static ZxValue instance_new(ZxRuntime *r, const ZxValue *args, size_t n) {
   int kind = n >= 2 && n <= 3 && args[0].type == ZX_NUMBER &&

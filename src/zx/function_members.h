@@ -313,6 +313,40 @@ static int async_function(ZxRuntime *r, ZxValue fn) {
          r->program.functions[raw.heap->function].result == ZX_RESULT_ASYNC;
 }
 
+/* The image can ask about any parent-bearing value. The function operation
+ * admits only objects and compares them with its validated object parent. */
+static int parent_candidate(ZxValue v, int objects_only) {
+  if (objects_only) {
+    return proxy_object(v);
+  }
+  return v.type == ZX_OBJECT || v.type == ZX_ARRAY || v.type == ZX_FUNCTION ||
+         v.type == ZX_USERDATA || v.type == ZX_PROMISE;
+}
+
+static int has_parent(ZxRuntime *r, ZxValue value, ZxValue prototype,
+                      int objects_only) {
+  /* A trap can run user code and return a fresh link in the chain. */
+  ZxValue live[] = {value, prototype};
+  ZxRoots roots = {r->roots, live, 2};
+  r->roots = &roots;
+  int found = 0;
+  if (parent_candidate(value, objects_only)) {
+    for (;;) {
+      live[0] = is_exotic(live[0]) ? exotic_operation(r, ZX_OPERATION_PARENT, live, 1)
+                                   : object_prototype(r, live[0]);
+      if (!parent_candidate(live[0], objects_only)) {
+        break;
+      }
+      if (live[0].heap == prototype.heap) {
+        found = 1;
+        break;
+      }
+    }
+  }
+  r->roots = roots.parent;
+  return found;
+}
+
 static ZxValue function_has_instance(ZxRuntime *r, ZxValue receiver,
                                      const ZxValue *args, size_t n) {
   if (receiver.type != ZX_FUNCTION ||
@@ -335,16 +369,7 @@ static ZxValue function_has_instance(ZxRuntime *r, ZxValue receiver,
   if (!proxy_object(prototype)) {
     property_error(r, "function prototype is not an object");
   }
-  /* A prototype trap can run user code and return a fresh link in the chain. */
-  ZxValue live[] = {value, prototype};
-  ZxRoots roots = {r->roots, live, 2};
-  r->roots = &roots;
-  do {
-    live[0] = is_exotic(live[0]) ? exotic_operation(r, ZX_OPERATION_PARENT, live, 1)
-                                 : object_prototype(r, live[0]);
-  } while (proxy_object(live[0]) && !equal(live[0], prototype));
-  r->roots = roots.parent;
-  return zx_boolean(equal(live[0], prototype));
+  return zx_boolean(has_parent(r, value, prototype, 1));
 }
 
 static ZxValue get_descriptor(ZxRuntime *, ZxValue, ZxValue);
