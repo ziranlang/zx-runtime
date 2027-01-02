@@ -590,7 +590,10 @@ static uint32_t input_slot01(Decode01 *d, uint32_t i, uint32_t type) {
     entry->last = d->position;
     if (entry->block && entry->block != d->block) {
       d->shared = 1;
-      if (entry->result.type != ZX01_CELL) {
+      /* The liveness walk needs one use per block. All uses from the
+       * current block are contiguous in this value's reverse list. */
+      if (entry->result.type != ZX01_CELL &&
+          (!entry->uses || d->uses[entry->uses - 1].block != d->block)) {
         entry->saved = 1;
         if (d->use_count == d->use_capacity) {
           d->uses = grow01(d->uses, &d->use_capacity, sizeof *d->uses);
@@ -1771,18 +1774,24 @@ static void homes01(Decode01 *d, uint32_t *work) {
   uint32_t *heads = alloc(d->blocks, sizeof *heads);
   d->first_home = d->fn->arity;
   Use01 *pred = alloc(d->blocks, 2 * sizeof *pred);
-  uint32_t edges = 0;
-  for (uint32_t b = 0; b < d->blocks; b++) {
+  /* In descending order, the lowest target seen covers this block iff
+   * some edge from here or later reaches it or an earlier block. Mark the
+   * union of backward spans once, even for deeply overlapping loops. */
+  uint32_t edges = 0, lowest = d->blocks;
+  for (uint32_t b = d->blocks; b-- > 0;) {
     for (uint32_t k = 0; k < d->cfg[b].count; k++) {
       uint32_t to = d->cfg[b].edges[k];
       pred[edges++] = (Use01){b, heads[to]};
       heads[to] = edges;
-      for (uint32_t i = to; i <= b; i++) {
-        d->cfg[i].looped = 1;
+      if (to < lowest) {
+        lowest = to;
       }
     }
+    d->cfg[b].looped = lowest <= b;
   }
-  uint32_t **homes = alloc(d->count, sizeof *homes), count = 0;
+  /* Each home needs a distinct definition with at least one external use. */
+  uint32_t limit = d->use_count < d->count ? d->use_count : d->count;
+  uint32_t **homes = alloc(limit, sizeof *homes), count = 0;
   uint32_t *live = alloc(words, 2 * sizeof *live);
   uint32_t *active = live + words;
   for (uint32_t i = 0; i < d->count; i++) {

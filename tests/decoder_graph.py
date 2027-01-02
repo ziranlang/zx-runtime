@@ -56,8 +56,10 @@ def main():
     # Adjacent live regions overlap, but nonadjacent definitions can share
     # homes. Keeping one permanent slot per definition would need 96 slots.
     # Cross several bitmap words to exercise sparse reuse.
-    blocks = [block([], op(80, 0, 1, 0))]
-    previous, next_id = None, 0
+    # Overlapping backward spans and a gap between them. The false entry
+    # condition keeps execution finite. Each repeated operand uses one home.
+    blocks = [block([], op(1, 1, 0), op(80, 0, 1, 0))]
+    previous, next_id = None, 1
     for b in range(1, 97):
         operations = []
         if previous is not None:
@@ -66,7 +68,9 @@ def main():
         operations.append(op(1, 4, 43))
         previous = next_id
         next_id += 1
-        blocks.append(block([], *operations, op(80, 0, b + 1, 0)))
+        target = 1 if b < 33 else 65 if b >= 65 else None
+        edge = op(81, 0, 0, target, 0, b + 1, 0) if target else op(80, 0, b + 1, 0)
+        blocks.append(block([], *operations, edge))
     blocks.append(block([], op(82, 0, previous)))
     body += function_record(1, 0, blocks)
     # Every three-slot parallel transfer, including duplicate sources,
