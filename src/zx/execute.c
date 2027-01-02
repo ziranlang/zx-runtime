@@ -8,6 +8,9 @@ static int zx_words_expected(ZxRuntime *r, uint32_t index);
 #include "trace_batch.h"
 #include <stdlib.h>
 #include <string.h>
+#if defined(__SSE2__) && !defined(__ZIRAN__)
+#include <emmintrin.h>
+#endif
 #ifdef ZIRAN_GUEST_PROFILE
 #include "guest.h"
 #endif
@@ -176,6 +179,7 @@ int zx_native_trace(ZxRuntime *r, ZxFrame *frame, unsigned top, unsigned tail,
   X(STEP_STACK_ENTER)                                                                  \
   X(STEP_STACK_LEAVE)                                                                  \
   X(STEP_WHOLE)                                                                        \
+  X(STEP_NEG)                                                                          \
   X(STEP_SCALE_ADD)                                                                    \
   X(STEP_LOAD_U8)                                                                      \
   X(STEP_LOAD_F32)                                                                     \
@@ -234,18 +238,35 @@ _Static_assert(STEP_COUNT <= UINT8_MAX + 1, "step opcode must fit in one byte");
 #define ZX_THREADED
 #endif
 
+/* Extra destinations at range exit, encoded as slot + 1 so zero means absent. */
+typedef union {
+  struct {
+    uint8_t index, sum, byte, signed_byte;
+  } read;
+
+  struct {
+    uint8_t address, raw, masked;
+  } fill;
+} ZxRangeExit;
+
 typedef struct {
   uint8_t op;
   uint8_t omitted; /* Number of dead intermediate writes in address calculations. */
 
   union {
-    uint16_t advance; /* Distance to the true successor of a conditional step. */
-    uint16_t loaded;  /* Destination of an indexed word load. */
+    uint16_t advance;  /* Distance to the true successor of a conditional step. */
+    uint16_t loaded;   /* Destination of an indexed word load. */
+    uint16_t complete; /* The range can publish all final registers. */
   };
 
   /* Source line to record before the step runs, or zero. */
   uint32_t line;
-  uint32_t a, b, c, d;
+  uint32_t a, b, c;
+
+  union {
+    uint32_t d;
+    ZxRangeExit outputs; /* A planned range never enters a trace. */
+  };
 
   union {
     double number;
@@ -763,6 +784,8 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
         literal->number = 0u - bits;
         return 1;
       }
+      zx_step_seen(w, zx_step_add(w, STEP_NEG, a[0], a[3], 0, 0));
+      return 1;
     }
     if (a[1] == ZX01_COMPARE && a[2] < 10) {
       zx_step_scalar(w, STEP_COMPARE_0 + 2 * a[2], a[0], a[3], a[4], a[2] < 2);
@@ -934,8 +957,7 @@ static int zx_step_write(ZxStepWriter *w, const ZxProgram *p, const ZxFunction *
 #if !defined ZX_LIVE_CODE && !defined ZX_TRACE_LLVM
 /* Follow the values of a straight-line counted loop. A range operation has
    one memory access per iteration and no live inputs except the counter,
-   invariant base, and either a running sum or an invariant addend. Leave
-   the final iteration to the steps to publish all temporary registers. */
+   invariant base, and either a running sum or an invariant addend. */
 enum { RANGE_BYTES = 1, RANGE_WORDS = 4, RANGE_FILL = 5, RANGE_LINEAR };
 
 static void zx_plan_range(ZxSteps *plan, uint32_t first, uint32_t end) {
@@ -1073,21 +1095,78 @@ static void zx_plan_range(ZxSteps *plan, uint32_t first, uint32_t end) {
   loop->c = base;
   loop->words[0] = operand;
   loop->words[1] = mask;
+
+  /* Normally the interpreter runs the last trip to restore temporaries.
+     Finish in the batch if every written register has a known final value. */
+  ZxRangeExit out = {0};
+  for (unsigned i = 0; i < plan->registers; i++) {
+    unsigned v = value[i];
+    if (v == i || i == index || i == operand) {
+      continue;
+    }
+    if (mode == RANGE_FILL) {
+      if (v == ADDRESS && !out.fill.address) {
+        out.fill.address = i + 1;
+      } else if (v == FILL && !out.fill.raw) {
+        out.fill.raw = i + 1;
+      } else if (v == MASKED_FILL && !out.fill.masked) {
+        out.fill.masked = i + 1;
+      } else {
+        return;
+      }
+    } else if (v == NEXT_INDEX && !out.read.index) {
+      out.read.index = i + 1;
+    } else if (v == sum && !out.read.sum) {
+      out.read.sum = i + 1;
+    } else if (mode == RANGE_BYTES && (v == BYTE || v == WORD) && !out.read.byte) {
+      out.read.byte = i + 1;
+      out.read.signed_byte = v == BYTE;
+    } else {
+      return;
+    }
+  }
+  loop->outputs = out;
+  loop->complete = 1;
+  /* The final failed test records its line after the back edge. */
+  for (const ZxStep *s = test + 1; s <= plan->steps + end; s++) {
+    if (s->line) {
+      loop->line = s->line;
+    }
+  }
 }
 
-static inline void zx_run_range(const ZxStep *loop, ZxValue *regs, ZxMemory *m) {
+static inline int zx_run_range(const ZxStep *loop, ZxValue *regs, ZxMemory *m) {
   const ZxStep *test = loop + 1;
-  uint32_t start = (uint32_t)regs[test->b].number, stop = (uint32_t)test->number - 1;
+  uint32_t start = (uint32_t)regs[test->b].number;
+  uint32_t stop = (uint32_t)test->number - !loop->complete;
   if (start >= stop) {
-    return;
+    return 0;
   }
   unsigned width = loop->a == RANGE_BYTES ? 1 : 4;
   uint32_t base = (uint32_t)regs[loop->c].number;
   if (base + (uint64_t)width * stop > m->size) {
-    return;
+    return 0;
   }
   uint32_t x = (uint32_t)regs[loop->words[0]].number, mask = loop->words[1];
   unsigned char *p = m->base + base;
+#if defined(__SSE2__) && !defined(__ZIRAN__)
+  /* Each half of SAD against zero sums eight unsigned bytes. Only low-bit
+     masks allow reducing once after the additions. Never read past stop. */
+  if (width == 1 && stop - start >= 8 && !(mask & (mask + 1u))) {
+    __m128i sums = _mm_setzero_si128();
+    for (; stop - start >= 16; start += 16) {
+      __m128i bytes = _mm_loadu_si128((const __m128i *)(p + start));
+      sums = _mm_add_epi64(sums, _mm_sad_epu8(bytes, _mm_setzero_si128()));
+    }
+    if (stop - start >= 8) {
+      __m128i bytes = _mm_loadl_epi64((const __m128i *)(p + start));
+      sums = _mm_add_epi64(sums, _mm_sad_epu8(bytes, _mm_setzero_si128()));
+      start += 8;
+    }
+    sums = _mm_add_epi32(sums, _mm_srli_si128(sums, 8));
+    x = (x + (uint32_t)_mm_cvtsi128_si32(sums)) & mask;
+  }
+#endif
 #if defined(__GNUC__) && (defined(__SSE2__) || defined(__ARM_NEON))
   /* The span is checked above, but the guest base need not be aligned.
      Keep the last partial vector in the ordinary word loop. */
@@ -1134,6 +1213,34 @@ static inline void zx_run_range(const ZxStep *loop, ZxValue *regs, ZxMemory *m) 
     regs[loop->words[0]] = zx_number(x);
   }
   regs[test->b] = zx_number(stop);
+  if (!loop->complete) {
+    return 0;
+  }
+  ZxRangeExit out = loop->outputs;
+  if (loop->a == RANGE_FILL) {
+    if (out.fill.address) {
+      regs[out.fill.address - 1] = zx_number(base + 4 * (stop - 1));
+    }
+    if (out.fill.raw) {
+      regs[out.fill.raw - 1] = zx_number(x + stop - 1);
+    }
+    if (out.fill.masked) {
+      regs[out.fill.masked - 1] = zx_number((x + stop - 1) & mask);
+    }
+  } else {
+    if (out.read.index) {
+      regs[out.read.index - 1] = zx_number(stop);
+    }
+    if (out.read.sum) {
+      regs[out.read.sum - 1] = zx_number(x);
+    }
+    if (out.read.byte) {
+      uint32_t byte = p[stop - 1];
+      regs[out.read.byte - 1] =
+          zx_number(out.read.signed_byte ? (uint32_t)(int8_t)byte : byte);
+    }
+  }
+  return 1;
 }
 
 /* Shifts, constant masks and XOR are linear over the bits of a word.
@@ -2484,6 +2591,10 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
     SEEN()
     regs[s->a] = zx_typed_convert(s->b, s->c, s->words[0], regs[s->d]);
     NEXT()
+    ZX_STEP_CASE(STEP_NEG)
+    SEEN()
+    NUMBER(s->a, 0u - (uint32_t)regs[s->b].number);
+    NEXT()
     ZX_STEP_CASE(STEP_UNBOX)
     SEEN()
     if (!zx_unbox_matches(s->c, regs[s->b])) {
@@ -2510,7 +2621,9 @@ static ZxValue zx_run_steps(ZxRuntime *r, ZxFrame *base, ZxFrame *frame, ZxSteps
       NEXT()
     }
     if (s->a) {
-      zx_run_range(s, regs, &r->memory);
+      if (zx_run_range(s, regs, &r->memory)) {
+        SEEN()
+      }
       NEXT()
     }
 #endif
