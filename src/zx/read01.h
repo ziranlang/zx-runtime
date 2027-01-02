@@ -24,7 +24,12 @@ typedef struct {
    the result description travels between producers and consumers. */
 typedef struct {
   Result01 result;
-  uint32_t block, saved, last, uses;
+  uint32_t block, last;
+  /* The first pass collects cross-block uses. Once homes01 has walked
+   * a list, replay only needs the assigned register. Zero means neither. */
+  union {
+    uint32_t uses, saved;
+  } shared;
 } Value01;
 
 typedef struct {
@@ -463,8 +468,8 @@ static void define01(Decode01 *d, const Result01 *v) {
   }
   Value01 *entry = &d->values[d->count];
   if (d->count >= d->declared) {
-    entry->saved = entry->last = entry->uses = 0;
-  } else if (d->dom && entry->saved) {
+    entry->last = entry->shared.uses = 0;
+  } else if (d->dom && entry->shared.saved) {
     uint32_t made = ZX_OP_MOVE;
     /* An emitted definition writes its result in operand zero of the last
        instruction. The home is disjoint from every input live here. Block
@@ -472,12 +477,12 @@ static void define01(Decode01 *d, const Result01 *v) {
     if (d->fn->length > d->op_start) {
       const ZxInstruction *last = &d->fn->code[d->fn->length - 1];
       made = last->op;
-      d->operands->words[d->used - last->count] = entry->saved - 1;
+      d->operands->words[d->used - last->count] = entry->shared.saved - 1;
     } else {
-      move01(d, entry->saved - 1, v->slot, v->type);
+      move01(d, entry->shared.saved - 1, v->slot, v->type);
     }
     if (!zx01_scalar(v->type) && !constant01(made)) {
-      uint32_t home = entry->saved - 1 - d->first_home;
+      uint32_t home = entry->shared.saved - 1 - d->first_home;
       d->homes[home][2 * ((d->blocks + 31) / 32)] = 1;
     }
   }
@@ -485,7 +490,7 @@ static void define01(Decode01 *d, const Result01 *v) {
       v->slot < d->reg) {
     /* BOX and proven UNBOX can alias an existing slot. Extend its lifetime
        rather than replacing the lifetime of the original definition. */
-    uint32_t end = entry->saved ? d->position : entry->last;
+    uint32_t end = entry->shared.saved ? d->position : entry->last;
     if (end > d->ends[v->slot]) {
       d->ends[v->slot] = end;
     }
@@ -582,9 +587,9 @@ static uint32_t input_slot01(Decode01 *d, uint32_t i, uint32_t type) {
       require01(d->in, zx_ssa_dominates(d->dom, d->blocks, entry->block, d->block),
                 "non-dominating SSA input");
     }
-    if (entry->saved) {
+    if (entry->shared.saved) {
       /* Even local uses read the stable home after the defining operation. */
-      slot = entry->saved - 1;
+      slot = entry->shared.saved - 1;
     }
   } else {
     entry->last = d->position;
@@ -593,13 +598,12 @@ static uint32_t input_slot01(Decode01 *d, uint32_t i, uint32_t type) {
       /* The liveness walk needs one use per block. All uses from the
        * current block are contiguous in this value's reverse list. */
       if (entry->result.type != ZX01_CELL &&
-          (!entry->uses || d->uses[entry->uses - 1].block != d->block)) {
-        entry->saved = 1;
+          (!entry->shared.uses || d->uses[entry->shared.uses - 1].block != d->block)) {
         if (d->use_count == d->use_capacity) {
           d->uses = grow01(d->uses, &d->use_capacity, sizeof *d->uses);
         }
-        d->uses[d->use_count++] = (Use01){d->block, entry->uses};
-        entry->uses = d->use_count;
+        d->uses[d->use_count++] = (Use01){d->block, entry->shared.uses};
+        entry->shared.uses = d->use_count;
       }
     }
   }
@@ -889,9 +893,9 @@ static void edge01(Decode01 *d, uint32_t *edge) {
     for (uint32_t i = 0; i < edge[1]; i++) {
       Value01 *v = &d->values[dest->first + i];
       uint32_t home = edge[2 + i] - d->first_home;
-      if (!v->saved && home < d->home_count && zx01_scalar(v->result.type) &&
+      if (!v->shared.saved && home < d->home_count && zx01_scalar(v->result.type) &&
           !(d->homes[home][target / 32] & bit)) {
-        v->saved = edge[2 + i] + 1;
+        v->shared.saved = edge[2 + i] + 1;
         d->homes[home][target / 32] |= bit;
         d->homes[home][words + target / 32] |= bit;
       }
@@ -946,7 +950,7 @@ static uint32_t schedule01(Decode01 *d, const Block01 *dest, uint32_t base, uint
            *index = slots + graph->reader_capacity;
   const uint32_t *types = dest->types;
   for (uint32_t i = 0; i < n; i++) {
-    uint32_t saved = d->ends ? d->values[dest->first + i].saved : 0;
+    uint32_t saved = d->ends ? d->values[dest->first + i].shared.saved : 0;
     slots[i] = saved ? saved - 1 : base + (dest->slots ? dest->slots[i] : i);
     index[slots[i]] = i;
   }
@@ -1666,8 +1670,8 @@ static void blocks01(Decode01 *d) {
         uint32_t slot = base + (slots ? slots[i] : i);
         if (d->ends) {
           d->ends[slot] = d->position;
-          if (d->values[d->count].saved) {
-            slot = d->values[d->count].saved - 1;
+          if (d->values[d->count].shared.saved) {
+            slot = d->values[d->count].shared.saved - 1;
           }
         }
         define01(d, &(Result01){.type = type, .slot = slot});
@@ -1796,7 +1800,7 @@ static void homes01(Decode01 *d, uint32_t *work) {
   uint32_t *active = live + words;
   for (uint32_t i = 0; i < d->count; i++) {
     Value01 *v = &d->values[i];
-    if (!v->saved) {
+    if (!v->shared.uses) {
       continue;
     }
     /* Index each occupied word once, starting with the definition. Most
@@ -1805,7 +1809,7 @@ static void homes01(Decode01 *d, uint32_t *work) {
     active[0] = v->block / 32;
     uint32_t head = 0, tail = 0;
     live[v->block / 32] |= 1u << (v->block % 32);
-    for (uint32_t use = v->uses; use; use = d->uses[use - 1].next) {
+    for (uint32_t use = v->shared.uses; use; use = d->uses[use - 1].next) {
       uint32_t b = d->uses[use - 1].block, bit = 1u << (b % 32);
       if (!(live[b / 32] & bit)) {
         if (!live[b / 32]) {
@@ -1855,7 +1859,7 @@ static void homes01(Decode01 *d, uint32_t *work) {
       live[k] = 0;
     }
     require01(d->in, home < UINT32_MAX - d->fn->registers, "shared register limit");
-    v->saved = d->first_home + home + 1;
+    v->shared.saved = d->first_home + home + 1;
   }
   d->fn->registers += count;
   d->homes = homes;
