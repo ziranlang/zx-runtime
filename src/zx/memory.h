@@ -173,11 +173,13 @@ static inline uint32_t zx_memory_alloc(ZxMemory *m, uint32_t bytes) {
   if (address) {
     m->bins[c] = zx_memory_word(m, address - 4);
   } else {
-    uint64_t end = (uint64_t)m->top + 8 + (UINT64_C(1) << c);
+    /* Keep the eight-byte header immediately before the aligned payload. */
+    uint64_t payload = ((uint64_t)m->top + 8 + 15) & ~UINT64_C(15);
+    uint64_t end = payload + (UINT64_C(1) << c);
     if (end > m->size && !zx_memory_grow(m, end)) {
       return 0;
     }
-    address = m->top + 8;
+    address = (uint32_t)payload;
     m->top = (uint32_t)end;
   }
   zx_memory_set_word(m, address - 8, c);

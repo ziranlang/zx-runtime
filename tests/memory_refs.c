@@ -8,9 +8,25 @@ static void mark(ZxValue value) {
   marked += (unsigned)value.number;
 }
 
+static void allocation_alignment(void) {
+  ZxMemory m = {0};
+  uint32_t first = zx_memory_alloc(&m, 1);
+  uint32_t second = zx_memory_alloc(&m, 33);
+  assert(first && second && !(first % 16) && !(second % 16));
+  zx_memory_free(&m, first);
+  assert(zx_memory_alloc(&m, 16) == first);
+  uint32_t outer = zx_memory_stack_enter(&m, 17);
+  uint32_t inner = zx_memory_stack_enter(&m, 1);
+  assert(outer % 16 == 0 && inner % 16 == 0 && inner < outer);
+  zx_memory_stack_leave(&m, 1);
+  zx_memory_stack_leave(&m, 17);
+  zx_memory_dispose(&m);
+}
+
 /* A collection keeps the flags of surviving values, drops those of overwritten ones and
    leaves the pages of unused flags alone. */
 int main(void) {
+  allocation_alignment();
   ZxMemory m = {0};
   uint32_t block = zx_memory_alloc(&m, 1 << 20);
   assert(block);
