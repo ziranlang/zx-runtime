@@ -1269,7 +1269,8 @@ static void word_instruction(WordWriter *w, const WordInstruction *in) {
       word_single(w, in, WORD_TRUNC, a[4], 0);
     } else if ((a[1] == 3 || a[1] == 4) && a[2] == ZX01_I32 && a[3] == ZX01_F64) {
       word_single(w, in, a[1] == 3 ? WORD_SIGNED_F64 : WORD_WORD_F64, a[4], 0);
-    } else if (a[1] == 7 && type == ZX01_F64) {
+    } else if ((a[1] == 7 && type == ZX01_F64) ||
+               (a[1] == 9 && (type == ZX01_F64 || type == ZX01_I64))) {
       word_define(w, a[0], word_copy_of(w, a[4]));
     } else {
       word_single(w, in, WORD_CONVERT, a[4], a[1] | a[2] << 8 | a[3] << 16);

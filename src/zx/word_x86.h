@@ -639,6 +639,91 @@ static void x86_float(X86 *x, const ZxWordStep *s, unsigned op, int narrow) {
   x86_float_set(x, s->a, 0);
 }
 
+/* Whether X86_CONVERT writes the conversion K of a step. */
+static int x86_converts(uint32_t k) {
+  uint32_t from = k >> 8 & 255, to = k >> 16;
+  switch (k & 255) {
+  case 3:
+    return from == ZX01_I32 || from == ZX01_I64;
+  case 4:
+    return from == ZX01_I32;
+  case 5:
+  case 6:
+    return to == ZX01_I32;
+  case 8:
+  case 10:
+    return 1;
+  case 9:
+    return from == ZX01_F32 || to == ZX01_F32;
+  default:
+    return 0;
+  }
+}
+
+static void x86_convert(X86 *x, const ZxWordStep *s, uint32_t i) {
+  enum { TO_INTEGER = 0x12c, FROM_INTEGER = 0x12a, TO_XMM = 0x16e, SPARE = 12 };
+
+  uint32_t mode = s->k & 255, from = s->k >> 8 & 255, to = s->k >> 16;
+  if (mode == 3 || mode == 4) {
+    /* A zero-extended word is the same number as 64 signed bits. */
+    int narrow = to == ZX01_F32;
+    x86_rr(x, 0, 0, 0x157, 0, 0);
+    x86_rr(x, narrow ? 0xf3 : 0xf2, mode == 4 || from == ZX01_I64, FROM_INTEGER, 0,
+           x86_use(x, s->b));
+    if (narrow) {
+      x86_rr(x, 0xf3, 0, 0x15a, 0, 0);
+    }
+    x86_float_set(x, s->a, 0);
+    return;
+  }
+  if (mode == 8 || mode == 9) {
+    /* The bits are those of a binary32 value. */
+    if (from == ZX01_I32) {
+      x86_rr(x, 0x66, 0, TO_XMM, 0, x86_use(x, s->b));
+    } else {
+      x86_float_with(x, 0xf2, 0x15a, 0, s->b);
+    }
+    if (to == ZX01_I32) {
+      int bits = x86_new(x);
+      x86_rr(x, 0x66, 0, 0x17e, 0, bits);
+      x86_set(x, s->a, bits);
+    } else {
+      x86_rr(x, 0xf3, 0, 0x15a, 0, 0);
+      x86_float_set(x, s->a, 0);
+    }
+    return;
+  }
+  x86_float_get(x, 0, s->b);
+  x86_rr(x, 0xf2, 1, TO_INTEGER, R10, 0);
+  if (mode == 10) {
+    /* A number outside 64 bits gives the smallest one, the only word from which one
+       cannot subtract 1. It then loses its multiple of 2^32, exactly. That is the
+       number itself from 2^84 up, and what has no integer gives the smallest again. */
+    x86_with(x, 1, 7, R10, 1);
+    x86_byte(x, 0x71);
+    size_t skip = x->count;
+    x86_byte(x, 0);
+    x86_number(x, R11, UINT64_C(0x3df0000000000000)); /* 2^-32 */
+    x86_rr(x, 0x66, 1, TO_XMM, 1, R11);
+    x86_rr(x, 0xf2, 0, 0x159, 1, 0);
+    x86_rr(x, 0xf2, 1, TO_INTEGER, R10, 1);
+    x86_rr(x, 0xf2, 1, FROM_INTEGER, 1, R10);
+    x86_number(x, R11, UINT64_C(0xc1f0000000000000)); /* -2^32 */
+    x86_rr(x, 0x66, 1, TO_XMM, SPARE, R11);
+    x86_rr(x, 0xf2, 0, 0x159, 1, SPARE);
+    x86_rr(x, 0xf2, 0, 0x158, 0, 1);
+    x86_rr(x, 0xf2, 1, TO_INTEGER, R10, 0);
+    x->bytes[skip] = (uint8_t)(x->count - skip - 1);
+  } else {
+    x86_rr(x, 0, mode == 5, mode == 5 ? 0x63 : 0x8b, R11, R10);
+    x86_rr(x, 0, 1, 0x3b, R11, R10);
+    x86_rare(x, CC_NE, i);
+  }
+  int word = x86_new(x);
+  x86_copy(x, 0, word, R10);
+  x86_set(x, s->a, word);
+}
+
 /* Writes the test and, when the next step only branches on it, that branch too.
    Returns whether it did. */
 static int x86_float_test(X86 *x, const ZxWordStep *s, uint32_t op, uint32_t i) {
@@ -835,6 +920,8 @@ static void x86_rare_code(X86 *x, uint32_t i) {
     x86_jump(x, i + 1);
   } else if (s->go >= WORD_SDIV && s->go <= WORD_UREM) {
     x86_help(x, (uintptr_t)word_by_zero, i);
+  } else if (s->go == WORD_CONVERT) {
+    x86_help(x, (uintptr_t)word_convert, i); /* Reports the number. */
   } else {
     x86_help(x, (uintptr_t)word_outside, i);
   }
@@ -851,12 +938,13 @@ static int x86_alone(const ZxWordStep *s) {
   case WORD_MEMORY_VOID:
   case WORD_ANY:
   case WORD_WIDE:
-  case WORD_CONVERT:
   case WORD_UNLESS_DYN:
   case WORD_IF_DYN:
   case WORD_UNLESS_GLOBAL:
   case WORD_IF_GLOBAL:
     return 0;
+  case WORD_CONVERT:
+    return x86_converts(s->k);
   default:
     return s->go < WORD_CALL0;
   }
@@ -876,6 +964,10 @@ static void x86_uses(const ZxWordStep *s, uint32_t *words, uint32_t *floats) {
   } else if (op == WORD_SIGNED_F64 || op == WORD_WORD_F64) {
     floats[s->a]++;
     words[s->b]++;
+  } else if (op == WORD_CONVERT) {
+    uint32_t from = s->k >> 8 & 255, to = s->k >> 16;
+    *(to == ZX01_F32 || to == ZX01_F64 ? &floats[s->a] : &words[s->a]) += 1;
+    *(from == ZX01_F32 || from == ZX01_F64 ? &floats[s->b] : &words[s->b]) += 1;
   } else if (op == WORD_LOAD_F64 || op == WORD_LOAD_F32 || op == WORD_LOADX_F64 ||
              op == WORD_LOADX_F32) {
     floats[s->a]++;
@@ -1140,8 +1232,13 @@ static int x86_step(X86 *x, uint32_t i) {
     x86_rr(x, 0xf2, op == WORD_WORD_F64, 0x12a, 0, x86_use(x, s->b));
     x86_float_set(x, s->a, 0);
     break;
-  case WORD_WIDE:
   case WORD_CONVERT:
+    if (x86_converts(s->k)) {
+      x86_convert(x, s, i);
+      break;
+    }
+    /* Fall through. */
+  case WORD_WIDE:
     x86_help(x, op == WORD_WIDE ? (uintptr_t)word_wide : (uintptr_t)word_convert, i);
     x86_forget_all(x);
     x->locked[x86_host_index(RAX)] = 1;

@@ -113,6 +113,14 @@ static inline int zx_trace_update_map(const ZxScalarTrace *t, ZxHeap *map,
 
 #include "trace_reduce.h"
 
+/* Whether the loop only computes with the numbers in its registers. */
+static int zx_trace_plain(const ZxScalarTrace *t) {
+  return !(t->field_count || t->cells || t->iterator || t->missing || t->length_name ||
+           t->method_count || t->map_method_count || t->callee_count ||
+           t->binding_count || t->store || t->append || t->reads_array || t->memory ||
+           t->memory_store);
+}
+
 /* Hoist the invariant selector only. Keep unordered comparisons, the first
    nonnumeric slot and the complete last iteration observable to the caller. */
 static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *frame,
@@ -322,6 +330,10 @@ static int zx_trace_run(ZxRuntime *r, const ZxScalarTrace *primary, ZxFrame *fra
   (void)slot;
   (void)initial;
 #endif
+  if (zx_trace_plain(primary) && (fork == ZX_TRACE_STEPS || zx_trace_plain(other)) &&
+      zx_words_expected(r, frame->closure.heap->function)) {
+    return 0;
+  }
   ZxTraceMapSlot slots[ZX_TRACE_MAP_SLOTS];
   ZxTraceMapSlot *cache = NULL;
   if (t->store && zx_trace_boxed_key(t, t->key)) {

@@ -3,6 +3,8 @@
 #include "guarded.h"
 #include "i32.h"
 #include "typed.h"
+/* Whether the function will soon run as machine code of untagged words. */
+static int zx_words_expected(ZxRuntime *r, uint32_t index);
 #include "trace_batch.h"
 #include <stdlib.h>
 #include <string.h>
@@ -1580,6 +1582,19 @@ static int zx_steps_may_batch(const ZxFunction *f, uint32_t index) {
   return 0;
 }
 #endif
+
+static int zx_words_expected(ZxRuntime *r, uint32_t index) {
+#ifdef ZX_KEPT_CODE
+  if (r->steps && index < r->steps->count) {
+    const ZxStepSite *site = &r->steps->sites[index];
+    return !site->steps && !site->words && site->entries != ZX_STEP_COLD &&
+           r->program.functions[index].decoded == ZX_DECODED_TYPES && x86_room(r)->base;
+  }
+#endif
+  (void)r;
+  (void)index;
+  return 0;
+}
 
 double zx_steps_work(const ZxRuntime *r, uint32_t function) {
   if (!r->steps || function >= r->steps->count) {
